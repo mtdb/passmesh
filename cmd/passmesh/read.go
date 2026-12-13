@@ -118,38 +118,49 @@ func (a *app) show(c *call) error {
 	if len(c.args) == 2 {
 		wanted = vault.NormalizePath(c.args[1])
 	}
-	if !c.has("all") && fieldIndex(listed.Fields, wanted) < 0 {
+	// Checked before asking for the passphrase.
+	position := fieldIndex(listed.Fields, wanted)
+	if !c.has("all") && position < 0 {
 		return fmt.Errorf("field %w", vault.ErrNotFound)
 	}
-	sk, err := a.sk(client)
+	entry, err := a.decrypt(client, v, listed)
 	if err != nil {
 		return err
+	}
+	if !c.has("all") {
+		entry.Fields = entry.Fields[position : position+1]
+	}
+	return a.printFields(c, entry)
+}
+
+// decrypt reads one entry with SK, and may download it.
+func (a *app) decrypt(client *vault.Client, v *vault.Vault, listed *vault.CatalogEntry) (*vault.Entry, error) {
+	sk, err := a.sk(client)
+	if err != nil {
+		return nil, err
 	}
 	defer sk.Wipe()
 	client.SetNetwork(true, a.noPrompt)
 	entry, err := v.Entry(listed, sk)
-	if err != nil {
-		return err
-	}
 	client.SetNetwork(false, a.noPrompt)
-	a.refreshNames(client, sk)
-
-	fields := entry.Fields
-	if !c.has("all") {
-		i := fieldIndex(vault.FieldNames(fields), wanted)
-		if i < 0 {
-			return fmt.Errorf("field %w", vault.ErrNotFound)
-		}
-		fields = fields[i : i+1]
+	if err != nil {
+		return nil, err
 	}
+	a.refreshNames(client, sk)
+	return entry, nil
+}
+
+func (a *app) printFields(c *call, entry *vault.Entry) error {
 	switch {
 	case c.has("json"):
 		return a.printJSON(struct {
 			Path   string        `json:"path"`
 			Fields []vault.Field `json:"fields"`
-		}{entry.Path, fields})
+		}{entry.Path, entry.Fields})
+	case c.has("clip"):
+		return a.copyToClipboard(entry.Fields[0].Value)
 	case c.has("all"):
-		for i, field := range fields {
+		for i, field := range entry.Fields {
 			if i == 0 && field.Name == passwordField {
 				fmt.Fprintln(a.out, field.Value)
 			} else {
@@ -157,10 +168,8 @@ func (a *app) show(c *call) error {
 			}
 		}
 		return nil
-	case c.has("clip"):
-		return a.copyToClipboard(fields[0].Value)
 	}
-	_, err = fmt.Fprintln(a.out, fields[0].Value)
+	_, err := fmt.Fprintln(a.out, entry.Fields[0].Value)
 	return err
 }
 
@@ -266,12 +275,12 @@ func (a *app) status(c *call) error {
 	if err != nil {
 		return err
 	}
+	isMaster := client.Identity.Role == vault.RoleMaster
 	r := statusReport{
 		Role: client.Identity.Role, Device: client.Identity.Name,
-		Generation: client.State.Accepted.Generation,
-		Vault:      "verified", CatalogKey: "unlocked", SecretKey: "locked",
+		Generation: client.State.Accepted.Generation, SecretKey: "locked",
 	}
-	if client.Identity.Role == vault.RoleMaster {
+	if isMaster {
 		r.Generation = client.State.Accepted.PolicyGeneration
 	}
 	if last := client.State.LastSync; !last.IsZero() {
@@ -280,38 +289,55 @@ func (a *app) status(c *call) error {
 	if _, err := a.kernel.Get(skName(client)); err == nil {
 		r.SecretKey = "unlocked"
 	}
-	ck, err := a.ckQuietly(client)
-	if err != nil {
-		r.CatalogKey, r.Vault = err.Error(), "not checked, because the catalog key is not available"
-	} else {
-		if _, err := client.Open(ck); err != nil {
-			r.Vault = err.Error()
-		}
-		if client.Identity.Role == vault.RoleMaster && client.Ready() == nil {
-			r.Names = "verified"
-			if _, err := client.ReadNames(ck); errors.Is(err, fs.ErrNotExist) {
-				r.Names = "missing; it is recreated the next time the secret key is used"
-			} else if err != nil {
-				r.Names = err.Error()
-			}
-		}
-	}
+	a.checkLocalFiles(client, &r)
 	if client.State.Pending != nil {
 		r.Vault += "; a publication is not confirmed, run \"passmesh sync\""
 	}
-	if dir := client.CacheDir(); dir != "" {
-		if r.CacheBytes, err = dirSize(dir); err != nil {
+	if !isMaster {
+		if r.CacheBytes, err = dirSize(client.CacheDir()); err != nil {
 			return err
 		}
 	}
 	if c.has("json") {
 		return a.printJSON(r)
 	}
+	a.printStatus(r)
+	return nil
+}
+
+// checkLocalFiles reports whether the catalog and the names file can be read
+// without a prompt, and why not.
+func (a *app) checkLocalFiles(client *vault.Client, r *statusReport) {
+	ck, err := a.ckQuietly(client)
+	if err != nil {
+		r.CatalogKey, r.Vault = err.Error(), "not checked, because the catalog key is not available"
+		return
+	}
+	r.CatalogKey, r.Vault = "unlocked", "verified"
+	if _, err := client.Open(ck); err != nil {
+		r.Vault = err.Error()
+		return
+	}
+	if client.Identity.Role != vault.RoleMaster {
+		return
+	}
+	_, err = client.ReadNames(ck)
+	switch {
+	case err == nil:
+		r.Names = "verified"
+	case errors.Is(err, fs.ErrNotExist):
+		r.Names = "missing; it is recreated the next time the secret key is used"
+	default:
+		r.Names = err.Error()
+	}
+}
+
+func (a *app) printStatus(r statusReport) {
 	lastSync := "never"
 	if r.LastSync != nil {
 		lastSync = r.LastSync.Local().Format(time.DateTime)
 	}
-	rows := [][2]string{
+	for _, row := range [][2]string{
 		{"Device", fmt.Sprintf("%s (%s)", r.Device, r.Role)},
 		{"Generation", fmt.Sprint(r.Generation)},
 		{"Last sync", lastSync},
@@ -320,13 +346,11 @@ func (a *app) status(c *call) error {
 		{"Catalog key", r.CatalogKey},
 		{"Secret key", r.SecretKey},
 		{"Cache size", fmt.Sprintf("%d KiB", (r.CacheBytes+1023)/1024)},
-	}
-	for _, row := range rows {
+	} {
 		if row[1] != "" {
 			fmt.Fprintf(a.out, "%-12s %s\n", row[0]+":", row[1])
 		}
 	}
-	return nil
 }
 
 func dirSize(dir string) (int64, error) {

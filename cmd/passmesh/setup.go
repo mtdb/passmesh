@@ -20,12 +20,8 @@ const requestFile = "request.json"
 
 func (a *app) initialize(c *call) error {
 	url := c.args[0]
-	if err := git.CheckURL(url); err != nil {
-		return fmt.Errorf("%w: %v", errUsage, err)
-	}
-	if c.has("reader") && (c.has("backup") || c.has("restore")) || c.has("backup") && c.has("restore") ||
-		c.has("generation") && !c.has("restore") {
-		return fmt.Errorf("%w: these options cannot be combined", errUsage)
+	if err := checkInit(c, url); err != nil {
+		return err
 	}
 	release, err := a.lock()
 	if err != nil {
@@ -43,31 +39,63 @@ func (a *app) initialize(c *call) error {
 	if !errors.Is(err, vault.ErrNotSetUp) {
 		return err
 	}
-	if found, err := exists(a.dirs.vault().SK()); err != nil {
+	found, err := exists(a.dirs.vault().SK())
+	if err != nil {
 		return err
-	} else if found {
+	}
+	if found {
 		return errors.New("the data directory holds a secret key without a vault; move that key away first")
 	}
+	if c.has("restore") {
+		return a.restore(c, url)
+	}
+	name, err := deviceName(c)
+	if err != nil {
+		return err
+	}
+	if c.has("reader") {
+		return a.initReader(url, name)
+	}
+	return a.initMaster(c, url, name)
+}
 
+// checkInit rejects a wrong URL and options that exclude each other.
+func checkInit(c *call, url string) error {
+	if err := git.CheckURL(url); err != nil {
+		return fmt.Errorf("%w: %v", errUsage, err)
+	}
+	modes := 0
+	for _, name := range []string{"reader", "restore", "backup"} {
+		if c.has(name) {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return fmt.Errorf("%w: use only one of --reader, --restore and --backup", errUsage)
+	}
+	if c.has("restore") && c.has("name") {
+		return fmt.Errorf("%w: --restore keeps the name of the device", errUsage)
+	}
+	if c.has("generation") && !c.has("restore") {
+		return fmt.Errorf("%w: --generation needs --restore", errUsage)
+	}
+	return nil
+}
+
+// deviceName returns the name given with --name, or the host name.
+func deviceName(c *call) (string, error) {
 	name := c.value("name")
-	if name == "" && !c.has("restore") {
+	if name == "" {
+		var err error
 		if name, err = os.Hostname(); err != nil {
-			return err
+			return "", err
 		}
 	}
 	name = vault.NormalizePath(name)
-	if !c.has("restore") {
-		if err := vault.CheckName(name); err != nil {
-			return fmt.Errorf("%w: the device name is not valid; use --name", errUsage)
-		}
+	if err := vault.CheckName(name); err != nil {
+		return "", fmt.Errorf("%w: the device name is not valid; use --name", errUsage)
 	}
-	switch {
-	case c.has("reader"):
-		return a.initReader(url, name)
-	case c.has("restore"):
-		return a.restore(c, url)
-	}
-	return a.initMaster(c, url, name)
+	return name, nil
 }
 
 // setupSSH creates the repository credential and shows its public key.
@@ -318,16 +346,9 @@ func (a *app) restore(c *call, url string) error {
 	if err := a.waitForKey(url); err != nil {
 		return err
 	}
-	answer := c.value("generation")
-	if answer == "" {
-		a.note("Run \"passmesh status\" on every reader and find the highest generation.")
-		if answer, err = a.prompt.line("Highest generation shown by any reader (0 if there are no readers): "); err != nil {
-			return err
-		}
-	}
-	generation, err := strconv.ParseInt(strings.TrimSpace(answer), 10, 64)
-	if err != nil || generation < 0 {
-		return fmt.Errorf("%w: the generation must be a number", errUsage)
+	generation, err := a.askGeneration(c)
+	if err != nil {
+		return err
 	}
 	passphrase, err := a.prompt.secret("Secret key passphrase: ")
 	if err != nil {
@@ -339,28 +360,54 @@ func (a *app) restore(c *call, url string) error {
 		return err
 	}
 	defer sk.Wipe()
-	ck, err := crypto.Generate()
+	m, err := a.rebuild(url, backupRepo, locked, sk, passphrase, generation)
 	if err != nil {
 		return err
-	}
-	defer ck.Wipe()
-	ref, err := a.storeCK(ck, passphrase)
-	if err != nil {
-		return err
-	}
-	if err := keys.WriteFile(a.dirs.vault().SK(), locked); err != nil {
-		return err
-	}
-	if err := a.writeConfig(url); err != nil {
-		return a.abandonSetup(err)
-	}
-	m, err := vault.RestoreVault(a.dirs.vault(), url, backupRepo, ref, ck, sk, generation, a.noPrompt)
-	if err != nil {
-		return a.abandonSetup(err)
 	}
 	if err := a.backUpAndFinish(c, m); err != nil {
 		return err
 	}
 	a.note("Remove the old master's deploy key at the Git host, and update the backup.")
 	return nil
+}
+
+// askGeneration returns the highest generation that any reader has accepted.
+func (a *app) askGeneration(c *call) (int64, error) {
+	answer := c.value("generation")
+	if answer == "" {
+		a.note("Run \"passmesh status\" on every reader and find the highest generation.")
+		var err error
+		if answer, err = a.prompt.line("Highest generation shown by any reader (0 if there are no readers): "); err != nil {
+			return 0, err
+		}
+	}
+	generation, err := strconv.ParseInt(strings.TrimSpace(answer), 10, 64)
+	if err != nil || generation < 0 {
+		return 0, fmt.Errorf("%w: the generation must be a number", errUsage)
+	}
+	return generation, nil
+}
+
+// rebuild stores the restored SK and a new CK, and prepares the next version.
+func (a *app) rebuild(url, backupRepo string, locked []byte, sk *crypto.PrivateKey, passphrase []byte, generation int64) (*vault.Master, error) {
+	ck, err := crypto.Generate()
+	if err != nil {
+		return nil, err
+	}
+	defer ck.Wipe()
+	ref, err := a.storeCK(ck, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	if err := keys.WriteFile(a.dirs.vault().SK(), locked); err != nil {
+		return nil, err
+	}
+	if err := a.writeConfig(url); err != nil {
+		return nil, a.abandonSetup(err)
+	}
+	m, err := vault.RestoreVault(a.dirs.vault(), url, backupRepo, ref, ck, sk, generation, a.noPrompt)
+	if err != nil {
+		return nil, a.abandonSetup(err)
+	}
+	return m, nil
 }

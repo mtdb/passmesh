@@ -312,29 +312,55 @@ func (p *Policy) check() error {
 	if err := errors.Join(checkHeader(p.Schema, p.Kind, "policy"), checkGeneration(p.Generation)); err != nil {
 		return err
 	}
-	groups, groupNames := unique{}, unique{}
-	for _, g := range p.Groups {
-		if err := errors.Join(checkID(g.ID), CheckName(g.Name),
-			groups.add(g.ID, "group ID"), groupNames.add(g.Name, "group name")); err != nil {
+	groups, err := p.checkGroups()
+	if err != nil {
+		return err
+	}
+	if err := p.checkDevices(groups); err != nil {
+		return err
+	}
+	if err := checkEntries(catalogEntries(p.Entries)); err != nil {
+		return err
+	}
+	for _, e := range p.Entries {
+		if err := checkMembership(groups, e.Groups); err != nil {
 			return err
 		}
 	}
-	checkGroups := func(ids []string) error {
-		seen := unique{}
-		for _, id := range ids {
-			if !groups[id] {
-				return invalid("unknown group")
-			}
-			if err := seen.add(id, "group"); err != nil {
-				return err
-			}
+	return nil
+}
+
+// checkGroups returns the IDs of all groups.
+func (p *Policy) checkGroups() (unique, error) {
+	ids, names := unique{}, unique{}
+	for _, g := range p.Groups {
+		if err := errors.Join(checkID(g.ID), CheckName(g.Name),
+			ids.add(g.ID, "group ID"), names.add(g.Name, "group name")); err != nil {
+			return nil, err
 		}
-		return nil
 	}
-	devices, names, keys := unique{}, unique{}, unique{}
+	return ids, nil
+}
+
+// checkMembership checks the groups that one device or entry is in.
+func checkMembership(groups unique, ids []string) error {
+	seen := unique{}
+	for _, id := range ids {
+		if !groups[id] {
+			return invalid("unknown group")
+		}
+		if err := seen.add(id, "group"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Policy) checkDevices(groups unique) error {
+	ids, names, keys := unique{}, unique{}, unique{}
 	for _, d := range p.Devices {
-		if err := errors.Join(checkID(d.ID), CheckName(d.Name), devices.add(d.ID, "device ID"),
-			checkGroups(d.Groups)); err != nil {
+		if err := errors.Join(checkID(d.ID), CheckName(d.Name), ids.add(d.ID, "device ID"),
+			checkMembership(groups, d.Groups), keys.addKeys(d.CK, d.SK)); err != nil {
 			return err
 		}
 		switch d.Status {
@@ -346,25 +372,21 @@ func (p *Policy) check() error {
 		default:
 			return invalid("unknown device status")
 		}
-		for _, armored := range []string{d.CK, d.SK} {
-			key, err := crypto.ParsePublic(armored)
-			if err != nil {
-				return invalid("a device key: %v", err)
-			}
-			if err := keys.add(key.Fingerprint(), "device key"); err != nil {
-				return err
-			}
-		}
 	}
-	master := p.device(p.MasterID)
-	if master == nil || master.Status != statusActive {
+	if master := p.device(p.MasterID); master == nil || !master.IsActive() {
 		return invalid("the master device is missing")
 	}
-	if err := checkEntries(catalogEntries(p.Entries)); err != nil {
-		return err
-	}
-	for _, e := range p.Entries {
-		if err := checkGroups(e.Groups); err != nil {
+	return nil
+}
+
+// addKeys checks public keys and adds their fingerprints.
+func (u unique) addKeys(armored ...string) error {
+	for _, text := range armored {
+		key, err := crypto.ParsePublic(text)
+		if err != nil {
+			return invalid("a device key: %v", err)
+		}
+		if err := u.add(key.Fingerprint(), "device key"); err != nil {
 			return err
 		}
 	}

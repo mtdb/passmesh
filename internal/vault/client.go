@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"passmesh/internal/crypto"
@@ -415,7 +416,7 @@ func readEntry(repo *git.Repo, commit string, listed CatalogEntry, sk *crypto.Pr
 	if err := entry.check(); err != nil {
 		return nil, fmt.Errorf("entry: %w", err)
 	}
-	if entry.ID != listed.ID || entry.Path != listed.Path {
+	if entry.ID != listed.ID || entry.Path != listed.Path || !slices.Equal(FieldNames(entry.Fields), listed.Fields) {
 		return nil, fmt.Errorf("entry: %w: it is not the listed entry", crypto.ErrVerify)
 	}
 	return &entry, nil

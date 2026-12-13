@@ -177,70 +177,54 @@ func (a *app) complete(typed []string, word string) (candidates []string, files 
 	if client, err := vault.Load(a.dirs.vault()); err == nil {
 		role = client.Identity.Role
 	}
-	offered := func(c *command) bool { return c.role == "" || c.role == role }
-
 	c := &completion{app: a, word: word}
-	command, rest := findCommand(typed)
-	switch {
-	case command != nil && !offered(command):
-		return nil, false
-	case command != nil:
+	if command, rest := findCommand(typed); command == nil {
+		candidates = c.commandNames(role, typed)
+	} else if command.offeredTo(role) {
 		candidates = c.argument(command, rest)
-	case len(typed) <= 1:
-		for i := range commands {
-			words := strings.Fields(commands[i].name)
-			if !offered(&commands[i]) || len(typed) == 1 && (len(words) == 1 || words[0] != typed[0]) {
-				continue
-			}
-			candidates = append(candidates, words[len(typed)])
-		}
-		if len(typed) == 0 {
-			candidates = append(candidates, "help", "--no-prompt", "--help")
-		}
 	}
 	candidates = slices.DeleteFunc(slices.Clone(candidates), func(s string) bool {
-		return !c.anywhere && !strings.HasPrefix(s, c.word) || strings.ContainsFunc(s, unicode.IsControl) ||
-			s == "" || strings.HasPrefix(s, "-") && !strings.HasPrefix(word, "-") && command == nil
+		return s == "" || strings.ContainsFunc(s, unicode.IsControl) || !c.anywhere && !strings.HasPrefix(s, c.word)
 	})
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
 	// Put back the "--flag=" that argument removed from the word.
-	if prefix, found := strings.CutSuffix(word, c.word); found && prefix != "" {
-		for i := range candidates {
-			candidates[i] = prefix + candidates[i]
-		}
+	for i := range candidates {
+		candidates[i] = strings.TrimSuffix(word, c.word) + candidates[i]
 	}
 	return candidates, c.files
 }
 
-// argument offers flags, flag values or arguments of a command.
-func (c *completion) argument(command *command, typed []string) []string {
-	c.call = &call{flags: map[string][]string{}}
-	var waiting *flag
-	onlyArgs := false
-	for _, text := range typed {
-		name, value, hasValue := strings.Cut(text, "=")
-		switch f := command.findFlag(name); {
-		case waiting != nil:
-			c.call.flags[waiting.key()] = append(c.call.flags[waiting.key()], text)
-			waiting = nil
-		case onlyArgs || len(text) < 2 || text[0] != '-':
-			c.call.args = append(c.call.args, text)
-		case text == "--":
-			onlyArgs = true
-		case f != nil && f.value != "" && !hasValue:
-			waiting = f
-		case f != nil:
-			c.call.flags[f.key()] = append(c.call.flags[f.key()], value)
+func (c *command) offeredTo(role vault.Role) bool { return c.role == "" || c.role == role }
+
+// commandNames offers the next word of a command name.
+func (c *completion) commandNames(role vault.Role, typed []string) []string {
+	if len(typed) == 0 && strings.HasPrefix(c.word, "-") {
+		return []string{"--no-prompt", "--help"}
+	}
+	var names []string
+	if len(typed) == 0 {
+		names = []string{"help"}
+	}
+	for i := range commands {
+		words := strings.Fields(commands[i].name)
+		if commands[i].offeredTo(role) && len(typed) < len(words) && slices.Equal(typed, words[:len(typed)]) {
+			names = append(names, words[len(typed)])
 		}
 	}
-	if !onlyArgs && waiting == nil && strings.HasPrefix(c.word, "-") {
+	return names
+}
+
+// argument offers flags, flag values or arguments of a command.
+func (c *completion) argument(command *command, typed []string) []string {
+	waiting, onlyArgs := c.parseTyped(command, typed)
+	if waiting == nil && !onlyArgs && strings.HasPrefix(c.word, "-") {
 		name, value, hasValue := strings.Cut(c.word, "=")
-		if f := command.findFlag(name); hasValue && f != nil && f.value != "" {
-			waiting, c.word = f, value
-		} else {
+		f := command.findFlag(name)
+		if !hasValue || f == nil || f.value == "" {
 			return c.flagNames(command)
 		}
+		waiting, c.word = f, value
 	}
 	if waiting != nil {
 		if waiting.complete == nil {
@@ -253,6 +237,30 @@ func (c *completion) argument(command *command, typed []string) []string {
 		return nil
 	}
 	return command.args[min(position, len(command.args)-1)](c)
+}
+
+// parseTyped reads the words before the current one into c.call. It ignores
+// mistakes. waiting is a flag whose value comes next, and onlyArgs is set
+// after "--".
+func (c *completion) parseTyped(command *command, typed []string) (waiting *flag, onlyArgs bool) {
+	c.call = &call{flags: map[string][]string{}}
+	for i := 0; i < len(typed); i++ {
+		text := typed[i]
+		if text == "--" {
+			c.call.args = append(c.call.args, typed[i+1:]...)
+			return nil, true
+		}
+		if len(text) < 2 || text[0] != '-' {
+			c.call.args = append(c.call.args, text)
+			continue
+		}
+		used, err := command.parseFlag(c.call, typed[i:])
+		if f := command.findFlag(text); err != nil && f != nil && f.value != "" && i == len(typed)-1 {
+			return f, false
+		}
+		i += max(used, 1) - 1
+	}
+	return nil, false
 }
 
 func (c *completion) flagNames(command *command) []string {
@@ -304,46 +312,68 @@ type shellLine struct {
 }
 
 func splitLine(line, wordBreaks string) shellLine {
-	var l shellLine
-	var word strings.Builder
-	started, escaped := false, false
+	s := lineSplitter{breaks: wordBreaks}
 	for _, r := range line {
-		switch {
-		case escaped:
-			if l.quote == '"' && !strings.ContainsRune("$`\"\\", r) {
-				word.WriteRune('\\')
-			}
-			word.WriteRune(r)
-			escaped = false
-		case r == '\\' && l.quote != '\'':
-			escaped, started = true, true
-		case l.quote != 0:
-			if r == l.quote {
-				l.quote = 0
-			} else {
-				word.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			l.quote, started = r, true
-		case r == ' ' || r == '\t' || r == '\n':
-			if started {
-				l.words = append(l.words, word.String())
-			}
-			word.Reset()
-			started, l.kept = false, 0
-		default:
-			word.WriteRune(r)
-			started = true
-			if strings.ContainsRune(wordBreaks, r) {
-				l.kept = word.Len()
-			}
+		s.next(r)
+	}
+	s.last = s.word.String()
+	if len(s.words) > 0 {
+		s.words = s.words[1:]
+	}
+	return s.shellLine
+}
+
+type lineSplitter struct {
+	shellLine
+	breaks  string
+	word    strings.Builder
+	started bool // whether a word has begun, which may still be empty
+	escaped bool // whether the last character was a backslash
+}
+
+func (s *lineSplitter) next(r rune) {
+	switch {
+	case s.escaped:
+		// Inside double quotes, a backslash is special only before these.
+		if s.quote == '"' && !strings.ContainsRune("$`\"\\", r) {
+			s.word.WriteRune('\\')
+		}
+		s.word.WriteRune(r)
+		s.escaped = false
+	case r == '\\' && s.quote != '\'':
+		s.escaped, s.started = true, true
+	case s.quote != 0:
+		s.quoted(r)
+	default:
+		s.unquoted(r)
+	}
+}
+
+func (s *lineSplitter) quoted(r rune) {
+	if r == s.quote {
+		s.quote = 0
+		return
+	}
+	s.word.WriteRune(r)
+}
+
+func (s *lineSplitter) unquoted(r rune) {
+	switch r {
+	case '\'', '"':
+		s.quote, s.started = r, true
+	case ' ', '\t', '\n':
+		if s.started {
+			s.words = append(s.words, s.word.String())
+		}
+		s.word.Reset()
+		s.started, s.kept = false, 0
+	default:
+		s.word.WriteRune(r)
+		s.started = true
+		if strings.ContainsRune(s.breaks, r) {
+			s.kept = s.word.Len()
 		}
 	}
-	l.last = word.String()
-	if len(l.words) > 0 {
-		l.words = l.words[1:]
-	}
-	return l
 }
 
 // quoteCandidate returns the text that readline must insert for a candidate,

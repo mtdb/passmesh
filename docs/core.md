@@ -217,7 +217,7 @@ A new device gives this file to the master (section 8). It never enters the repo
 2. Decrypt the device's catalog with CK and verify it (section 4). Check `kind` and `device_id`.
 3. Compare its generation with the highest one this device has accepted. Reject a lower number, or the same number with a different file hash. Save the new value before using the catalog.
 4. To open an entry, find its path in the catalog, fetch `entries/<id>.pgp` and compare its SHA-256 with the catalog.
-5. Decrypt the entry with SK and verify it. Check that `kind`, `id` and `path` match the catalog.
+5. Decrypt the entry with SK and verify it. Check that `kind` is right, and that `id`, `path` and the field names match the catalog.
 
 Any failed check is an error. A client MUST NOT fall back to another commit.
 

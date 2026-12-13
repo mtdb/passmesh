@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,19 +53,16 @@ type File struct {
 	OID string
 }
 
+// scpAddress matches addresses such as git@github.com:OWNER/vault.git. The
+// host cannot start with "-", and "::" and "://" name other transports.
+var scpAddress = regexp.MustCompile(`^[^-/: ][^/: ]*:(?:[^:/]|/[^/])`)
+
 // CheckURL accepts SSH URLs, scp-style addresses and absolute local paths.
 func CheckURL(url string) error {
-	for _, r := range url {
-		if r < ' ' || r == 0x7f {
-			return errors.New("the repository URL contains control characters")
-		}
+	if strings.ContainsFunc(url, unicode.IsControl) {
+		return errors.New("the repository URL contains control characters")
 	}
-	if strings.HasPrefix(url, "ssh://") || IsLocal(url) {
-		return nil
-	}
-	host, path, found := strings.Cut(url, ":")
-	if found && host != "" && path != "" && !strings.HasPrefix(url, "-") &&
-		!strings.HasPrefix(path, ":") && !strings.ContainsAny(host, "/ ") && !strings.HasPrefix(path, "//") {
+	if strings.HasPrefix(url, "ssh://") || IsLocal(url) || scpAddress.MatchString(url) {
 		return nil
 	}
 	return errors.New("the repository must be an SSH URL, such as git@github.com:OWNER/vault.git")

@@ -174,28 +174,40 @@ func (c *command) parse(args []string) (*call, error) {
 			parsed.args = append(parsed.args, arg)
 			continue
 		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		f := c.findFlag(name)
-		switch {
-		case f == nil:
-			return nil, c.misuse("unknown option")
-		case f.value == "" && hasValue:
-			return nil, c.misuse("--" + f.long + " takes no value")
-		case f.value != "" && !hasValue:
-			if i++; i == len(args) {
-				return nil, c.misuse("--" + f.long + " needs a value")
-			}
-			value = args[i]
+		used, err := c.parseFlag(parsed, args[i:])
+		if err != nil {
+			return nil, err
 		}
-		if f.value != "" && len(parsed.flags[f.key()]) > 0 && !f.repeat {
-			return nil, c.misuse("--" + f.long + " was given twice")
-		}
-		parsed.flags[f.key()] = append(parsed.flags[f.key()], value)
+		i += used - 1
 	}
 	if len(parsed.args) < c.min || c.max >= 0 && len(parsed.args) > c.max {
 		return nil, c.misuse("wrong number of arguments")
 	}
 	return parsed, nil
+}
+
+// parseFlag adds the flag at the start of args and returns how many arguments
+// it takes up.
+func (c *command) parseFlag(parsed *call, args []string) (used int, err error) {
+	name, value, hasValue := strings.Cut(args[0], "=")
+	used = 1
+	f := c.findFlag(name)
+	switch {
+	case f == nil:
+		return 0, c.misuse("unknown option")
+	case f.value == "" && hasValue:
+		return 0, c.misuse("--" + f.long + " takes no value")
+	case f.value != "" && !hasValue:
+		if len(args) == 1 {
+			return 0, c.misuse("--" + f.long + " needs a value")
+		}
+		value, used = args[1], 2
+	}
+	if f.value != "" && len(parsed.flags[f.key()]) > 0 && !f.repeat {
+		return 0, c.misuse("--" + f.long + " was given twice")
+	}
+	parsed.flags[f.key()] = append(parsed.flags[f.key()], value)
+	return used, nil
 }
 
 func (c *command) misuse(problem string) error {
@@ -230,22 +242,19 @@ func (a *app) dispatch(args []string) error {
 	for len(args) > 0 && args[0] == "--no-prompt" {
 		global, args = append(global, args[0]), args[1:]
 	}
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 {
 		a.printHelp()
-		if len(args) == 0 {
-			return fmt.Errorf("%w: no command", errUsage)
-		}
+		return fmt.Errorf("%w: no command", errUsage)
+	}
+	if args[0] == "help" || wantsHelp(args[:1]) {
+		a.printHelp()
 		return nil
 	}
 	c, rest := findCommand(args)
 	if c == nil {
 		return fmt.Errorf("%w: unknown command; see \"passmesh help\"", errUsage)
 	}
-	options := rest
-	if end := slices.Index(rest, "--"); end >= 0 {
-		options = rest[:end]
-	}
-	if slices.Contains(options, "--help") || slices.Contains(options, "-h") {
+	if wantsHelp(rest) {
 		fmt.Fprintf(a.out, "%s\n\nUsage: passmesh %s\n", c.help, c.synopsis())
 		return nil
 	}
@@ -259,15 +268,30 @@ func (a *app) dispatch(args []string) error {
 	}
 	if c.role == vault.RoleMaster {
 		// Checked first, so that a reader never gets as far as a prompt.
-		client, err := vault.Load(a.dirs.vault())
-		if err != nil {
+		if err := a.requireMaster(); err != nil {
 			return err
-		}
-		if client.Identity.Role != vault.RoleMaster {
-			return vault.ErrNotMaster
 		}
 	}
 	return c.run(a, parsed)
+}
+
+// wantsHelp reports whether the options before "--" ask for help.
+func wantsHelp(args []string) bool {
+	if end := slices.Index(args, "--"); end >= 0 {
+		args = args[:end]
+	}
+	return slices.Contains(args, "--help") || slices.Contains(args, "-h")
+}
+
+func (a *app) requireMaster() error {
+	client, err := vault.Load(a.dirs.vault())
+	if err != nil {
+		return err
+	}
+	if client.Identity.Role != vault.RoleMaster {
+		return vault.ErrNotMaster
+	}
+	return nil
 }
 
 func (a *app) printHelp() {

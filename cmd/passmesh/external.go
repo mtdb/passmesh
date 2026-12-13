@@ -115,14 +115,23 @@ func (a *app) runClearClipboard(args []string) int {
 	return exitOK
 }
 
+// memoryDir returns the user's runtime directory if it is held in memory.
+func memoryDir() (string, error) {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	var fs unix.Statfs_t
+	if !filepath.IsAbs(dir) || unix.Statfs(dir, &fs) != nil ||
+		fs.Type != unix.TMPFS_MAGIC && fs.Type != unix.RAMFS_MAGIC {
+		return "", errors.New("XDG_RUNTIME_DIR is not held in memory, so editing there is not safe; use \"edit --stdin\"")
+	}
+	return dir, nil
+}
+
 // editText opens text in the user's editor. The file is held in memory, in a
 // private directory that is removed afterwards.
 func (a *app) editText(text string) (string, error) {
-	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-	var fs unix.Statfs_t
-	if !filepath.IsAbs(runtimeDir) || unix.Statfs(runtimeDir, &fs) != nil ||
-		fs.Type != unix.TMPFS_MAGIC && fs.Type != unix.RAMFS_MAGIC {
-		return "", errors.New("XDG_RUNTIME_DIR is not held in memory, so editing there is not safe; use \"edit --stdin\"")
+	runtimeDir, err := memoryDir()
+	if err != nil {
+		return "", err
 	}
 	dir, err := os.MkdirTemp(runtimeDir, "passmesh-")
 	if err != nil {
@@ -133,35 +142,46 @@ func (a *app) editText(text string) (string, error) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return "", err
 	}
-	editor := []string{"vi"}
-	for _, name := range []string{"EDITOR", "VISUAL"} {
+	if err := runEditor(path); err != nil {
+		return "", fmt.Errorf("the editor failed, and nothing was changed: %w", err)
+	}
+	data, err := os.ReadFile(path)
+	return string(data), err
+}
+
+// editorCommand returns the words of VISUAL or EDITOR. No shell reads them.
+func editorCommand() []string {
+	for _, name := range []string{"VISUAL", "EDITOR"} {
 		if words := strings.Fields(os.Getenv(name)); len(words) > 0 {
-			editor = words
+			return words
 		}
 	}
-	// Signals reach the editor too. Outlive it, so that the file is removed.
+	return []string{"vi"}
+}
+
+// runEditor waits for the editor, also when a signal arrives, so that the
+// caller can remove the file.
+func runEditor(path string) error {
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
+	editor := editorCommand()
 	cmd := exec.Command(editor[0], append(editor[1:], path)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("start the editor: %w", err)
+		return err
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
 	for {
 		select {
 		case received := <-signals:
+			// The terminal sends SIGINT to the editor by itself.
 			if received != syscall.SIGINT {
 				_ = cmd.Process.Signal(received)
 			}
 		case err := <-finished:
-			if err != nil {
-				return "", fmt.Errorf("the editor failed, and nothing was changed: %w", err)
-			}
-			data, err := os.ReadFile(path)
-			return string(data), err
+			return err
 		}
 	}
 }

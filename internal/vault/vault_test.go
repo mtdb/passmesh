@@ -271,6 +271,8 @@ func TestForgedEntries(t *testing.T) {
 	otherID.ID = b.ID
 	noFields := *genuine
 	noFields.Fields = nil
+	otherFields := *genuine
+	otherFields.Fields = []Field{{"username", "x"}}
 	files := v.files()
 	generation := view.Catalog.Generation
 	for name, c := range map[string]struct {
@@ -284,6 +286,7 @@ func TestForgedEntries(t *testing.T) {
 		"signed by its own CK": {sealFor(t, genuine, r.ck, r.sk), true},
 		"another path":         {sealFor(t, renamed, v.sk, r.sk), true},
 		"another ID":           {sealFor(t, otherID, v.sk, r.sk), true},
+		"other fields":         {sealFor(t, otherFields, v.sk, r.sk), true},
 		"no fields":            {sealFor(t, noFields, v.sk, r.sk), true},
 		"too large":            {sealRaw(t, make([]byte, maxEntrySize+1), v.sk, r.sk), true},
 		"for another device":   {sealFor(t, genuine, v.sk, v.sk), true},

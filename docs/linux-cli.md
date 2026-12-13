@@ -62,7 +62,7 @@ While SK is cached, other programs running as the same user could read it. On th
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
-Both forms of `init` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question.
+`init <url>` and `init --reader` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question, and `--generation <number>` the question that `--restore` asks.
 
 During `init`, ask where to save the initial backup of the passphrase-protected master SK and the complete encrypted repository. The user must retain the passphrase securely and update the repository backup as the vault changes. If `init` is interrupted after that point, run it again to finish.
 
