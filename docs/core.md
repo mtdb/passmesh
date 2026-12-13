@@ -1,0 +1,250 @@
+# PassMesh Core
+
+**Version:** 0.3 draft, 13 December 2026. Replaces the v0.2 architecture specification.
+
+PassMesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
+
+This document defines what every client shares: the security model, keys, file format and publishing rules. Each client has its own document:
+
+| Document | Status |
+| --- | --- |
+| [Linux CLI](linux-cli.md) | First release |
+| [Browser extension](browser-extension.md) | Later, direction agreed |
+| [Web view](web-view.md) | Later, notes only |
+
+MUST marks a requirement. Everything here is decided unless it is listed under [Open questions](#9-open-questions).
+
+## 1. Model
+
+- **Master device.** The first client. It is the only writer: it creates entries, manages groups and devices, and signs everything.
+- **Reader devices.** Every other client. Readers never write to the vault.
+- **Entry.** One secret item with one or more fields, stored as one encrypted file. It is the smallest unit of sharing.
+- **Group.** A label that connects devices to entries. A device can read an entry if they have at least one group in common. An entry with no group is readable only by the master.
+- **Catalog.** One encrypted file per device that lists the names of the entries it can read. It contains no secret values.
+
+### Not in scope
+
+Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits, hardware keys and a native Android client.
+
+## 2. Keys
+
+| Key | Who has it | Purpose | Unlock |
+| --- | --- | --- | --- |
+| CK, catalog key | Every device | Decrypt its own catalog: entry and field names | Automatic, with the user's system session |
+| SK, secret key | Every device | Decrypt the entries shared with it | Passphrase, for a short time |
+| Repository credential | Every device | Reach the Git repository. Read-only for readers, read/write for the master | Automatic |
+
+**The master's SK is also the signing key.** It is one OpenPGP key with a signing primary key and an encryption subkey. Its fingerprint is the identity of the vault, and every reader pins it. There is no separate admin key or recovery key.
+
+Rules:
+
+- CK and SK MUST be generated independently. CK MUST NOT be able to unlock or decrypt anything protected by SK.
+- Every vault has its own master key. It MUST NOT be reused for another vault.
+- Private keys, passphrases and repository credentials MUST NOT enter the vault repository.
+- OpenPGP user IDs MUST NOT contain personal names or email addresses.
+
+### Consequences of this design
+
+- **Entry names are protected by the user's login, not by a passphrase.** Anyone using an unlocked session, or any program running as that user, can read them.
+- **The master SK is a single point of compromise.** Whoever steals it and its passphrase can read every entry and sign as the master. The response is a new vault, re-enrolled devices and changed passwords.
+- **The master SK is a single point of loss.** Without the key or its backup, the vault cannot be administered, and entries shared with no other device are lost. Creating a vault MUST include a backup of this key.
+
+## 3. Security model
+
+Trusted: the master device, and each device for the entries it can read. Not trusted: the Git host, the network and the repository contents.
+
+| If this is compromised | The attacker gets |
+| --- | --- |
+| Git host or repository credential | Encrypted files, their sizes, dates and history, and the key IDs showing which keys can open each file. No names or values. |
+| Git write access | The ability to delete, withhold or replay files. Forged files are rejected. |
+| A device's CK | The names in that device's current and past catalogs. |
+| A device's SK | Every entry version ever encrypted to that device. |
+| The master SK | Everything. |
+
+### Limits that always apply
+
+- **Any reader can download the whole encrypted repository.** Encryption decides who can read an entry. Git access does not.
+- **Access already given cannot be taken back.** Old versions stay in Git history and remain readable with the old key. After unsharing an entry or revoking a device, change the actual password at the service.
+- **A host can hide new versions.** Readers detect a return to an older version, but not that a newer one exists.
+- PassMesh does not protect against malware running as the user on an unlocked device.
+
+## 4. Cryptography
+
+| Use | Choice |
+| --- | --- |
+| Go clients | GopenPGP v3, default profile |
+| Browser clients that decrypt locally | OpenPGP.js v6 |
+| Keys | OpenPGP v4, Ed25519 for signing and X25519 for encryption |
+| Messages | AES-256 with integrity protection (SEIPDv1), no compression |
+
+This profile is deliberately conservative: standard `gpg` can read it, so a vault can be recovered without PassMesh. GopenPGP's RFC 9580 profile creates v6 keys, which GnuPG does not support.
+
+Each file is signed by the master and then encrypted once to all its recipients. Changing the recipients MUST create a new message with a new session key.
+
+### Verification
+
+A client MUST reject a file, and release none of its content, unless:
+
+1. decryption and the integrity check succeed;
+2. the signature is valid; and
+3. the key that verified the signature has the pinned master fingerprint.
+
+**Check 3 must be explicit.** In GopenPGP v3.5.2, `SignatureError()` also returns nil when the message was signed by the key used to decrypt it, even if only the master was given as the verification key. Without check 3, a stolen CK could be used to forge that device's catalog. OpenPGP.js does not have this problem when the master is the only verification key and `expectSigned` is set. In GopenPGP, compare the fingerprint of `SignedByKey()` with the pinned one. Do not use `SignedByFingerprint()`, which can return a value taken from the signature itself.
+
+## 5. Repository format
+
+```text
+vault.json                  public: format version and master public key
+policy.pgp                  readable by: master SK
+catalogs/<device-id>.pgp    readable by: that device's CK
+entries/<entry-id>.pgp      readable by: master SK + SK of each allowed device
+```
+
+The repository MUST contain nothing else. IDs are random lowercase UUIDv4 and are never reused.
+
+### vault.json
+
+```json
+{"schema": 1, "master_public_key": "<armored public key>"}
+```
+
+This file is not signed. A client MUST use the key only if its fingerprint matches the one it pinned.
+
+### Entry
+
+```json
+{
+  "schema": 1,
+  "kind": "entry",
+  "id": "<entry-id>",
+  "path": "dev/github",
+  "fields": [
+    {"name": "password", "value": "<secret>"},
+    {"name": "username", "value": "<username>"}
+  ]
+}
+```
+
+Every device that can read an entry can read all its fields. Keep recovery codes or OTP seeds in a separate entry if some devices should not have them.
+
+### Catalog
+
+```json
+{
+  "schema": 1,
+  "kind": "catalog",
+  "device_id": "<device-id>",
+  "generation": 42,
+  "issued_at": "2026-12-13T08:00:00Z",
+  "entries": [
+    {
+      "id": "<entry-id>",
+      "path": "dev/github",
+      "sha256": "<hash of the encrypted entry file>",
+      "fields": ["password", "username"]
+    }
+  ]
+}
+```
+
+### Policy
+
+```json
+{
+  "schema": 1,
+  "kind": "policy",
+  "generation": 42,
+  "master_id": "<device-id>",
+  "groups": [{"id": "<group-id>", "name": "work"}],
+  "devices": [
+    {
+      "id": "<device-id>",
+      "name": "work-laptop",
+      "status": "active",
+      "ck": "<armored public key>",
+      "sk": "<armored public key>",
+      "groups": ["<group-id>"]
+    }
+  ],
+  "entries": [
+    {
+      "id": "<entry-id>",
+      "path": "dev/github",
+      "sha256": "<hash of the encrypted entry file>",
+      "fields": ["password", "username"],
+      "groups": ["<group-id>"]
+    }
+  ]
+}
+```
+
+The policy is the source of truth for access. Device status is `active` or `revoked`.
+
+### Validation
+
+- Files are UTF-8 JSON. Reject invalid UTF-8, duplicate keys, duplicate IDs or paths, and unknown `schema` or `kind` values. Ignore unknown keys.
+- Paths are case-sensitive and NFC-normalized. Reject empty, `.` and `..` segments and control characters.
+- Limits: 1 MiB per entry, 10 MiB per catalog or policy, 10,000 entries, 256 fields per entry, 1,024 bytes per path and 128 bytes per field name.
+
+## 6. Reading
+
+1. Fetch the branch and fix one commit. Read everything from that commit until the next sync.
+2. Decrypt the device's catalog with CK and verify it (section 4). Check `kind` and `device_id`.
+3. Compare its generation with the highest one this device has accepted. Reject a lower number, or the same number with a different file hash. Save the new value before using the catalog.
+4. To open an entry, find its path in the catalog, fetch `entries/<id>.pgp` and compare its SHA-256 with the catalog.
+5. Decrypt the entry with SK and verify it. Check that `kind`, `id` and `path` match the catalog.
+
+Any failed check is an error. A client MUST NOT fall back to another commit.
+
+The saved generation MUST be kept outside the Git cache, so that clearing the cache does not disable this protection.
+
+## 7. Publishing
+
+Only the master publishes. One user action produces one commit:
+
+1. Lock the local vault, fetch, and verify the current policy. Stop if the remote is not the commit the master last accepted or published.
+2. Apply the change and work out the recipients of each affected entry: the master plus every active device with a group in common.
+3. Re-encrypt entries whose content, path or recipients changed.
+4. Increase the policy generation by one. Rebuild each catalog whose entry list changed and give it that generation. Leave other catalogs untouched.
+5. Check the complete result against the policy, commit with a generic message and identity, and push without force.
+
+If the push is rejected, stop. Never merge, rebase or force-push. If the result is unclear, fetch and check whether the commit arrived before trying again.
+
+Before a change that affects access, show which devices gain or lose which entries.
+
+## 8. Devices
+
+### Adding a device
+
+1. The new device creates its ID, CK and SK.
+2. The user sets up a read-only repository credential: a deploy key created by the device, or a GitHub token for browser clients.
+3. The device exports a **request**: its ID, name, and public CK and SK. It contains nothing secret, but it must not be altered in transit.
+4. The user compares the request code (the first 128 bits of the file's SHA-256) on both devices, then approves it on the master and chooses its groups.
+5. The master publishes the updated policy, entries and catalogs.
+6. The user gives the new device the master fingerprint over a trusted channel. The device pins it and opens its catalog.
+
+No approval file is needed. The catalog is already signed by the master, encrypted to this device and bound to its ID. The ID is new, so no older catalog exists to replay.
+
+### Revoking a device
+
+1. Mark the device as revoked, re-encrypt every entry it could read without its key, delete its catalog and publish.
+2. Remove its credential at the Git host.
+3. Show the entries it could read, including past ones, so the user can change those passwords.
+
+Steps 1 and 2 are independent. The client MUST report each one separately and MUST NOT report success until both are confirmed.
+
+To replace a device's keys, add it as a new device and revoke the old one.
+
+### Restoring the master
+
+A backup holds the master SK, protected by its passphrase, and a full copy of the encrypted repository. Restoring it on a new machine keeps the same fingerprint, so readers do not need to enroll again. The restored master creates a new CK.
+
+The user MUST confirm the latest generation shown by any reader. If the restored repository is older than that, the master must fetch a newer copy or publish with a higher generation, or readers will reject its catalogs.
+
+## 9. Open questions
+
+| Question | Needed for |
+| --- | --- |
+| Does the Git host serve lazy blob fetches reliably through a read-only deploy key? | Linux CLI |
+| Are entry names enough to match websites, or is an `origins` list needed in the policy and catalog? | Browser extension |
+| How should CK unlock automatically in a browser without an installed app? | Web view |

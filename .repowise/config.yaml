@@ -1,0 +1,19 @@
+embedder: mock
+editor_setup: false
+provider: mock
+decisions:
+  llm: false
+refactoring:
+  llm:
+    enabled: false
+mcp:
+  tools: lean
+editor_files:
+  claude_md: false
+  agents_md: false
+security:
+  patterns:
+    # RepoWise's built-in private key check does not recognize OpenPGP keys.
+    - name: pgp-private-key
+      regex: 'BEGIN PGP PRIVATE[ ]KEY BLOCK'
+      severity: high

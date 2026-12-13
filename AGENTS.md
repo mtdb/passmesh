@@ -1,0 +1,35 @@
+# Agent instructions
+
+PassMesh is a password manager that stores OpenPGP-encrypted secrets in Git. Read `docs/core.md` and the document for the client you are changing before you start. Build the Linux CLI first, in the milestone order in `docs/linux-cli.md`.
+
+## Working rules
+
+- Keep changes focused, simple and maintainable. Do not build anything listed as out of scope or later.
+- The documents in `docs/` are the source of truth. If code and documents disagree, or a question is still open, ask instead of guessing.
+- Update the documents when behavior, commands or the file format change.
+- Add or update tests when behavior changes. Run the relevant tests and report what you verified.
+- Do not silence errors, disable checks or skip tests without a documented reason.
+- Ask before adding a dependency. Prefer the Go standard library.
+- Do not bypass hooks with `--no-verify`.
+
+## Quality checks
+
+- After substantial edits, run `./scripts/quality.sh --fast` and fix failures. It runs `gofmt`, `go vet` and `go test`, and skips them until `go.mod` exists.
+- Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
+- Use only the deterministic RepoWise checks as quality gates, never its model-backed commands.
+- In a new clone, run `repowise init --yes --no-prose --no-editor-setup` and `uvx pre-commit install`.
+
+## Architecture
+
+- Only `internal/crypto` may use GopenPGP, and only `internal/git` may run `git` or `ssh`.
+- Only the master writes to the vault. Reader code must not contain a way to publish.
+- Put format examples shared between clients in `testdata/`.
+
+## Security rules
+
+- Never implement cryptography. Use GopenPGP in Go and OpenPGP.js in browsers.
+- Release no decrypted content until every check in "Verification" in `docs/core.md` passes. In Go, a nil `SignatureError()` is not enough: compare the fingerprint of `SignedByKey()` with the pinned master.
+- Every change to reading or verification needs tests for rejected input, including files signed by the device's own keys.
+- Never put secrets, entry names or tokens in arguments, environment variables, logs, error messages or commit messages.
+- Run external programs with explicit arguments, never through a shell.
+- Use only synthetic data and throwaway keys. Never read the user's real password store, keyring, or SSH or GPG keys.
