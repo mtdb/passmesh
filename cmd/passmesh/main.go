@@ -88,6 +88,7 @@ func exitCode(err error) int {
 		{crypto.ErrVerify, exitVerify},
 		{vault.ErrFormat, exitVerify},
 		{git.ErrTooLarge, exitVerify},
+		{git.ErrMissing, exitVerify},
 		{git.ErrRemote, exitNetwork},
 	} {
 		if errors.Is(err, known.err) {

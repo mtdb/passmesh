@@ -109,14 +109,20 @@ func TestSecretService(t *testing.T) {
 	}
 	defer func() { _ = daemon.Process.Kill(); _ = daemon.Wait() }()
 	var service SecretService
-	for range 50 {
-		if service.Available() {
+	// Wait without starting a service: the bus would start a second, locked
+	// keyring.
+	err := ErrLocked
+	for range 100 {
+		if _, err = service.Get("missing", false); errors.Is(err, ErrNotStored) {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := service.Get("missing", false); !errors.Is(err, ErrNotStored) {
-		t.Errorf("missing item: %v", err)
+	if !errors.Is(err, ErrNotStored) {
+		t.Fatalf("missing item: %v", err)
+	}
+	if !service.Available() {
+		t.Error("the service is not available")
 	}
 	for _, value := range []string{"one", "two\x00binary"} {
 		if err := service.Put("name", []byte(value)); err != nil {

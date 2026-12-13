@@ -1,0 +1,110 @@
+package git
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCheckURL(t *testing.T) {
+	for _, url := range []string{"git@github.com:OWNER/vault.git", "ssh://git@example.org:2222/vault.git", "host:vault", "/srv/vault.git"} {
+		if err := CheckURL(url); err != nil {
+			t.Errorf("CheckURL(%q): %v", url, err)
+		}
+	}
+	for _, url := range []string{"", "vault.git", "https://example.org/vault.git", "http://x/y", "file:///srv/vault.git",
+		"ext::sh -c id", "-oProxyCommand=id:x", "--upload-pack=id:x", "git@host:a\nb", "host:"} {
+		if CheckURL(url) == nil {
+			t.Errorf("CheckURL(%q) succeeded", url)
+		}
+	}
+}
+
+func TestSSHArguments(t *testing.T) {
+	args := sshArgs("/home/a b/100%/key", "/known", true, []string{"git@example.org", "git-upload-pack 'x'"})
+	for _, want := range []string{
+		`IdentityFile="/home/a b/100%%/key"`, "IdentitiesOnly=yes", "IdentityAgent=none", "ForwardAgent=no",
+		"StrictHostKeyChecking=yes", "BatchMode=yes",
+	} {
+		if !slices.Contains(args, want) {
+			t.Errorf("missing %s in %q", want, args)
+		}
+	}
+	if !slices.Equal(args[len(args)-2:], []string{"git@example.org", "git-upload-pack 'x'"}) {
+		t.Errorf("git's arguments are not last: %q", args)
+	}
+	if !slices.Contains(sshArgs("k", "h", false, nil), "StrictHostKeyChecking=ask") {
+		t.Error("an unknown host is not asked about")
+	}
+}
+
+func TestCommitAndRead(t *testing.T) {
+	r := &Repo{Dir: filepath.Join(t.TempDir(), "repo.git"), Offline: true}
+	if err := r.Init("/nonexistent", false); err != nil {
+		t.Fatal(err)
+	}
+	binary := []byte("a\x00b\nM 100644 inline x\n")
+	first, err := r.Commit("", map[string][]byte{"dir/one": binary, "two": []byte("2")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.Commit(first, map[string][]byte{"three": {}}, []string{"two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := r.List(second)
+	if err != nil || len(files) != 2 || files[0].Path != "dir/one" || files[1].Path != "three" {
+		t.Fatalf("List = %v, %v", files, err)
+	}
+	if got, err := r.Read(second, "dir/one", 100); err != nil || string(got) != string(binary) {
+		t.Errorf("Read = %q, %v", got, err)
+	}
+	if _, err := r.Read(second, "dir/one", len(binary)-1); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("large file: %v", err)
+	}
+	if _, err := r.Read(second, "two", 100); !errors.Is(err, ErrMissing) {
+		t.Errorf("deleted file: %v", err)
+	}
+	if err := r.ReadAll(second, []string{"two"}, 100, func(string, []byte) error { return nil }); !errors.Is(err, ErrMissing) {
+		t.Errorf("ReadAll of a deleted file: %v", err)
+	}
+	if history, err := r.History(second); err != nil || !slices.Equal(history, []string{second, first}) {
+		t.Errorf("History = %v, %v", history, err)
+	}
+	for _, c := range []struct {
+		old, commit string
+		want        bool
+	}{{first, second, true}, {second, second, true}, {second, first, false}} {
+		if got, err := r.IsAncestor(c.old, c.commit); err != nil || got != c.want {
+			t.Errorf("IsAncestor = %v, %v; want %v", got, err, c.want)
+		}
+	}
+	if _, err := r.Fetch(false); err == nil {
+		t.Error("an offline repository used the network")
+	}
+}
+
+func TestErrorsFromTheServer(t *testing.T) {
+	err := remoteError("remote: \x1b[2Jhello\r\nbye\n")
+	if strings.ContainsAny(err.Error(), "\x1b\r") || !strings.Contains(err.Error(), "hello") {
+		t.Errorf("error = %q", err)
+	}
+}
+
+// The user's configuration, hooks and environment must not affect git.
+func TestIgnoresUserConfiguration(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[core\nbroken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_DIR", "/nonexistent")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "broken")
+	r := &Repo{Dir: filepath.Join(home, "repo.git"), Offline: true}
+	if err := r.Init("/x", false); err != nil {
+		t.Error(err)
+	}
+}
