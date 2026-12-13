@@ -1,0 +1,478 @@
+package main
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+
+	"passmesh/internal/vault"
+)
+
+const (
+	defaultLength = 25
+	maxLength     = 4096
+	letters       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	symbols       = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+	maxInput      = 1 << 20
+)
+
+// master runs use with the unlocked master while holding the lock.
+func (a *app) master(use func(*vault.Master) error) error {
+	release, err := a.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	client, err := vault.Load(a.dirs.vault())
+	if err != nil {
+		return err
+	}
+	if err := client.Ready(); err != nil {
+		return err
+	}
+	cfg, _, err := a.readConfig()
+	if err != nil {
+		return err
+	}
+	sk, err := a.sk(client)
+	if err != nil {
+		return err
+	}
+	defer sk.Wipe()
+	m, err := client.AsMaster(cfg.URL, sk)
+	if err != nil {
+		return err
+	}
+	client.SetNetwork(true, a.noPrompt)
+	return use(m)
+}
+
+// approval says when a change to who can read what must be confirmed.
+type approval int
+
+const (
+	// showAccess only prints the change.
+	showAccess approval = iota
+	// askAccess asks before publishing it.
+	askAccess
+	// askAlways asks even if no device is affected.
+	askAlways
+)
+
+// change prepares one change, shows which devices gain or lose which entries,
+// and publishes it as one commit.
+func (a *app) change(when approval, prepare func(*vault.Edit) error) error {
+	return a.master(func(m *vault.Master) error {
+		edit, err := m.Begin()
+		if err != nil {
+			return err
+		}
+		if err := prepare(edit); err != nil {
+			return err
+		}
+		return a.publish(edit, when)
+	})
+}
+
+func (a *app) publish(edit *vault.Edit, when approval) error {
+	if !edit.Changed() {
+		a.note("Nothing to change.")
+		return nil
+	}
+	changes := edit.AccessChanges()
+	for _, change := range changes {
+		for _, path := range change.Gains {
+			a.note("%s gains %s", change.Device, path)
+		}
+		for _, path := range change.Loses {
+			a.note("%s loses %s", change.Device, path)
+		}
+	}
+	if when == askAlways || len(changes) > 0 && when == askAccess {
+		if err := a.require("Publish this change?", false); err != nil {
+			return err
+		}
+	}
+	if err := edit.Publish(); err != nil {
+		return err
+	}
+	a.note("Published generation %d.", edit.Policy().Generation)
+	return nil
+}
+
+func unless(force bool, ask approval) approval {
+	if force {
+		return showAccess
+	}
+	return ask
+}
+
+// readFields parses the format of "edit" and "--stdin": the password on the
+// first line, then one "name: value" per line. An empty first line means that
+// there is no password.
+func readFields(text string) ([]vault.Field, error) {
+	var fields []vault.Field
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case line == "":
+			continue
+		case i == 0:
+			fields = append(fields, vault.Field{Name: passwordField, Value: line})
+			continue
+		}
+		name, value, found := strings.Cut(line, ": ")
+		if !found {
+			name, found = strings.CutSuffix(line, ":")
+		}
+		name = vault.NormalizePath(strings.TrimSpace(name))
+		if !found || vault.CheckName(name) != nil {
+			return nil, fmt.Errorf("line %d is not in the form \"name: value\"", i+1)
+		}
+		if slices.ContainsFunc(fields, func(f vault.Field) bool { return f.Name == name }) {
+			return nil, fmt.Errorf("line %d repeats a field name", i+1)
+		}
+		fields = append(fields, vault.Field{Name: name, Value: value})
+	}
+	if len(fields) == 0 {
+		return nil, errors.New("the entry would be empty")
+	}
+	return fields, nil
+}
+
+// writeFields is the reverse of readFields.
+func writeFields(fields []vault.Field) (string, error) {
+	var password string
+	var rest strings.Builder
+	for _, f := range fields {
+		if f.Name == passwordField && f.Value != "" {
+			password = f.Value
+			continue
+		}
+		fmt.Fprintf(&rest, "%s: %s\n", f.Name, f.Value)
+	}
+	text := password + "\n" + rest.String()
+	// The format cannot hold every entry, such as a value with line breaks.
+	again, err := readFields(text)
+	if err != nil || len(again) != len(fields) {
+		return "", errors.New("the entry cannot be shown as \"name: value\" lines; replace it with \"insert --stdin --force\"")
+	}
+	for _, f := range again {
+		if !slices.Contains(fields, f) {
+			return "", errors.New("the entry cannot be shown as \"name: value\" lines; replace it with \"insert --stdin --force\"")
+		}
+	}
+	return text, nil
+}
+
+func (a *app) readInput() ([]vault.Field, error) {
+	data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxInput {
+		return nil, errors.New("the input is too large")
+	}
+	return readFields(string(data))
+}
+
+// askPassword asks for a new password, twice unless echo is set.
+func (a *app) askPassword(echo bool) ([]vault.Field, error) {
+	var password string
+	if echo {
+		text, err := a.prompt.line("Password: ")
+		if err != nil {
+			return nil, err
+		}
+		password = text
+	} else {
+		first, err := a.prompt.secret("Password: ")
+		if err != nil {
+			return nil, err
+		}
+		second, err := a.prompt.secret("Repeat the password: ")
+		if err != nil {
+			return nil, err
+		}
+		if string(first) != string(second) {
+			return nil, errors.New("the passwords do not match")
+		}
+		password = string(first)
+	}
+	if password == "" {
+		return nil, errors.New("the password must not be empty")
+	}
+	return []vault.Field{{Name: passwordField, Value: password}}, nil
+}
+
+// newPath normalizes and checks a path given for a new entry.
+func newPath(path string) (string, error) {
+	path = vault.NormalizePath(path)
+	if err := vault.CheckPath(path); err != nil {
+		return "", fmt.Errorf("%w: %v", errUsage, err)
+	}
+	return path, nil
+}
+
+func (a *app) insert(c *call) error {
+	path, err := newPath(c.args[0])
+	if err != nil {
+		return err
+	}
+	return a.change(showAccess, func(edit *vault.Edit) error {
+		if edit.Policy().FindEntry(path) != nil {
+			if err := a.require("The entry already exists. Replace all its fields?", c.has("force")); err != nil {
+				return err
+			}
+		}
+		read := func() ([]vault.Field, error) { return a.askPassword(c.has("echo")) }
+		if c.has("stdin") {
+			read = a.readInput
+		}
+		fields, err := read()
+		if err != nil {
+			return err
+		}
+		if err := edit.SetFields(path, fields); err != nil {
+			return err
+		}
+		return edit.Share(path, normalized(c.flags["group"]))
+	})
+}
+
+func normalized(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = vault.NormalizePath(name)
+	}
+	return out
+}
+
+func randomPassword(length int, alphabet string) (string, error) {
+	password := make([]byte, length)
+	for i := range password {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+		if err != nil {
+			return "", err
+		}
+		password[i] = alphabet[n.Int64()]
+	}
+	return string(password), nil
+}
+
+func (a *app) generate(c *call) error {
+	path, err := newPath(c.args[0])
+	if err != nil {
+		return err
+	}
+	length := defaultLength
+	if len(c.args) == 2 {
+		if length, err = strconv.Atoi(c.args[1]); err != nil || length < 1 || length > maxLength {
+			return fmt.Errorf("%w: the length must be a number from 1 to %d", errUsage, maxLength)
+		}
+	}
+	alphabet := letters + symbols
+	if c.has("no-symbols") {
+		alphabet = letters
+	}
+	password, err := randomPassword(length, alphabet)
+	if err != nil {
+		return err
+	}
+	err = a.change(showAccess, func(edit *vault.Edit) error {
+		field := vault.Field{Name: passwordField, Value: password}
+		fields := []vault.Field{field}
+		if edit.Policy().FindEntry(path) != nil {
+			if err := a.require("The entry already exists. Replace its password?", c.has("force")); err != nil {
+				return err
+			}
+			old, err := edit.Fields(path)
+			if err != nil {
+				return err
+			}
+			if i := fieldIndex(vault.FieldNames(old), passwordField); i >= 0 {
+				old[i] = field
+				fields = old
+			} else {
+				fields = append(fields, old...)
+			}
+		}
+		return edit.SetFields(path, fields)
+	})
+	if err != nil {
+		return err
+	}
+	if c.has("clip") {
+		return a.copyToClipboard(password)
+	}
+	_, err = fmt.Fprintln(a.out, password)
+	return err
+}
+
+func (a *app) edit(c *call) error {
+	path := vault.NormalizePath(c.args[0])
+	return a.change(showAccess, func(edit *vault.Edit) error {
+		old, err := edit.Fields(path)
+		if err != nil {
+			return err
+		}
+		var fields []vault.Field
+		if c.has("stdin") {
+			fields, err = a.readInput()
+		} else {
+			var text string
+			if text, err = writeFields(old); err != nil {
+				return err
+			}
+			if text, err = a.editText(text); err != nil {
+				return err
+			}
+			fields, err = readFields(text)
+		}
+		if err != nil || sameFields(old, fields) {
+			return err
+		}
+		return edit.SetFields(path, fields)
+	})
+}
+
+// sameFields ignores the position of the password, which the edit format
+// always puts first.
+func sameFields(a, b []vault.Field) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	rest := func(fields []vault.Field) []vault.Field {
+		i := fieldIndex(vault.FieldNames(fields), passwordField)
+		if i < 0 {
+			return fields
+		}
+		return slices.Concat(fields[i:i+1], fields[:i], fields[i+1:])
+	}
+	return slices.Equal(rest(a), rest(b))
+}
+
+func (a *app) move(c *call) error {
+	from, to := vault.NormalizePath(c.args[0]), c.args[1]
+	if strings.HasSuffix(to, "/") {
+		// A folder: keep the entry's own name.
+		to += from[strings.LastIndex(from, "/")+1:]
+	}
+	to, err := newPath(to)
+	if err != nil {
+		return err
+	}
+	return a.change(showAccess, func(edit *vault.Edit) error { return edit.Rename(from, to) })
+}
+
+func (a *app) remove(c *call) error {
+	path := vault.NormalizePath(c.args[0])
+	return a.change(unless(c.has("force"), askAlways), func(edit *vault.Edit) error {
+		if err := edit.Remove(path); err != nil {
+			return err
+		}
+		a.note("The entry will be deleted. Old versions stay in the Git history.")
+		return nil
+	})
+}
+
+func needGroup(c *call) error {
+	if !c.has("group") {
+		return fmt.Errorf("%w: --group is missing", errUsage)
+	}
+	return nil
+}
+
+func (a *app) share(c *call) error {
+	if err := needGroup(c); err != nil {
+		return err
+	}
+	return a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
+		return edit.Share(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
+	})
+}
+
+const changePasswords = "A device that lost access can still open the old versions. Change those passwords at each service."
+
+func (a *app) unshare(c *call) error {
+	if err := needGroup(c); err != nil {
+		return err
+	}
+	lost := false
+	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
+		err := edit.Unshare(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
+		lost = losesAccess(edit)
+		return err
+	})
+	return a.remindPasswords(lost, err)
+}
+
+func losesAccess(edit *vault.Edit) bool {
+	return slices.ContainsFunc(edit.AccessChanges(), func(c vault.AccessChange) bool { return len(c.Loses) > 0 })
+}
+
+func (a *app) remindPasswords(lost bool, err error) error {
+	if err == nil && lost {
+		a.note(changePasswords)
+	}
+	return err
+}
+
+func (a *app) groupAdd(c *call) error {
+	return a.change(showAccess, func(edit *vault.Edit) error { return edit.AddGroup(vault.NormalizePath(c.args[0])) })
+}
+
+func (a *app) groupRemove(c *call) error {
+	lost := false
+	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
+		err := edit.RemoveGroup(vault.NormalizePath(c.args[0]))
+		lost = losesAccess(edit)
+		return err
+	})
+	return a.remindPasswords(lost, err)
+}
+
+// withPolicy reads the local policy, without using the network.
+func (a *app) withPolicy(use func(*vault.Policy) error) error {
+	client, err := vault.Load(a.dirs.vault())
+	if err != nil {
+		return err
+	}
+	sk, err := a.sk(client)
+	if err != nil {
+		return err
+	}
+	defer sk.Wipe()
+	m, err := client.AsMaster("", sk)
+	if err != nil {
+		return err
+	}
+	policy, err := m.Policy()
+	if err != nil {
+		return err
+	}
+	a.refreshNames(client, sk)
+	return use(policy)
+}
+
+func (a *app) groupList(c *call) error {
+	return a.withPolicy(func(policy *vault.Policy) error {
+		names := []string{}
+		for _, g := range policy.Groups {
+			names = append(names, g.Name)
+		}
+		slices.Sort(names)
+		if c.has("json") {
+			return a.printJSON(names)
+		}
+		for _, name := range names {
+			fmt.Fprintln(a.out, name)
+		}
+		return nil
+	})
+}

@@ -1,0 +1,201 @@
+package crypto
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	pgp "github.com/ProtonMail/gopenpgp/v3/crypto"
+	"github.com/ProtonMail/gopenpgp/v3/profile"
+)
+
+func newKey(t *testing.T) (*PrivateKey, *PublicKey) {
+	t.Helper()
+	key, err := Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.Public()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key, public
+}
+
+func seal(t *testing.T, signer *PrivateKey, to ...*PublicKey) []byte {
+	t.Helper()
+	out, err := Seal([]byte("content"), signer, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func wantRejected(t *testing.T, data []byte, key *PrivateKey, master *PublicKey) {
+	t.Helper()
+	content, err := Open(data, key, master, 1000)
+	if !errors.Is(err, ErrVerify) || content != nil {
+		t.Errorf("Open = %q, %v; want no content and ErrVerify", content, err)
+	}
+}
+
+func TestSealOpen(t *testing.T) {
+	master, masterPub := newKey(t)
+	a, aPub := newKey(t)
+	b, bPub := newKey(t)
+	other, _ := newKey(t)
+	data := seal(t, master, masterPub, aPub, bPub)
+	for _, key := range []*PrivateKey{master, a, b} {
+		got, err := Open(data, key, masterPub, 1000)
+		if err != nil || string(got) != "content" {
+			t.Errorf("Open = %q, %v", got, err)
+		}
+	}
+	wantRejected(t, data, other, masterPub)
+	if _, err := Open(data, a, masterPub, 3); !errors.Is(err, ErrVerify) {
+		t.Errorf("oversized content: %v", err)
+	}
+}
+
+func TestOpenRejectsWrongSigner(t *testing.T) {
+	master, masterPub := newKey(t)
+	device, devicePub := newKey(t)
+	stranger, _ := newKey(t)
+
+	// The case GopenPGP accepts on its own: signed by the decrypting key.
+	wantRejected(t, seal(t, device, devicePub), device, masterPub)
+	wantRejected(t, seal(t, stranger, devicePub), device, masterPub)
+
+	handle, err := pgp.PGP().Encryption().Recipient(devicePub.key).New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned, err := handle.Encrypt([]byte("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, unsigned.Bytes(), device, masterPub)
+
+	// Two signatures, one of them by the master.
+	both, err := pgp.NewKeyRing(device.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := both.AddKey(master.key); err != nil {
+		t.Fatal(err)
+	}
+	handle, err = pgp.PGP().Encryption().Recipient(devicePub.key).SigningKeys(both).New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	double, err := handle.Encrypt([]byte("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, double.Bytes(), device, masterPub)
+}
+
+func TestOpenRejectsAlteredFiles(t *testing.T) {
+	master, masterPub := newKey(t)
+	device, devicePub := newKey(t)
+	data := seal(t, master, devicePub)
+	for i := range data {
+		altered := bytes.Clone(data)
+		altered[i] ^= 1
+		// Some header bits, such as the recipient hint, carry no content.
+		if got, err := Open(altered, device, masterPub, 1000); err == nil && string(got) != "content" {
+			t.Fatalf("flipping byte %d released altered content", i)
+		}
+	}
+	altered := bytes.Clone(data)
+	altered[len(altered)-30] ^= 1
+	wantRejected(t, altered, device, masterPub)
+	wantRejected(t, data[:len(data)-1], device, masterPub)
+	wantRejected(t, nil, device, masterPub)
+}
+
+func TestMessageProfile(t *testing.T) {
+	master, masterPub := newKey(t)
+	data := seal(t, master, masterPub)
+	reader := packet.NewReader(bytes.NewReader(data))
+	for {
+		p, err := reader.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if encrypted, ok := p.(*packet.SymmetricallyEncrypted); ok {
+			if encrypted.Version != 1 || !encrypted.IntegrityProtected {
+				t.Errorf("want SEIPDv1, got version %d", encrypted.Version)
+			}
+			break
+		}
+	}
+	handle, err := pgp.PGP().Decryption().DecryptionKey(master.key).RetrieveSessionKey().New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := handle.Decrypt(data, pgp.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if algo := result.SessionKey().Algo; algo != "aes256" {
+		t.Errorf("session key algorithm = %s", algo)
+	}
+}
+
+func TestLockUnlock(t *testing.T) {
+	key, _ := newKey(t)
+	locked, err := key.Lock([]byte("correct"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Unlock(locked, []byte("wrong")); !errors.Is(err, ErrPassphrase) {
+		t.Errorf("wrong passphrase: %v", err)
+	}
+	got, err := Unlock(locked, []byte("correct"))
+	if err != nil || got.Fingerprint() != key.Fingerprint() {
+		t.Fatalf("Unlock: %v", err)
+	}
+	raw, err := got.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := UnmarshalPrivate(raw); err != nil || again.Fingerprint() != key.Fingerprint() {
+		t.Errorf("UnmarshalPrivate: %v", err)
+	}
+	if _, err := key.Lock(nil); err == nil {
+		t.Error("an empty passphrase was accepted")
+	}
+}
+
+func TestParsePublicRejectsOtherProfiles(t *testing.T) {
+	key, public := newKey(t)
+	armored, err := public.Armor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParsePublic(armored); err != nil {
+		t.Errorf("own public key rejected: %v", err)
+	}
+	private, err := key.key.Armor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := map[string]string{"private": private, "garbage": "not a key", "empty": ""}
+	for name, p := range map[string]*profile.Custom{"v6": profile.RFC9580(), "rsa": profile.RFC4880()} {
+		other, err := pgp.PGPWithProfile(p).KeyGeneration().AddUserId("x", "").New().GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected[name], err = other.GetArmoredPublicKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, text := range rejected {
+		if _, err := ParsePublic(text); err == nil {
+			t.Errorf("%s key accepted", name)
+		}
+	}
+}

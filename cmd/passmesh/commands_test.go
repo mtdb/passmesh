@@ -1,0 +1,179 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEntryCommands(t *testing.T) {
+	_, m, fingerprint := newVault(t)
+	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(fingerprint) {
+		t.Fatalf("fingerprint = %q", fingerprint)
+	}
+	equal(t, "empty ls", m.ok("ls"), "")
+
+	m.ok("group", "add", "work")
+	m.insert("dev/github", "hunter2", "work")
+	m.okWith("", []string{"typed", "typed"}, "insert", "dev/aws/root")
+	m.okWith("", []string{"visible"}, "insert", "-e", "home/wifi")
+	equal(t, "ls", m.ok("ls"), "dev/aws/root\ndev/github\nhome/wifi\n")
+	equal(t, "ls dev", m.ok("ls", "dev"), "dev/aws/root\ndev/github\n")
+	equal(t, "ls dev/", m.ok("ls", "dev/"), "dev/aws/root\ndev/github\n")
+	m.fails(exitNotFound, "ls", "de")
+	equal(t, "find", m.ok("find", "GITH"), "dev/github\n")
+	equal(t, "find field", m.ok("find", "usern"), "dev/github\n")
+	equal(t, "fields", m.ok("fields", "dev/github"), "password\nusername\n")
+	equal(t, "show", m.ok("show", "dev/github"), "hunter2\n")
+	equal(t, "show field", m.ok("show", "dev/github", "username"), "someone\n")
+	equal(t, "show typed", m.ok("show", "dev/aws/root"), "typed\n")
+	equal(t, "show --all", m.ok("show", "--all", "dev/github"), "hunter2\nusername: someone\n")
+	contains(t, "show --json", m.ok("show", "dev/github", "--json"), `"value": "hunter2"`)
+	m.fails(exitNotFound, "show", "dev/missing")
+	if strings.Contains(m.stderr, "missing") {
+		t.Errorf("the error repeats an entry name: %s", m.stderr)
+	}
+	m.fails(exitNotFound, "show", "dev/github", "otp")
+
+	generated := strings.TrimSpace(m.ok("generate", "dev/github", "40", "--force", "-n"))
+	if !regexp.MustCompile(`^[a-zA-Z0-9]{40}$`).MatchString(generated) {
+		t.Errorf("generated %q", generated)
+	}
+	equal(t, "kept fields", m.ok("show", "--all", "dev/github"), generated+"\nusername: someone\n")
+	if got := strings.TrimSpace(m.ok("generate", "new/one")); len(got) != defaultLength {
+		t.Errorf("generated %q", got)
+	}
+	m.fails(exitUsage, "generate", "new/two", "0")
+
+	m.okWith("changed\nusername: other\nurl: https://example.org:8080/a: b\n", nil, "edit", "--stdin", "dev/github")
+	equal(t, "edited", m.ok("show", "dev/github", "url"), "https://example.org:8080/a: b\n")
+	m.ok("mv", "dev/github", "code/")
+	equal(t, "moved", m.ok("show", "code/github"), "changed\n")
+	m.fails(exitNotFound, "show", "dev/github")
+	m.fails(exitError, "mv", "code/github", "home/wifi")
+	m.fails(exitUsage, "mv", "code/github", "../x")
+	m.fails(exitUsage, "insert", "a//b", "--stdin")
+
+	if _, code := m.runWith("", []string{"n"}, "rm", "home/wifi"); code != exitError {
+		t.Errorf("rm without confirmation: exit %d", code)
+	}
+	m.okWith("", []string{"y"}, "rm", "home/wifi")
+	m.fails(exitNotFound, "fields", "home/wifi")
+	equal(t, "groups", m.ok("group", "ls"), "work\n")
+	contains(t, "devices", m.ok("device", "ls"), "desk\tmaster")
+	m.ok("sync")
+}
+
+func TestArguments(t *testing.T) {
+	m := newMachine(t)
+	for _, args := range [][]string{
+		{}, {"nothing"}, {"show"}, {"show", "a", "b", "c"}, {"ls", "--unknown"}, {"ls", "--json=x"},
+		{"init", "--name"}, {"init", "--name", "a", "--name", "b", "/x"}, {"init", "https://example.org/x.git"},
+		{"init", "--oProxyCommand=x:y"}, {"init", "--", "-oProxyCommand=x:y"},
+		{"init", "--reader", "--backup", "x", "/x"}, {"join", "1234"}, {"completion", "tcsh"},
+	} {
+		if _, code := m.runWith("", nil, args...); code != exitUsage {
+			t.Errorf("%q: exit %d, want %d", args, code, exitUsage)
+		}
+	}
+	m.fails(exitError, "ls")
+	contains(t, "help", m.ok("help"), "Master only")
+	contains(t, "command help", m.ok("insert", "--help"), "--group <name>")
+}
+
+func TestFieldsFormat(t *testing.T) {
+	for _, text := range []string{"pw\n", "pw\na: b\n", "\na: b\n", "\na: \n", "pw\na: x: y\nb: \n"} {
+		fields, err := readFields(text)
+		if err != nil {
+			t.Errorf("readFields(%q): %v", text, err)
+			continue
+		}
+		again, err := writeFields(fields)
+		if err != nil || again != text {
+			t.Errorf("round trip of %q gave %q, %v", text, again, err)
+		}
+	}
+	for _, text := range []string{"", "\n\n", "pw\nno colon", "pw\n: value", "pw\na: 1\na: 2", "pw\npassword: x"} {
+		if _, err := readFields(text); err == nil {
+			t.Errorf("readFields(%q) succeeded", text)
+		}
+	}
+	// "x:y" must not silently lose its form.
+	if _, err := readFields("pw\notpauth://totp/x"); err == nil {
+		t.Error("a line without \": \" was accepted")
+	}
+}
+
+func TestSKTimeout(t *testing.T) {
+	_, m, _ := newVault(t)
+	m.passphrase = ""
+	setTimeout := func(value string) {
+		path := filepath.Join(m.dirs.config, "config.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := regexp.MustCompile(`"sk_timeout":"[^"]*"`).ReplaceAllString(string(data), `"sk_timeout":"`+value+`"`)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.okWith("", []string{masterPass}, "group", "ls")
+	if m.kernel.lastTimeout != 5*time.Minute {
+		t.Errorf("timeout = %v", m.kernel.lastTimeout)
+	}
+	m.kernel.lastTimeout = 0
+	m.ok("group", "ls")
+	if m.kernel.lastTimeout != 0 {
+		t.Error("using SK extended its timeout")
+	}
+	setTimeout("0")
+	for range 2 {
+		m.okWith("", []string{masterPass}, "group", "ls")
+		if len(m.kernel.values) != 0 {
+			t.Fatal("SK was cached with sk_timeout 0")
+		}
+	}
+	if _, code := m.runWith("", []string{"wrong"}, "group", "ls"); code != exitLocked {
+		t.Errorf("wrong passphrase: exit %d", code)
+	}
+	m.fails(exitLocked, "--no-prompt", "group", "ls")
+	setTimeout("-1s")
+	m.fails(exitError, "group", "ls")
+}
+
+func TestWithoutSecretService(t *testing.T) {
+	m := newMachine(t)
+	m.secrets.unavailable = true
+	remote := newRemote(t)
+	// A passphrase equal to that of SK is refused for CK.
+	m.okWith("", []string{masterPass, masterPass, masterPass, masterPass, "ck pass", "ck pass"},
+		"init", "--backup", "backup", remote)
+	m.fails(exitLocked, "--no-prompt", "ls")
+	m.okWith("", []string{"ck pass"}, "ls")
+	m.ok("ls")
+	m.secrets.unavailable = false
+	if len(m.secrets.values) != 0 {
+		t.Error("CK reached the Secret Service")
+	}
+}
+
+func TestLockedSecretService(t *testing.T) {
+	_, m, _ := newVault(t)
+	m.secrets.locked = true
+	m.fails(exitLocked, "--no-prompt", "ls")
+	if m.secrets.prompted {
+		t.Error("--no-prompt asked the Secret Service to unlock")
+	}
+	contains(t, "status", m.ok("status"), "Catalog key: catalog key: locked")
+	if m.secrets.prompted {
+		t.Error("status asked the Secret Service to unlock")
+	}
+	m.fails(exitLocked, "ls")
+	if !m.secrets.prompted {
+		t.Error("ls did not ask to unlock")
+	}
+}

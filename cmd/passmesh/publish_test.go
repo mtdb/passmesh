@@ -1,0 +1,368 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"passmesh/internal/crypto"
+)
+
+func gitBlob(t *testing.T, repo, commit, path string) []byte {
+	t.Helper()
+	data, err := exec.Command("git", "-C", repo, "cat-file", "blob", commit+":"+path).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func readerKey(t *testing.T, m *machine) *crypto.PrivateKey {
+	t.Helper()
+	locked, err := os.ReadFile(filepath.Join(m.dirs.data, "sk.asc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.Unlock(locked, []byte(m.passphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// opens reports whether key can decrypt data, whoever signed it.
+func opens(data []byte, key *crypto.PrivateKey) bool {
+	public, err := key.Public()
+	if err != nil {
+		return false
+	}
+	_, err = crypto.Open(data, key, public, 1<<20)
+	return err == nil || !strings.Contains(err.Error(), "cannot be decrypted")
+}
+
+// state copies the files that describe what a machine has accepted.
+func (m *machine) state() []byte {
+	m.t.Helper()
+	data, err := os.ReadFile(filepath.Join(m.dirs.data, "state.json"))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return data
+}
+
+func (m *machine) setState(data []byte) {
+	m.t.Helper()
+	if err := os.WriteFile(filepath.Join(m.dirs.data, "state.json"), data, 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func hook(t *testing.T, remote, name, script string) {
+	t.Helper()
+	path := filepath.Join(remote, "hooks", name)
+	if script == "" {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Test 5: an interrupted or conflicting publish never leaves a mixed or lost
+// state.
+func TestInterruptedPublish(t *testing.T) {
+	remote, m, _ := newVault(t)
+	m.insert("one", "1")
+	tip := func() string { return gitRun(t, "-C", remote, "rev-parse", "main") }
+	before := tip()
+
+	// The remote refuses the push: nothing changes on either side.
+	hook(t, remote, "pre-receive", "exit 1")
+	m.fails(exitNetwork, "group", "add", "x")
+	equal(t, "remote", tip(), before)
+	equal(t, "entries", m.ok("ls"), "one\n")
+	hook(t, remote, "pre-receive", "")
+	m.ok("group", "add", "x")
+
+	// The push arrives, but the master never learns about it.
+	pendingState := func(accepted []byte) []byte {
+		// Rebuild the state that was on disk during the push.
+		after := m.state()
+		get := func(data []byte) string {
+			_, rest, _ := strings.Cut(string(data), `"accepted":`)
+			end := strings.Index(rest, "}")
+			return rest[:end+1]
+		}
+		return []byte(`{"accepted":` + get(accepted) + `,"last_sync":"2026-01-01T00:00:00Z","pending":` + get(after) + `}`)
+	}
+	accepted := m.state()
+	m.insert("two", "2")
+	m.setState(pendingState(accepted))
+	equal(t, "before settling", m.ok("ls"), "one\n")
+	m.insert("three", "3") // settles first
+	equal(t, "settled", m.ok("ls"), "one\nthree\ntwo\n")
+
+	// The master stopped after preparing a commit that was never pushed.
+	accepted = m.state()
+	before = tip()
+	m.insert("four", "4")
+	m.setState(pendingState(accepted))
+	gitRun(t, "-C", remote, "update-ref", "refs/heads/main", before)
+	m.ok("sync")
+	equal(t, "dropped", m.ok("ls"), "one\nthree\ntwo\n")
+	m.insert("five", "5")
+	equal(t, "continued", m.ok("ls"), "five\none\nthree\ntwo\n")
+
+	// The state file is older than a push that arrived long ago.
+	accepted = m.state()
+	m.insert("six", "6")
+	m.setState(accepted)
+	m.fails(exitConflict, "group", "add", "y")
+	m.ok("sync")
+	equal(t, "accepted", m.ok("show", "six"), "6\n")
+
+	// Someone else pushed.
+	work := filepath.Join(t.TempDir(), "work")
+	gitRun(t, "clone", "--quiet", remote, work)
+	gitRun(t, "-C", work, "commit", "--quiet", "--allow-empty", "-m", "x")
+	gitRun(t, "-C", work, "push", "--quiet", "origin", "main")
+	foreign := tip()
+	m.fails(exitConflict, "group", "add", "y")
+	m.fails(exitVerify, "sync")
+	equal(t, "remote", tip(), foreign)
+	equal(t, "still works", m.ok("show", "six"), "6\n")
+}
+
+func TestUnreachableRemote(t *testing.T) {
+	remote, m, _ := newVault(t)
+	// The server stores the commit and then breaks, so that the push fails
+	// and its result cannot be checked.
+	hook(t, remote, "post-receive", `mv "$PWD" "$PWD.away"; kill -9 $PPID`)
+	m.fails(exitNetwork, "group", "add", "x")
+	contains(t, "error", m.stderr, "not known whether")
+	contains(t, "status", m.ok("status"), "publication is not confirmed")
+	if err := os.Rename(remote+".away", remote); err != nil {
+		t.Fatal(err)
+	}
+	hook(t, remote, "post-receive", "")
+	m.ok("sync")
+	equal(t, "groups", m.ok("group", "ls"), "x\n")
+}
+
+func TestInterruptedInit(t *testing.T) {
+	remote, m := newRemote(t), newMachine(t)
+	hook(t, remote, "pre-receive", "exit 1")
+	if _, code := m.runWith("", []string{masterPass, masterPass}, "init", "--backup", "backup", remote); code != exitNetwork {
+		t.Fatalf("init: exit %d\n%s", code, m.stderr)
+	}
+	m.passphrase = masterPass
+	m.fails(exitError, "ls")
+	hook(t, remote, "pre-receive", "")
+	m.ok("init", remote) // the backup was already written
+	m.ok("ls")
+	m.fails(exitError, "init", remote)
+
+	// A failure before the vault exists leaves nothing that blocks "init".
+	other := newMachine(t)
+	if _, code := other.runWith("", []string{"p", "p"}, "init", "--backup", "backup", remote); code != exitError {
+		t.Errorf("init on a used remote: exit %d", code)
+	}
+	other.okWith("", []string{"p", "p"}, "init", "--backup", "backup", newRemote(t))
+}
+
+// Test 6: a backup restores on a clean machine, and existing readers accept
+// its next publication.
+func TestRestore(t *testing.T) {
+	remote, master, fingerprint := newVault(t)
+	master.ok("group", "add", "work")
+	master.insert("one", "1", "work")
+	reader := enroll(t, remote, master, fingerprint, "laptop", "work")
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := os.CopyFS(backup, os.DirFS(filepath.Join(master.home, "backup"))); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, "-C", filepath.Join(backup, "vault.git"), "fetch", "--quiet", remote, "+main:main")
+	master.insert("two", "2", "work")
+	reader.ok("sync")
+
+	restore := func(url, generation string) *machine {
+		m := newMachine(t)
+		out := m.okWith("", []string{generation, masterPass}, "init", "--restore", backup, url)
+		equal(t, "fingerprint", strings.TrimSpace(out), fingerprint)
+		m.passphrase = masterPass
+		return m
+	}
+
+	// The remote still has the newer version.
+	restored := restore(remote, "0")
+	equal(t, "ls", restored.ok("ls"), "one\ntwo\n")
+	restored.insert("three", "3", "work")
+	reader.ok("sync")
+	equal(t, "reader", reader.ok("ls"), "one\nthree\ntwo\n")
+
+	// The remote is lost, so the backup is all there is.
+	empty := newRemote(t)
+	reader.okURL(empty)
+	stale := restore(newRemote(t), "0")
+	stale.ok("ls")
+	restored = restore(empty, "50")
+	equal(t, "ls", restored.ok("ls"), "one\n")
+	reader.ok("sync")
+	equal(t, "reader", reader.ok("show", "one"), "1\n")
+	contains(t, "reader", reader.ok("status"), "51")
+	restored.insert("four", "4", "work")
+	reader.ok("sync")
+	equal(t, "reader", reader.ok("ls"), "four\none\n")
+
+	m := newMachine(t)
+	if _, code := m.runWith("", []string{"0", "wrong"}, "init", "--restore", backup, newRemote(t)); code != exitLocked {
+		t.Errorf("restore with a wrong passphrase: exit %d", code)
+	}
+}
+
+// okURL points a machine at another remote, like a user editing config.json.
+func (m *machine) okURL(url string) {
+	m.t.Helper()
+	if err := os.WriteFile(filepath.Join(m.dirs.config, "config.json"), []byte(`{"url":"`+url+`"}`), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// Test 7: standard gpg can decrypt and verify the policy and an entry from a
+// backup.
+func TestGnuPG(t *testing.T) {
+	if _, err := exec.LookPath("gpg"); err != nil {
+		t.Skip("gpg is not installed")
+	}
+	remote, m, fingerprint := newVault(t)
+	m.insert("one", "hunter2")
+	backup := filepath.Join(m.home, "backup")
+	repo := filepath.Join(backup, "vault.git")
+	gitRun(t, "-C", repo, "fetch", "--quiet", remote, "+main:main")
+	home, err := os.MkdirTemp("/tmp", "passmesh-gpg-") // gpg-agent needs a short socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("gpgconf", "--homedir", home, "--kill", "all").Run()
+		_ = os.RemoveAll(home)
+	})
+	gpg := func(stdin []byte, args ...string) (string, string) {
+		t.Helper()
+		cmd := exec.Command("gpg", append([]string{"--homedir", home, "--batch", "--status-fd", "2",
+			"--pinentry-mode", "loopback", "--passphrase", masterPass}, args...)...)
+		cmd.Stdin = bytes.NewReader(stdin)
+		var out, status bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &status
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("gpg %v: %v\n%s", args, err, status.String())
+		}
+		return out.String(), status.String()
+	}
+	gpg(nil, "--import", filepath.Join(backup, "master-key.asc"))
+	for path, want := range map[string]string{"policy.pgp": `"kind":"policy"`, entryPath(t, repo): "hunter2"} {
+		out, status := gpg(gitBlob(t, repo, "main", path), "--decrypt")
+		contains(t, "content", out, want)
+		contains(t, "signature", status, "VALIDSIG "+strings.ToUpper(fingerprint))
+	}
+}
+
+func entryPath(t *testing.T, repo string) string {
+	t.Helper()
+	path, _, _ := strings.Cut(gitRun(t, "-C", repo, "ls-tree", "-r", "--name-only", "main", "entries/"), "\n")
+	return path
+}
+
+// Test 13: no secret appears in arguments, logs, Git history or files.
+func TestNoSecretsLeak(t *testing.T) {
+	// Record the arguments and environment of every git and ssh process.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+	wrapper := "#!/bin/sh\n{ printf '%s\\n' \"$@\"; env; } >>'" + log + "'\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	remote, master, fingerprint := newVault(t)
+	master.ok("group", "add", "group-name")
+	master.insert("secret-path/item", "secret-value", "group-name")
+	reader := enroll(t, remote, master, fingerprint, "device-name", "group-name")
+	reader.ok("show", "secret-path/item")
+	messages := master.stderr + reader.stderr
+	editor := filepath.Join(bin, "editor")
+	if err := os.WriteFile(editor, []byte("#!/bin/sh\necho extra: more-secret >>\"$1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if private, err := os.MkdirTemp(runtimeDir, "passmesh-test-"); err == nil && runtimeDir != "" {
+		t.Cleanup(func() { _ = os.RemoveAll(private) })
+		t.Setenv("XDG_RUNTIME_DIR", private)
+		t.Setenv("EDITOR", editor)
+		t.Setenv("VISUAL", "")
+		master.ok("edit", "secret-path/item")
+		equal(t, "edited", master.ok("show", "secret-path/item", "extra"), "more-secret\n")
+		if left, err := os.ReadDir(private); err != nil || len(left) > 0 {
+			t.Errorf("the editor file was left behind: %v, %v", left, err)
+		}
+	}
+	messages += master.stderr
+
+	values := []string{"secret-value", "more-secret", masterPass, "reader passphrase"}
+	names := []string{"secret-path", "group-name"}
+	check := func(where, text string, secrets ...string) {
+		for _, secret := range append(secrets, values...) {
+			if strings.Contains(text, secret) {
+				t.Errorf("%s contains %q", where, secret)
+			}
+		}
+	}
+	data, err := os.ReadFile(log)
+	if err != nil || len(data) == 0 {
+		t.Fatalf("no git calls recorded: %v", err)
+	}
+	check("the log of git calls", string(data), names...)
+	check("messages", messages) // which do name the entries that a device gains
+	check("Git history", gitRun(t, "-C", remote, "log", "--all", "-p", "--text", "--format=fuller"), names...)
+	equal(t, "commit messages", strings.Join(uniqueLines(gitRun(t, "-C", remote, "log", "--format=%s|%an|%ae|%cn|%ce")), "\n"),
+		"Update vault|passmesh|passmesh@localhost|passmesh|passmesh@localhost")
+
+	for _, m := range []*machine{master, reader} {
+		err := filepath.WalkDir(m.home, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			if info, err := entry.Info(); err != nil || info.Mode().Perm()&0o077 != 0 && !strings.Contains(path, ".git/") {
+				t.Errorf("%s is readable by others: %v, %v", path, info.Mode(), err)
+			}
+			data, err := os.ReadFile(path)
+			check(path, string(data), names...)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func uniqueLines(text string) []string {
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if len(out) == 0 || out[len(out)-1] != line {
+			out = append(out, line)
+		}
+	}
+	return out
+}

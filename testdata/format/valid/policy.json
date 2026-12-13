@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "kind": "policy",
+  "generation": 42,
+  "master_id": "4e443936-6e3d-4ea6-a777-df4455874984",
+  "groups": [
+    {
+      "id": "b01022fa-2999-4df5-a74d-010e06bf43b4",
+      "name": "work"
+    }
+  ],
+  "devices": [
+    {
+      "id": "4e443936-6e3d-4ea6-a777-df4455874984",
+      "name": "desk",
+      "status": "active",
+      "ck": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEax7JyRYJKwYBBAHaRw8BAQdA86ONjIch0Pag2MV26QRjCYrNBDM83dAiiVHn\nbUTQpwDNCHBhc3NtZXNowr8EExYIAHEFgmseyckDCwkHCRBpXd9JW9uYwjUUAAAA\nAAAcABBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnJqTgEIbOSp5JVmexzVqe\n3wIVCAMWAAICGQECmwMCHgEWIQQw37Jz2Veyir1MK0BpXd9JW9uYwgAAOCkBAJwZ\nQi6i2fpbTNbb5J8jq3bKL9qsQt5pBUi0b0vJQ6xRAP4l9W/J+Wb4wONSGHTvyTAl\nt3AuisrkHzU8f4Y8xnQlDc44BGseyckSCisGAQQBl1UBBQEBB0CB3/CtO1qgQEnt\nIKs4KTCeRtW195X6kHjnpkVhDOW+RQMBCgnCrgQYFggAYAWCax7JyQkQaV3fSVvb\nmMI1FAAAAAAAHAAQc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZ8zlGR/6z82P\nUMWONogKENUCmwwWIQQw37Jz2Veyir1MK0BpXd9JW9uYwgAAXs0A/0VGMDej6S9p\nHygOnrxvKcissQ9AR9UXyBvhIlbg4C2ZAQCbLqheCiUd020tve9LvwrNO/OaEa8N\nF+kiqRlIhSHcCA==\n=icAZ\n-----END PGP PUBLIC KEY BLOCK-----",
+      "sk": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEax7JyRYJKwYBBAHaRw8BAQdA5kR/piflF+vwIbk2zq/Mw2GQ6w74OuuZb2Ki\nBTnyLHfNCHBhc3NtZXNowr8EExYIAHEFgmseyckDCwkHCRARH6UlSOqKMjUUAAAA\nAAAcABBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnJGbrPmEABX+XTqaXEJEb\nWgIVCAMWAAICGQECmwMCHgEWIQQDTD8romUzM/Tg0fERH6UlSOqKMgAAxM8BAMWU\nLr1Q5ajAlIUNdeK+W2H7Cl0NI/YophuGZcaaqxAOAP9op3E0qRgK9jufHEBEn9Xz\nIrmO9+G9EhOx0Tl4kS8xA844BGseyckSCisGAQQBl1UBBQEBB0C1GALBZVOo8BBX\nSGKXftYfx0WpbVyE2CXQhub/xj4HEAMBCgnCrgQYFggAYAWCax7JyQkQER+lJUjq\nijI1FAAAAAAAHAAQc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZ1dU5iBGwYii\nV3T46yHwDNECmwwWIQQDTD8romUzM/Tg0fERH6UlSOqKMgAAkTABAOl0yrE6aVXY\nNFPwVkfzFdoD1HaInmKVmXBQmU8I47ZRAQC1/8bRNS+nl6QecvucOq9KluSwH6Bd\ndqWzOdwbB18nBg==\n=qCnZ\n-----END PGP PUBLIC KEY BLOCK-----",
+      "groups": []
+    },
+    {
+      "id": "ee7be2cf-675b-4430-a0b6-5ca5f85e6ac7",
+      "name": "work-laptop",
+      "status": "active",
+      "ck": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEax7JyRYJKwYBBAHaRw8BAQdAYB5onIKdzsEUiFiiWKe95r73rwVazguuXt7m\n3oyNmnjNCHBhc3NtZXNowr8EExYIAHEFgmseyckDCwkHCRDqzIto7Y/DjzUUAAAA\nAAAcABBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnDgpR9oBq9FRshjBzh2Y0\nXgIVCAMWAAICGQECmwMCHgEWIQRZwEuaAILP+2enNEPqzIto7Y/DjwAANR4BANoc\nQ8E/jUMTVIhv9s+GhmQjsaGJwLYPr5CURiBWbj8cAPkBUaPzRIXKy/GniK/rdGAM\ndQ50LoXq0+gfc7HCrVv2C844BGseyckSCisGAQQBl1UBBQEBB0ChGMF9ikjd8ZIv\nKzZ00eLnsUDDg058+U+xxyNVTKF6eAMBCgnCrgQYFggAYAWCax7JyQkQ6syLaO2P\nw481FAAAAAAAHAAQc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZ3mDqFBx9HaX\noqIUDz+1gmUCmwwWIQRZwEuaAILP+2enNEPqzIto7Y/DjwAA3y4BAPEJ+6IhuCne\nRm6TgQVevkbzbPsIE5CdrtDzM6sgSCEWAP4pKF8iXRSurztzIGppLm3oF34DkEMB\nP9pLzE3RD3TiDA==\n=MqiU\n-----END PGP PUBLIC KEY BLOCK-----",
+      "sk": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEax7JyRYJKwYBBAHaRw8BAQdA9tbRdRM94+nN/4bomF8Do1H9lrb965P/VGS3\nh+SZu7XNCHBhc3NtZXNowr8EExYIAHEFgmseyckDCwkHCRD/ntfjFcNOkzUUAAAA\nAAAcABBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn83A0WiFT/PnYXDngUsYY\nhgIVCAMWAAICGQECmwMCHgEWIQQx8nZNJzSCMNivXkL/ntfjFcNOkwAAX0sA/joO\nOBSdcdpdQN/MHKeamcaZT9jNG6RLZHPNY1kRs++GAP0aZecTxKR7Jd5NCbe/2fuv\nugI1PdLb6acL5U2aNxTGA844BGseyckSCisGAQQBl1UBBQEBB0AASPWk9G/pRjtQ\nbZCLLqsCqhMR5SzEk7ivqcVvF1GNRAMBCgnCrgQYFggAYAWCax7JyQkQ/57X4xXD\nTpM1FAAAAAAAHAAQc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZzHO0DvYVZlG\nRef1QbAJRewCmwwWIQQx8nZNJzSCMNivXkL/ntfjFcNOkwAAc9kBAMTC2lX1yhUI\n/IVmcX0p3Q+/TJCFimgOjC0oIks0GoUjAP4tVZyIe4hohZSJFx38BqFdfmR6WVgC\nQxAXYbw1/FJsDw==\n=RNGJ\n-----END PGP PUBLIC KEY BLOCK-----",
+      "groups": [
+        "b01022fa-2999-4df5-a74d-010e06bf43b4"
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "317da08a-bbe5-4cbe-bc2a-0ec39d17dfb0",
+      "path": "dev/github",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fields": [
+        "password",
+        "username"
+      ],
+      "groups": [
+        "b01022fa-2999-4df5-a74d-010e06bf43b4"
+      ]
+    }
+  ]
+}

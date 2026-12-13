@@ -1,0 +1,451 @@
+package vault
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+
+	"passmesh/internal/crypto"
+)
+
+// Edit is one change to the vault, prepared in memory and published as one
+// commit.
+type Edit struct {
+	m    *Master
+	old  *Policy
+	next *Policy
+	// contents holds new and changed entries by ID.
+	contents map[string]*Entry
+	// minGeneration is a generation that the next one must exceed.
+	minGeneration int64
+	// allCatalogs rebuilds every catalog, so that readers that have seen a
+	// newer version than the backup accept it.
+	allCatalogs bool
+}
+
+// Begin fetches the remote and checks that it is the version the master last
+// accepted or published.
+func (m *Master) Begin() (*Edit, error) {
+	changed, err := m.CheckRemote(m.url)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		return nil, ErrConflict
+	}
+	policy, err := m.Policy()
+	if err != nil {
+		return nil, err
+	}
+	return &Edit{m: m, old: policy, next: policy.clone(), contents: map[string]*Entry{}}, nil
+}
+
+// Policy returns the policy with the changes made so far.
+func (e *Edit) Policy() *Policy { return e.next }
+
+// AccessChanges lists what each device gains and loses.
+func (e *Edit) AccessChanges() []AccessChange { return accessChanges(e.old, e.next) }
+
+func (e *Edit) findEntry(path string) (*PolicyEntry, error) {
+	if entry := e.next.FindEntry(path); entry != nil {
+		return entry, nil
+	}
+	return nil, fmt.Errorf("entry %w", ErrNotFound)
+}
+
+func (e *Edit) groupIDs(names []string) ([]string, error) {
+	ids := []string{}
+	for _, name := range names {
+		id, found := e.next.findGroup(name)
+		if !found {
+			return nil, errors.New("there is no such group; create it with \"passmesh group add\"")
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// Fields decrypts the fields of an entry.
+func (e *Edit) Fields(path string) ([]Field, error) {
+	listed, err := e.findEntry(path)
+	if err != nil {
+		return nil, err
+	}
+	content := e.contents[listed.ID]
+	if content == nil {
+		content, err = readEntry(e.m.repo, e.m.State.Accepted.Commit, catalogEntries([]PolicyEntry{*listed})[0], e.m.sk, e.m.pub)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return slices.Clone(content.Fields), nil
+}
+
+// SetFields replaces the fields of an entry, which is created if needed.
+func (e *Edit) SetFields(path string, fields []Field) error {
+	if err := errors.Join(CheckPath(path), checkFieldNames(FieldNames(fields))); err != nil {
+		return err
+	}
+	listed := e.next.FindEntry(path)
+	if listed == nil {
+		e.next.Entries = append(e.next.Entries, PolicyEntry{ID: newID(), Path: path, Groups: []string{}})
+		listed = &e.next.Entries[len(e.next.Entries)-1]
+	}
+	listed.Fields = FieldNames(fields)
+	e.contents[listed.ID] = &Entry{Schema: schema, Kind: "entry", ID: listed.ID, Path: path, Fields: fields}
+	return nil
+}
+
+// Rename changes the path of an entry.
+func (e *Edit) Rename(from, to string) error {
+	entry, err := e.findEntry(from)
+	if err != nil {
+		return err
+	}
+	if err := CheckPath(to); err != nil {
+		return err
+	}
+	if e.next.FindEntry(to) != nil {
+		return errors.New("the destination already exists")
+	}
+	entry.Path = to
+	return nil
+}
+
+// Remove deletes an entry.
+func (e *Edit) Remove(path string) error {
+	entry, err := e.findEntry(path)
+	if err != nil {
+		return err
+	}
+	id := entry.ID
+	delete(e.contents, id)
+	e.next.Entries = slices.DeleteFunc(e.next.Entries, func(p PolicyEntry) bool { return p.ID == id })
+	return nil
+}
+
+// Share adds groups to an entry.
+func (e *Edit) Share(path string, groups []string) error {
+	entry, err := e.findEntry(path)
+	if err != nil {
+		return err
+	}
+	ids, err := e.groupIDs(groups)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if !slices.Contains(entry.Groups, id) {
+			entry.Groups = append(entry.Groups, id)
+		}
+	}
+	return nil
+}
+
+// Unshare removes groups from an entry.
+func (e *Edit) Unshare(path string, groups []string) error {
+	entry, err := e.findEntry(path)
+	if err != nil {
+		return err
+	}
+	ids, err := e.groupIDs(groups)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if !slices.Contains(entry.Groups, id) {
+			return errors.New("the entry is not in that group")
+		}
+	}
+	entry.Groups = slices.DeleteFunc(entry.Groups, func(id string) bool { return slices.Contains(ids, id) })
+	return nil
+}
+
+// AddGroup creates a group.
+func (e *Edit) AddGroup(name string) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
+	if _, found := e.next.findGroup(name); found {
+		return errors.New("the group already exists")
+	}
+	e.next.Groups = append(e.next.Groups, Group{ID: newID(), Name: name})
+	return nil
+}
+
+// RemoveGroup deletes a group and takes it from every device and entry.
+func (e *Edit) RemoveGroup(name string) error {
+	id, found := e.next.findGroup(name)
+	if !found {
+		return fmt.Errorf("group %w", ErrNotFound)
+	}
+	same := func(other string) bool { return other == id }
+	e.next.Groups = slices.DeleteFunc(e.next.Groups, func(g Group) bool { return g.ID == id })
+	for i := range e.next.Devices {
+		e.next.Devices[i].Groups = slices.DeleteFunc(e.next.Devices[i].Groups, same)
+	}
+	for i := range e.next.Entries {
+		e.next.Entries[i].Groups = slices.DeleteFunc(e.next.Entries[i].Groups, same)
+	}
+	return nil
+}
+
+// AddDevice approves a request.
+func (e *Edit) AddDevice(r *Request, groups []string) error {
+	ids, err := e.groupIDs(groups)
+	if err != nil {
+		return err
+	}
+	if e.next.device(r.DeviceID) != nil {
+		return errors.New("the device has already been added")
+	}
+	if d := e.next.FindDevice(r.Name); d != nil && d.IsActive() {
+		return errors.New("an active device already has that name")
+	}
+	e.next.Devices = append(e.next.Devices, Device{
+		ID: r.DeviceID, Name: r.Name, Status: statusActive, CK: r.CK, SK: r.SK, Groups: ids,
+	})
+	// This also rejects keys that another device, or the master, already uses.
+	return e.next.check()
+}
+
+func (e *Edit) findReader(name string) (*Device, error) {
+	d := e.next.FindDevice(name)
+	if d == nil {
+		return nil, fmt.Errorf("device %w", ErrNotFound)
+	}
+	if d.ID == e.next.MasterID {
+		return nil, errors.New("the master reads every entry and cannot be changed or revoked")
+	}
+	return d, nil
+}
+
+// SetGroups replaces the groups of an active device.
+func (e *Edit) SetGroups(device string, groups []string) error {
+	d, err := e.findReader(device)
+	if err != nil {
+		return err
+	}
+	if !d.IsActive() {
+		return errors.New("the device has been revoked")
+	}
+	d.Groups, err = e.groupIDs(groups)
+	return err
+}
+
+// Revoke marks a device as revoked and returns it. It changes nothing if the
+// device already was.
+func (e *Edit) Revoke(device string) (*Device, error) {
+	d, err := e.findReader(device)
+	if err != nil {
+		return nil, err
+	}
+	d.Status = statusRevoked
+	d.Groups = []string{}
+	return d, nil
+}
+
+// Changed reports whether there is anything to publish.
+func (e *Edit) Changed() bool {
+	return len(e.contents) > 0 || !reflect.DeepEqual(e.old, e.next)
+}
+
+// Publish commits and pushes the change. It does nothing if there is none.
+func (e *Edit) Publish() error {
+	if !e.Changed() {
+		return nil
+	}
+	position, err := e.commit()
+	if err != nil {
+		return err
+	}
+	e.m.State.Pending = &position
+	if err := e.m.saveState(); err != nil {
+		return err
+	}
+	if err := e.m.push(); err != nil {
+		return err
+	}
+	if err := e.m.writeNames(e.next); err != nil {
+		return fmt.Errorf("published, but the names file for completion was not updated: %w", err)
+	}
+	return nil
+}
+
+// commit builds the complete next version as a local commit, checks it and
+// returns its position.
+func (e *Edit) commit() (Position, error) {
+	m, parent := e.m, e.m.State.Accepted.Commit
+	e.next.Generation = max(e.old.Generation, e.minGeneration) + 1
+	write := map[string][]byte{}
+	var remove []string
+	if parent == "" {
+		armored, err := m.pub.Armor()
+		if err != nil {
+			return Position{}, err
+		}
+		if write[vaultFile], err = encode(VaultInfo{Schema: schema, MasterPublicKey: armored}, maxVaultSize); err != nil {
+			return Position{}, err
+		}
+	}
+	removed, err := e.sealEntries(parent, write)
+	if err != nil {
+		return Position{}, err
+	}
+	remove = append(remove, removed...)
+	if err := e.next.check(); err != nil {
+		return Position{}, err
+	}
+	position := m.State.Accepted
+	if removed, err = e.sealCatalogs(write, &position); err != nil {
+		return Position{}, err
+	}
+	remove = append(remove, removed...)
+	policy, err := e.seal(e.next, maxIndexSize, []*crypto.PublicKey{m.pub})
+	if err != nil {
+		return Position{}, err
+	}
+	write[policyFile] = policy
+	position.PolicyGeneration, position.PolicySHA256 = e.next.Generation, hash(policy)
+	if position.Commit, err = m.repo.Commit(parent, write, remove); err != nil {
+		return Position{}, err
+	}
+	return position, e.checkCommit(position.Commit, parent, write)
+}
+
+// seal encodes, signs and encrypts content that the master can read, and
+// checks that the result opens.
+func (e *Edit) seal(content any, limit int, recipients []*crypto.PublicKey) ([]byte, error) {
+	plain, err := encode(content, limit)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := crypto.Seal(plain, e.m.sk, recipients)
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) > limit+cipherOverhead {
+		return nil, errors.New("too many devices for one file")
+	}
+	opened, err := crypto.Open(sealed, e.m.sk, e.m.pub, limit)
+	if err != nil || !bytes.Equal(opened, plain) {
+		return nil, errors.New("the encrypted file does not open correctly; nothing was published")
+	}
+	return sealed, nil
+}
+
+// sealEntries encrypts every entry whose content, path or recipients changed,
+// and returns the files of deleted entries.
+func (e *Edit) sealEntries(parent string, write map[string][]byte) (removed []string, err error) {
+	before := map[string]*PolicyEntry{}
+	for i := range e.old.Entries {
+		before[e.old.Entries[i].ID] = &e.old.Entries[i]
+	}
+	for i := range e.next.Entries {
+		entry := &e.next.Entries[i]
+		old, content := before[entry.ID], e.contents[entry.ID]
+		delete(before, entry.ID)
+		recipients := e.next.recipients(entry)
+		if content == nil {
+			if old.Path == entry.Path && slices.Equal(recipients, e.old.recipients(old)) {
+				continue
+			}
+			content, err = readEntry(e.m.repo, parent, catalogEntries([]PolicyEntry{*old})[0], e.m.sk, e.m.pub)
+			if err != nil {
+				return nil, err
+			}
+		}
+		content.Path = entry.Path
+		if err := content.check(); err != nil {
+			return nil, err
+		}
+		publicKeys, err := parseKeys(recipients)
+		if err != nil {
+			return nil, err
+		}
+		sealed, err := e.seal(content, maxEntrySize, publicKeys)
+		if err != nil {
+			return nil, err
+		}
+		entry.SHA256 = hash(sealed)
+		write[entryFile(entry.ID)] = sealed
+	}
+	for id := range before {
+		removed = append(removed, entryFile(id))
+	}
+	return removed, nil
+}
+
+// sealCatalogs rebuilds each catalog whose entry list changed and returns the
+// files of revoked devices. It updates the position of the master's catalog.
+func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (removed []string, err error) {
+	for i := range e.next.Devices {
+		d := &e.next.Devices[i]
+		old := e.old.device(d.ID)
+		if !d.IsActive() {
+			if old.IsActive() {
+				removed = append(removed, catalogFile(d.ID))
+			}
+			continue
+		}
+		entries := e.next.readable(d)
+		if !e.allCatalogs && old != nil && old.CK == d.CK && reflect.DeepEqual(entries, e.old.readable(old)) {
+			continue
+		}
+		plain, err := encode(Catalog{
+			Schema: schema, Kind: "catalog", DeviceID: d.ID, Generation: e.next.Generation,
+			IssuedAt: time.Now().UTC().Truncate(time.Second), Entries: entries,
+		}, maxIndexSize)
+		if err != nil {
+			return nil, err
+		}
+		ck, err := crypto.ParsePublic(d.CK)
+		if err != nil {
+			return nil, err
+		}
+		sealed, err := crypto.Seal(plain, e.m.sk, []*crypto.PublicKey{ck})
+		if err != nil {
+			return nil, err
+		}
+		write[catalogFile(d.ID)] = sealed
+		if d.ID == e.next.MasterID {
+			position.Generation, position.CatalogSHA256 = e.next.Generation, hash(sealed)
+		}
+	}
+	return removed, nil
+}
+
+// checkCommit checks the complete result: exactly the files of the policy,
+// each either as just written or identical to the verified parent.
+func (e *Edit) checkCommit(commit, parent string, write map[string][]byte) error {
+	oids, err := e.m.listAgainst(commit, e.next)
+	if err != nil {
+		return err
+	}
+	var written []string
+	if parent != "" {
+		before, err := e.m.listAgainst(parent, e.old)
+		if err != nil {
+			return err
+		}
+		for path, oid := range oids {
+			if _, ok := write[path]; !ok && before[path] != oid {
+				return errors.New("the new commit changes an unexpected file")
+			}
+		}
+	}
+	for path := range write {
+		written = append(written, path)
+	}
+	return e.m.repo.ReadAll(commit, written, maxIndexSize+cipherOverhead, func(path string, data []byte) error {
+		if !bytes.Equal(data, write[path]) {
+			return errors.New("the new commit does not contain the expected content")
+		}
+		return nil
+	})
+}

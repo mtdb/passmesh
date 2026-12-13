@@ -89,9 +89,11 @@ A client MUST reject a file, and release none of its content, unless:
 
 1. decryption and the integrity check succeed;
 2. the signature is valid; and
-3. the key that verified the signature has the pinned master fingerprint.
+3. the file has exactly one signature, and the key that verified it has the pinned master fingerprint.
 
 **Check 3 must be explicit.** In GopenPGP v3.5.2, `SignatureError()` also returns nil when the message was signed by the key used to decrypt it, even if only the master was given as the verification key. Without check 3, a stolen CK could be used to forge that device's catalog. OpenPGP.js does not have this problem when the master is the only verification key and `expectSigned` is set. In GopenPGP, compare the fingerprint of `SignedByKey()` with the pinned one. Do not use `SignedByFingerprint()`, which can return a value taken from the signature itself.
+
+A client MAY accept keys and signatures dated up to 5 minutes in the future, because device clocks differ. Old signatures are valid: the generation, not the date, protects against old files.
 
 ## 5. Repository format
 
@@ -102,7 +104,7 @@ catalogs/<device-id>.pgp    readable by: that device's CK
 entries/<entry-id>.pgp      readable by: master SK + SK of each allowed device
 ```
 
-The repository MUST contain nothing else. IDs are random lowercase UUIDv4 and are never reused.
+The repository MUST contain nothing else, and the vault is on its `main` branch. IDs are random lowercase UUIDv4 and are never reused.
 
 ### vault.json
 
@@ -180,13 +182,34 @@ Every device that can read an entry can read all its fields. Keep recovery codes
 }
 ```
 
-The policy is the source of truth for access. Device status is `active` or `revoked`.
+The policy is the source of truth for access. Device status is `active` or `revoked`. The master is one of the devices; it reads every entry and needs no groups. A revoked device has no groups.
+
+### Request
+
+A new device gives this file to the master (section 8). It never enters the repository.
+
+```json
+{
+  "schema": 1,
+  "kind": "request",
+  "device_id": "<device-id>",
+  "name": "work-laptop",
+  "ck": "<armored public key>",
+  "sk": "<armored public key>"
+}
+```
 
 ### Validation
 
 - Files are UTF-8 JSON. Reject invalid UTF-8, duplicate keys, duplicate IDs or paths, and unknown `schema` or `kind` values. Ignore unknown keys.
 - Paths are case-sensitive and NFC-normalized. Reject empty, `.` and `..` segments and control characters.
-- Limits: 1 MiB per entry, 10 MiB per catalog or policy, 10,000 entries, 256 fields per entry, 1,024 bytes per path and 128 bytes per field name.
+- An entry has at least one field, and no two with the same name.
+- Field, group and device names are not empty, NFC-normalized and free of control characters. Group names are unique, and so are the names of active devices.
+- No two device keys are the same, including the CK and SK of one device.
+- Generations are between 1 and 2^53 - 1, which every JSON reader keeps exact.
+- Limits: 1 MiB per entry, 10 MiB per catalog or policy, 10,000 entries, 256 fields per entry, 1,024 bytes per path and 128 bytes per field, group or device name. These apply to the content. An encrypted file may be 256 KiB larger.
+
+`testdata/format/` contains examples that every client must accept or reject. `testdata/README.md` explains how to create an encrypted sample vault.
 
 ## 6. Reading
 
@@ -247,6 +270,6 @@ The user MUST confirm the latest generation shown by any reader. If the restored
 
 | Question | Needed for |
 | --- | --- |
-| Does the Git host serve lazy blob fetches reliably through a read-only deploy key? | Linux CLI |
+| Does GitHub serve lazy blob fetches reliably through a read-only deploy key? It works with Git over SSH on a local server. Measure it with `scripts/check-lazy-fetch.sh`. | Linux CLI |
 | Are entry names enough to match websites, or is an `origins` list needed in the policy and catalog? | Browser extension |
 | How should CK unlock automatically in a browser without an installed app? | Web view |

@@ -9,3 +9,4 @@
 !.repowise/teams.yaml
 !.repowise/decisions.yaml
 !.repowise/health-rules.json
+dist/

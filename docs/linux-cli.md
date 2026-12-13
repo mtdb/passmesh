@@ -1,6 +1,6 @@
 # passmesh Linux CLI
 
-**Status:** draft, 13 December 2026. First release.
+**Status:** 13 December 2026. First release, implemented except for the items in [section 8](#8-milestones).
 
 The CLI is both the master client and a reader client. It implements the rules in [passmesh Core](core.md), which is required reading.
 
@@ -11,15 +11,15 @@ The CLI is both the master client and a reader client. It implements the rules i
 | Language | Go |
 | OpenPGP | GopenPGP v3. No GnuPG at runtime. |
 | Git and SSH | The installed `git` and `ssh` programs |
-| CK storage | Secret Service: GNOME Keyring, KWallet or KeePassXC |
+| CK storage | Secret Service: GNOME Keyring, KWallet or KeePassXC, through `godbus/dbus` |
 | Temporary SK storage | Linux kernel keyring with a timeout |
 | Background process | None |
 
 ## 2. Unlocking
 
-**CK unlocks automatically.** Its private key is stored in the system keyring, which opens at login. `ls`, `find`, `fields` and shell completion therefore work without a prompt. If the machine has no Secret Service, CK is protected by its own passphrase instead and cached like SK until its timeout or logout.
+**CK unlocks automatically.** Its private key is stored in the system keyring, which opens at login. `ls`, `find`, `fields` and shell completion therefore work without a prompt. If the machine has no Secret Service, CK is protected by its own passphrase instead and cached like SK until its timeout or logout. The two passphrases must differ. Where CK is kept is decided once, by `init`.
 
-**SK needs its passphrase.** It is stored on disk as a passphrase-protected key. An operation that needs SK prompts for the passphrase if the key is not cached. Once unlocked, SK is kept in the kernel keyring for `sk_timeout`, counted from the last unlock. The default is 5 minutes. Set it in `~/.config/passmesh/`; `0` means SK is never cached and every use asks for the passphrase.
+**SK needs its passphrase.** It is stored on disk as a passphrase-protected key. An operation that needs SK prompts for the passphrase if the key is not cached. Once unlocked, SK is kept in the kernel keyring for `sk_timeout`, counted from the last unlock. The default is 5 minutes. Set `sk_timeout` in `~/.config/passmesh/config.json` to whole seconds, minutes or hours, such as `"30s"` or `"5m"`; `"0"` means SK is never cached and every use asks for the passphrase.
 
 While SK is cached, other programs running as the same user could read it. On the master, that includes the ability to sign.
 
@@ -34,7 +34,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `fields <path>` | List an entry's field names | no |
 | `show <path> [field]` | Print one field, `password` by default. `--all` prints every field and `-c` copies to the clipboard. | yes |
 | `sync` | Fetch and verify the latest catalog | no |
-| `status` | Show the generation, last sync, lock state and cache size | no |
+| `status` | Show the generation, last sync, lock state, cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
 
@@ -50,26 +50,35 @@ While SK is cached, other programs running as the same user could read it. On th
 | Command | Action |
 | --- | --- |
 | `init <url>` | Create the vault, its keys and the first backup; this device becomes the master |
-| `insert <path> [--group <name>]` | Add an entry |
+| `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#9-backup-and-recovery). |
+| `insert <path> [--group <name>]` | Add an entry, or replace all fields of an existing one |
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
 | `edit`, `mv`, `rm` | Change, rename or delete an entry |
 | `share`, `unshare <path> --group <name>` | Change who can read an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
 | `device add <request> --group <name>` | Approve a device |
-| `device set-groups <device> <name>...` | Change a device's groups |
+| `device set-groups <device> [name]...` | Replace a device's groups. Without names, it has none. |
 | `device revoke`, `device ls` | Revoke or list devices |
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
-During `init`, ask where to save the initial backup of the passphrase-protected master SK and the complete encrypted repository. The user must retain the passphrase securely and update the repository backup as the vault changes. Master recovery is a manual procedure; it must restore the master SK and repository, create a new CK, and follow the generation checks in Core section 8. Document and test the complete procedure before release.
+Both forms of `init` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question.
+
+During `init`, ask where to save the initial backup of the passphrase-protected master SK and the complete encrypted repository. The user must retain the passphrase securely and update the repository backup as the vault changes. If `init` is interrupted after that point, run it again to finish.
+
+`device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated.
 
 ### Behavior
 
 - Requested data goes to stdout and everything else to stderr. `--json` is available on read commands.
-- `--no-prompt` fails instead of asking for a passphrase.
-- Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`.
-- `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line.
-- `-c` clears the clipboard after 30 seconds if its content has not changed.
+- `--no-prompt` fails instead of asking for a passphrase or a confirmation, and never connects to an unknown SSH host.
+- Commands that change access first print which devices gain or lose which entries. `share`, `unshare`, `group rm` and the `device` commands then ask for confirmation, as do `rm` and replacing an entry. `--force` (`-f`) skips the question.
+- `ls`, `find` and `fields` read the version of the last `sync`, without using the network. `show` may download the entry, from that same version.
+- Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert` and `edit` accept.
+- `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line. An empty first line means that there is no password. `--stdin` reads the same format and `show --all` prints it.
+- `edit` refuses to open an entry that this format cannot hold, such as a value with line breaks.
+- From `pass` come also `-m` and `-e` for `insert`, and `-n`, `-c` and `-i` for `generate`, whose default length is 25. `mv` keeps the entry's own name if the destination ends in `/`, and never replaces an entry.
+- `-c` clears the clipboard after 30 seconds if its content has not changed. A small process stays behind for that time. It needs `wl-clipboard` on Wayland or `xclip` on X11.
 
 ### Completion
 
@@ -83,7 +92,7 @@ passmesh show dev/<TAB>         dev/github  dev/gitlab  dev/aws/
 passmesh show dev/github <TAB>  password  username
 ```
 
-- Folders end in `/` with no space after them. Entries are followed by a space. If a path is both an entry and a folder, offer both.
+- Folders end in `/` with no space after them. Entries are followed by a space. If a path is both an entry and a folder, offer both. fish itself adds no space after some characters, such as `.` and `-`.
 - If no path starts with the typed text, search for it anywhere in the paths offered for that argument. Complete a single match, so `show github<TAB>` becomes `show dev/github`. Offer nothing if there are several.
 
 | Argument | Offers |
@@ -97,23 +106,23 @@ passmesh show dev/github <TAB>  password  username
 | `share --group`, `unshare --group` | Groups the entry is not in, groups it is in |
 | `group rm` | All groups |
 | `device add` | Files, then all groups for `--group` |
-| `device set-groups`, `device revoke` | Active devices, then all groups for `set-groups` |
+| `device set-groups`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
 | `join` | Nothing. The fingerprint must come from a trusted channel. |
 
 Commands and flags complete too. Readers are not offered master commands.
 
 Completion reads only local files. It never uses the network, SK or a prompt, and never asks the Secret Service to unlock. If CK is locked, or a file is missing or fails verification, it offers no names from that file and prints nothing; `status` shows the reason. Names containing control characters are not offered.
 
-**Names file.** Group and device names are in the policy, which only SK can open. So that completion can offer them, the master keeps a local names file with the group names, the active device names and the groups of each entry. It is signed by the master SK, encrypted to the master's CK and has its own `kind`, `names`. Completion verifies it as Core section 4 requires. The master rewrites it after each publish, and recreates it the next time SK is used if it is missing or out of date. It is used only for completion, never for access decisions, and never enters the repository.
+**Names file.** Group and device names are in the policy, which only SK can open. So that completion can offer them, the master keeps a local names file with the group names, the active device names and the groups of each entry. It is signed by the master SK, encrypted to the master's CK and has its own `kind`, `names`. It also holds the policy generation, and is out of date if that is not the current one. Completion verifies it as Core section 4 requires. The master rewrites it after each publish, and recreates it the next time SK is used if it is missing or out of date. It is used only for completion, never for access decisions, and never enters the repository.
 
 ### Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | General error |
+| 1 | General error, including a question answered with no |
 | 2 | Wrong usage, including a master command on a reader |
-| 3 | Locked |
+| 3 | Locked, or a wrong passphrase |
 | 4 | Entry or field not found |
 | 5 | Verification failed |
 | 6 | Network or Git error |
@@ -141,20 +150,22 @@ passmesh ls
 
 - Use a private GitHub repository that contains only the vault.
 - Each device has its own SSH key, registered as a deploy key. Only the master's key has write access.
-- The master keeps a full clone. Readers use a partial clone (`--filter=blob:none --no-checkout --depth=1`) and fetch files on demand with `git cat-file blob <commit>:<path>`.
-- Readers never check out files. If the server ignores the filter, report it instead of silently downloading everything.
+- The master keeps a full, bare clone. Readers use a bare partial clone, fetched with `--filter=blob:none --depth=1`, and get files on demand with `git cat-file blob <commit>:<path>`.
+- Readers never check out files. If the server ignores the filter, stop with an error instead of silently downloading everything.
+- Git runs its SSH program either through a shell or by path. `passmesh` gives its own path and then replaces itself with `ssh` and explicit arguments.
+- The repository URL is an SSH URL or an absolute local path. The local path is for recovery and tests.
 - Run `git` and `ssh` with explicit arguments and never through a shell. Ignore the user's Git configuration, hooks and credential helpers.
-- Use only the device's own SSH key, with agent forwarding off and host key checking on.
+- Use only the device's own SSH key, with agent forwarding off and host key checking on. Hosts in `~/.ssh/known_hosts` are trusted; `ssh` asks about others, and the answer is saved in passmesh's own file.
 
 ## 6. Local files
 
 | Location | Content |
 | --- | --- |
-| `~/.config/passmesh/` | Repository URL and settings, including `sk_timeout` |
-| `~/.local/share/passmesh/` | Protected SK, SSH key, pinned fingerprint, saved generation, and the master's full clone and names file |
+| `~/.config/passmesh/` | `config.json`: repository URL and settings, including `sk_timeout` |
+| `~/.local/share/passmesh/` | Protected SK, SSH key, known hosts, pinned fingerprint, saved generation, and the master's full clone and names file |
 | `~/.cache/passmesh/` | Reader's Git cache, safe to delete |
 
-Files are readable only by their owner. Logs contain no values, paths, names or URLs.
+The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change these locations. Files are readable only by their owner. Logs contain no values, paths, names or URLs.
 
 ## 7. Code layout
 
@@ -179,6 +190,15 @@ Files are readable only by their owner. Logs contain no values, paths, names or 
 
 Use only synthetic data until M4 is complete.
 
+M1, M2 and M3 are done. These items remain:
+
+| Milestone | Open |
+| --- | --- |
+| M0 | Run `scripts/check-lazy-fetch.sh` against a private GitHub repository with a read-only deploy key |
+| M4 | `pass` import, which has no agreed command yet |
+| M4 | Packages for distributions. `scripts/build.sh` builds a static binary and the completion files in `dist/`. |
+| M4 | Security review |
+
 ### Tests
 
 | # | Must be true |
@@ -199,7 +219,51 @@ Use only synthetic data until M4 is complete.
 | 14 | In bash, zsh and fish, completion offers what section 3 lists for each argument, including names with spaces. |
 | 15 | Completion offers no names, prints nothing and never prompts when CK is locked or a file is missing, altered, or signed by anyone but the master, including the device's own CK. |
 
-## 9. Already checked
+## 9. Backup and recovery
+
+A backup directory contains two things:
+
+| Name | Content |
+| --- | --- |
+| `master-key.asc` | The master SK, protected by its passphrase. It never changes. |
+| `vault.git` | A bare clone of the complete encrypted repository |
+
+`init` writes the first backup. **The repository in it does not update itself.** Update it after changing the vault, on the master:
+
+```sh
+git -C <backup>/vault.git fetch ~/.local/share/passmesh/vault.git main:main
+```
+
+Keep the passphrase somewhere that does not depend on this vault. Without it, the backup is useless.
+
+### Restoring the master
+
+1. Run `passmesh status` on every reader and write down the highest generation.
+2. On the new machine, run `passmesh init --restore <backup> <url>`. The URL can be the same repository or a new, empty one.
+3. Add the SSH key that it prints as a deploy key with write access. Then enter the generation from step 1 and the passphrase.
+4. Compare the fingerprint that it prints with the pinned one. Both are the same key, so readers do not enroll again.
+5. Remove the old master's deploy key at the Git host, and stop using the old machine as the master.
+6. Update the backup.
+7. If the URL changed, change `url` in `config.json` on every reader. Then run `passmesh sync` there.
+
+The command verifies the backup, takes a newer version from the remote if there is one, creates a new CK, and publishes a generation higher than both the vault's and the one you entered. If the remote does not share its history with the backup, it stops and publishes nothing.
+
+Anything published after the backup and lost from the remote is gone, including devices approved since then. Those must enroll again.
+
+### Recovering without passmesh
+
+Standard `gpg` can open the vault. Use a temporary home directory:
+
+```sh
+export GNUPGHOME=$(mktemp -d)
+gpg --import <backup>/master-key.asc
+git -C <backup>/vault.git cat-file blob main:policy.pgp | gpg --decrypt
+git -C <backup>/vault.git cat-file blob main:entries/<entry-id>.pgp | gpg --decrypt
+```
+
+The policy lists the path and ID of each entry. Check that `gpg` reports a good signature from the master fingerprint.
+
+## 10. Already checked
 
 Tried on 13 December 2026 with synthetic data, GopenPGP 3.5.2, GnuPG 2.4.9 and OpenPGP.js 6.3.3:
 
@@ -209,4 +273,6 @@ Tried on 13 December 2026 with synthetic data, GopenPGP 3.5.2, GnuPG 2.4.9 and O
 - A key in the kernel keyring is readable from another session and disappears after its timeout.
 - GopenPGP accepts signatures from the decrypting key, which is why Core section 4 requires an explicit signer check.
 
-Not yet checked: anything involving GitHub or the Secret Service.
+The automated tests also cover the Secret Service with GNOME Keyring, SSH with restricted keys against a local `sshd`, and completion in bash, zsh and fish.
+
+Not yet checked: anything involving GitHub, KWallet and KeePassXC, and copying with a real clipboard.

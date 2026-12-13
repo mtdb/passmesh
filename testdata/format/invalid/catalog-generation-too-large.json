@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "kind": "catalog",
+  "device_id": "ee7be2cf-675b-4430-a0b6-5ca5f85e6ac7",
+  "generation": 9007199254740992,
+  "issued_at": "2026-12-13T08:00:00Z",
+  "entries": [
+    {
+      "id": "317da08a-bbe5-4cbe-bc2a-0ec39d17dfb0",
+      "path": "dev/github",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fields": [
+        "password",
+        "username"
+      ]
+    },
+    {
+      "id": "50dd05e6-f0f9-4bea-bd0c-a187be8c7a1a",
+      "path": "home/wi-fi",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fields": [
+        "password"
+      ]
+    }
+  ]
+}
