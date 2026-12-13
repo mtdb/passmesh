@@ -1,8 +1,8 @@
-# PassMesh Core
+# passmesh Core
 
-**Version:** 0.3 draft, 13 December 2026. Replaces the v0.2 architecture specification.
+**Status:** draft, 13 December 2026.
 
-PassMesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
+passmesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
 
 This document defines what every client shares: the security model, keys, file format and publishing rules. Each client has its own document:
 
@@ -16,7 +16,7 @@ MUST marks a requirement. Everything here is decided unless it is listed under [
 
 ## 1. Model
 
-- **Master device.** The first client. It is the only writer: it creates entries, manages groups and devices, and signs everything.
+- **Master device.** The device that initializes the vault. It is the only writer: it creates entries, manages groups and devices, and signs everything. Its newly generated SK is the vault's master key.
 - **Reader devices.** Every other client. Readers never write to the vault.
 - **Entry.** One secret item with one or more fields, stored as one encrypted file. It is the smallest unit of sharing.
 - **Group.** A label that connects devices to entries. A device can read an entry if they have at least one group in common. An entry with no group is readable only by the master.
@@ -25,6 +25,8 @@ MUST marks a requirement. Everything here is decided unless it is listed under [
 ### Not in scope
 
 Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits, hardware keys and a native Android client.
+
+Other clients may be allowed to write in a future design. This release has exactly one writer; adding writers requires a separate security and publishing design.
 
 ## 2. Keys
 
@@ -45,7 +47,7 @@ Rules:
 
 ### Consequences of this design
 
-- **Entry names are protected by the user's login, not by a passphrase.** Anyone using an unlocked session, or any program running as that user, can read them.
+- **Entry names are protected by the user's login, not by a passphrase.** Anyone using an unlocked session, or any program running as that user, can read them. On the master this includes group names, device names and the groups of each entry, if the client keeps them locally for completion.
 - **The master SK is a single point of compromise.** Whoever steals it and its passphrase can read every entry and sign as the master. The response is a new vault, re-enrolled devices and changed passwords.
 - **The master SK is a single point of loss.** Without the key or its backup, the vault cannot be administered, and entries shared with no other device are lost. Creating a vault MUST include a backup of this key.
 
@@ -57,7 +59,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | --- | --- |
 | Git host or repository credential | Encrypted files, their sizes, dates and history, and the key IDs showing which keys can open each file. No names or values. |
 | Git write access | The ability to delete, withhold or replay files. Forged files are rejected. |
-| A device's CK | The names in that device's current and past catalogs. |
+| A device's CK | The names in that device's current and past catalogs. On the master, also group names, device names and the groups of each entry, if its local files are taken too. |
 | A device's SK | Every entry version ever encrypted to that device. |
 | The master SK | Everything. |
 
@@ -66,7 +68,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 - **Any reader can download the whole encrypted repository.** Encryption decides who can read an entry. Git access does not.
 - **Access already given cannot be taken back.** Old versions stay in Git history and remain readable with the old key. After unsharing an entry or revoking a device, change the actual password at the service.
 - **A host can hide new versions.** Readers detect a return to an older version, but not that a newer one exists.
-- PassMesh does not protect against malware running as the user on an unlocked device.
+- passmesh does not protect against malware running as the user on an unlocked device.
 
 ## 4. Cryptography
 
@@ -77,7 +79,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | Keys | OpenPGP v4, Ed25519 for signing and X25519 for encryption |
 | Messages | AES-256 with integrity protection (SEIPDv1), no compression |
 
-This profile is deliberately conservative: standard `gpg` can read it, so a vault can be recovered without PassMesh. GopenPGP's RFC 9580 profile creates v6 keys, which GnuPG does not support.
+This profile is deliberately conservative: standard `gpg` can read it, so a vault can be recovered without passmesh. GopenPGP's RFC 9580 profile creates v6 keys, which GnuPG does not support.
 
 Each file is signed by the master and then encrypted once to all its recipients. Changing the recipients MUST create a new message with a new session key.
 
@@ -237,7 +239,7 @@ To replace a device's keys, add it as a new device and revoke the old one.
 
 ### Restoring the master
 
-A backup holds the master SK, protected by its passphrase, and a full copy of the encrypted repository. Restoring it on a new machine keeps the same fingerprint, so readers do not need to enroll again. The restored master creates a new CK.
+A backup holds the master SK, protected by its passphrase, and a full copy of the encrypted repository. The master creates the initial backup during initialization; the repository copy must be updated as the vault changes. The passphrase must also be retained securely. Restoring the master SK and repository on a new machine keeps the same fingerprint, so readers do not need to enroll again. The restored master creates a new CK.
 
 The user MUST confirm the latest generation shown by any reader. If the restored repository is older than that, the master must fetch a newer copy or publish with a higher generation, or readers will reject its catalogs.
 

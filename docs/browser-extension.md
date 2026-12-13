@@ -1,10 +1,10 @@
-# PassMesh Browser Extension
+# passmesh Browser Extension
 
 **Status:** direction agreed, not fully designed. Follows the [Linux CLI](linux-cli.md).
 
 ## Goal
 
-Adapt an existing extension so it browses entry names and fills logins from a PassMesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [PassMesh Core](core.md) apply.
+Adapt an existing extension so it browses entry names and fills logins from a passmesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
 
 ## First version: GitHub over HTTPS
 
@@ -45,9 +45,9 @@ CK therefore unlocks automatically. Someone who copies the browser profile can r
 
 ## Starting point: Browserpass
 
-Browserpass is the first candidate. It is ISC licensed and actively maintained. It normally sends requests to a separate helper program. PassMesh would answer the same requests inside the extension.
+Browserpass is the first candidate. It is ISC licensed and actively maintained. It normally sends requests to a separate helper program. passmesh would answer the same requests inside the extension.
 
-| Browserpass request | PassMesh answer |
+| Browserpass request | passmesh answer |
 | --- | --- |
 | `configure` | Return the vault as the only store |
 | `list` | Return entry names from the catalog |

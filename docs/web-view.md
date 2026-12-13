@@ -1,10 +1,10 @@
-# PassMesh Web View
+# passmesh Web View
 
 **Status:** notes for a later release. Design starts after the [Linux CLI](linux-cli.md) ships.
 
 ## Goal
 
-Browse and open entries from a phone or a computer without PassMesh installed. It is read-only. The rules in [PassMesh Core](core.md) apply.
+Browse and open entries from a phone or a computer without passmesh installed. It is read-only. The rules in [passmesh Core](core.md) apply.
 
 ## Proposed direction
 
