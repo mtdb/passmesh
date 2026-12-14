@@ -12,29 +12,29 @@ def score(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def check_file(status, path, row):
+    """Return what is wrong with the scores of one changed file, or None."""
+    if row is None or not score(row.get("head_score")):
+        return f"{path}: missing head score"
+    head = row["head_score"]
+    if status in ("A", "C"):
+        return f"{path}: new file scored {head:.2f}; minimum is 9.00" if head < 9 else None
+    base = row.get("base_score")
+    if not score(base):
+        return f"{path}: missing base score"
+    return f"{path}: score fell from {base:.2f} to {head:.2f}" if head < base else None
+
+
 def check(report, changes):
     if report.get("status") not in ("available", "partial"):
         raise ValueError("health comparison is unavailable")
     rows = {row["path"]: row for row in report["files"]}
-    errors = []
-    for status, path in changes:
-        if not path.endswith(".go") or status == "D":
-            continue
-        row = rows.get(path)
-        if row is None or not score(row.get("head_score")):
-            errors.append(f"{path}: missing head score")
-            continue
-        head = row["head_score"]
-        if status in ("A", "C"):
-            if head < 9:
-                errors.append(f"{path}: new file scored {head:.2f}; minimum is 9.00")
-        else:
-            base = row.get("base_score")
-            if not score(base):
-                errors.append(f"{path}: missing base score")
-            elif head < base:
-                errors.append(f"{path}: score fell from {base:.2f} to {head:.2f}")
-    return errors
+    errors = [
+        check_file(status, path, rows.get(path))
+        for status, path in changes
+        if path.endswith(".go") and status != "D"
+    ]
+    return [error for error in errors if error]
 
 
 def changed_files(base):
