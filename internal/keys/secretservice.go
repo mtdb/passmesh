@@ -13,6 +13,7 @@ const (
 	servicePath    = dbus.ObjectPath("/org/freedesktop/secrets")
 	defaultPath    = dbus.ObjectPath("/org/freedesktop/secrets/aliases/default")
 	serviceIface   = "org.freedesktop.Secret.Service"
+	promptIface    = "org.freedesktop.Secret.Prompt"
 	callTimeout    = 5 * time.Second
 	promptTimeout  = 2 * time.Minute
 	noPrompt       = dbus.ObjectPath("/")
@@ -88,39 +89,48 @@ func (s *service) prompt(path dbus.ObjectPath) (dbus.Variant, error) {
 	if path == noPrompt {
 		return dbus.Variant{}, nil
 	}
-	const iface = "org.freedesktop.Secret.Prompt"
-	if err := s.conn.AddMatchSignal(dbus.WithMatchObjectPath(path), dbus.WithMatchInterface(iface)); err != nil {
+	if err := s.conn.AddMatchSignal(dbus.WithMatchObjectPath(path), dbus.WithMatchInterface(promptIface)); err != nil {
 		return dbus.Variant{}, err
 	}
 	signals := make(chan *dbus.Signal, 4)
 	s.conn.Signal(signals)
 	defer s.conn.RemoveSignal(signals)
-	if err := s.call(serviceName, path, iface+".Prompt", nil, ""); err != nil {
+	if err := s.call(serviceName, path, promptIface+".Prompt", nil, ""); err != nil {
 		return dbus.Variant{}, err
 	}
-	timeout := time.After(promptTimeout)
+	return waitForPrompt(signals, path, time.After(promptTimeout))
+}
+
+// waitForPrompt returns the result of the dialog at path. It ignores signals
+// about anything else.
+func waitForPrompt(signals <-chan *dbus.Signal, path dbus.ObjectPath, timeout <-chan time.Time) (dbus.Variant, error) {
 	for {
 		select {
 		case signal, ok := <-signals:
 			if !ok {
 				return dbus.Variant{}, ErrLocked
 			}
-			if signal.Path != path || signal.Name != iface+".Completed" {
-				continue
+			if signal.Path == path && signal.Name == promptIface+".Completed" {
+				return promptResult(signal)
 			}
-			var dismissed bool
-			var result dbus.Variant
-			if err := dbus.Store(signal.Body, &dismissed, &result); err != nil {
-				return dbus.Variant{}, err
-			}
-			if dismissed {
-				return dbus.Variant{}, ErrLocked
-			}
-			return result, nil
 		case <-timeout:
 			return dbus.Variant{}, ErrLocked
 		}
 	}
+}
+
+// promptResult reads a Completed signal. A dismissed dialog leaves the keyring
+// locked.
+func promptResult(completed *dbus.Signal) (dbus.Variant, error) {
+	var dismissed bool
+	var result dbus.Variant
+	if err := dbus.Store(completed.Body, &dismissed, &result); err != nil {
+		return dbus.Variant{}, err
+	}
+	if dismissed {
+		return dbus.Variant{}, ErrLocked
+	}
+	return result, nil
 }
 
 // unlock asks the user to unlock a collection or an item.
@@ -181,25 +191,32 @@ func (SecretService) Get(name string, prompt bool) ([]byte, error) {
 		return nil, err
 	}
 	defer s.close()
-	var unlocked, locked []dbus.ObjectPath
-	if err := s.service("SearchItems", []any{&unlocked, &locked}, attributes(name)); err != nil {
+	item, err := s.findItem(name, prompt)
+	if err != nil {
 		return nil, err
 	}
-	if len(unlocked) == 0 && len(locked) > 0 {
-		if !prompt {
-			return nil, ErrLocked
-		}
-		if err := s.unlock(locked[0]); err != nil {
-			return nil, err
-		}
-		unlocked = locked
-	}
-	if len(unlocked) == 0 {
-		return nil, ErrNotStored
-	}
 	var value secret
-	if err := s.call(serviceName, unlocked[0], "org.freedesktop.Secret.Item.GetSecret", []any{&value}, s.session); err != nil {
+	if err := s.call(serviceName, item, "org.freedesktop.Secret.Item.GetSecret", []any{&value}, s.session); err != nil {
 		return nil, err
 	}
 	return value.Value, nil
+}
+
+// findItem returns the unlocked item stored under name. It unlocks a locked
+// one only when prompt is true.
+func (s *service) findItem(name string, prompt bool) (dbus.ObjectPath, error) {
+	var unlocked, locked []dbus.ObjectPath
+	if err := s.service("SearchItems", []any{&unlocked, &locked}, attributes(name)); err != nil {
+		return "", err
+	}
+	if len(unlocked) > 0 {
+		return unlocked[0], nil
+	}
+	if len(locked) == 0 {
+		return "", ErrNotStored
+	}
+	if !prompt {
+		return "", ErrLocked
+	}
+	return locked[0], s.unlock(locked[0])
 }

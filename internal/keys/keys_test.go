@@ -26,13 +26,15 @@ func TestWriteFile(t *testing.T) {
 	}
 	for name, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
 		info, err := os.Stat(name)
-		if err != nil || info.Mode().Perm() != want {
-			t.Errorf("mode = %v, %v; want %v", info.Mode().Perm(), err, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("mode of %s = %v, want %v", name, got, want)
 		}
 	}
-	entries, _ := os.ReadDir(filepath.Dir(path))
-	if len(entries) != 1 {
-		t.Errorf("temporary files left behind: %v", entries)
+	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 1 {
+		t.Errorf("temporary files left behind: %v, %v", entries, err)
 	}
 }
 
@@ -53,13 +55,22 @@ func TestLockFile(t *testing.T) {
 	release()
 }
 
-func TestKernelKeyring(t *testing.T) {
+// kernelKey stores a value in the kernel keyring for a minute and returns its
+// name.
+func kernelKey(t *testing.T, value string) string {
+	t.Helper()
 	name := "passmesh-test:" + uuid.NewV4().String()
-	var kernel Kernel
-	if err := kernel.Put(name, []byte("one"), time.Minute); err != nil {
+	if err := (Kernel{}).Put(name, []byte(value), time.Minute); err != nil {
 		t.Skipf("no usable kernel keyring: %v", err)
 	}
-	t.Cleanup(func() { _ = kernel.Delete(name) })
+	t.Cleanup(func() { _ = Kernel{}.Delete(name) })
+	return name
+}
+
+// A second value replaces the first one and its timeout.
+func TestKernelKeyringReplacesAndExpires(t *testing.T) {
+	var kernel Kernel
+	name := kernelKey(t, "one")
 	if err := kernel.Put(name, []byte("two"), time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +82,52 @@ func TestKernelKeyring(t *testing.T) {
 		t.Errorf("the key did not expire: %v", err)
 	}
 	if err := kernel.Put(name, []byte("three"), time.Minute); err != nil {
-		t.Fatal(err)
+		t.Errorf("an expired key cannot be stored again: %v", err)
 	}
+}
+
+func TestKernelKeyringDeletes(t *testing.T) {
+	var kernel Kernel
+	name := kernelKey(t, "one")
 	if err := kernel.Delete(name); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := kernel.Get(name); !errors.Is(err, ErrLocked) {
 		t.Errorf("the key was not deleted: %v", err)
+	}
+}
+
+func TestWaitForPrompt(t *testing.T) {
+	const path = dbus.ObjectPath("/prompt")
+	completed := func(path dbus.ObjectPath, body ...any) *dbus.Signal {
+		return &dbus.Signal{Path: path, Name: promptIface + ".Completed", Body: body}
+	}
+	done := completed(path, false, dbus.MakeVariant("ours"))
+	for name, c := range map[string]struct {
+		signals []*dbus.Signal
+		want    error
+	}{
+		"confirmed": {[]*dbus.Signal{done}, nil},
+		"after unrelated signals": {[]*dbus.Signal{
+			completed("/other", false, dbus.MakeVariant("theirs")), {Path: path, Name: promptIface + ".Other"}, done}, nil},
+		"dismissed":  {[]*dbus.Signal{completed(path, true, dbus.MakeVariant(""))}, ErrLocked},
+		"bus closed": {nil, ErrLocked},
+	} {
+		signals := make(chan *dbus.Signal, len(c.signals))
+		for _, signal := range c.signals {
+			signals <- signal
+		}
+		close(signals)
+		result, err := waitForPrompt(signals, path, nil)
+		if !errors.Is(err, c.want) || err == nil && result.Value() != "ours" {
+			t.Errorf("%s: %v, %v; want %v", name, result, err, c.want)
+		}
+	}
+	if _, err := waitForPrompt(nil, path, time.After(0)); !errors.Is(err, ErrLocked) {
+		t.Errorf("no answer: %v", err)
+	}
+	if _, err := promptResult(completed(path, "malformed")); err == nil {
+		t.Error("a malformed signal was accepted")
 	}
 }
 
@@ -101,6 +151,15 @@ func TestSecretService(t *testing.T) {
 			t.Errorf("Get = %q, %v", got, err)
 		}
 	}
+	lockKeyring(t)
+	if _, err := service.Get("name", false); !errors.Is(err, ErrLocked) {
+		t.Errorf("locked keyring: %v", err)
+	}
+}
+
+// lockKeyring locks the default collection.
+func lockKeyring(t *testing.T) {
+	t.Helper()
 	s, err := connect(false)
 	if err != nil {
 		t.Fatal(err)
@@ -113,9 +172,6 @@ func TestSecretService(t *testing.T) {
 	var locked []dbus.ObjectPath
 	if err := s.service("Lock", []any{&locked, &prompt}, []dbus.ObjectPath{collection}); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := service.Get("name", false); !errors.Is(err, ErrLocked) {
-		t.Errorf("locked keyring: %v", err)
 	}
 }
 
