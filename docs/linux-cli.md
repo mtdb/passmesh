@@ -103,6 +103,7 @@ passmesh dev/github <TAB>       username
 ```
 
 - Folders end in `/` with no space after them. Entries are followed by a space. If a path is both an entry and a folder, offer both. fish itself adds no space after some characters, such as `.` and `-`.
+- In zsh, folder suggestions are blue; the inserted path remains uncolored. This uses zsh's `list-colors` style and the `zsh/complist` module.
 - If no path starts with the typed text, search for it anywhere in the paths offered for that argument. Complete a single match, so `show github<TAB>` becomes `show dev/github`. Offer nothing if there are several.
 
 | Argument | Offers |
