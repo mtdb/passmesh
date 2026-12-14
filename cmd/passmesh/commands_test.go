@@ -234,3 +234,25 @@ func TestLockedSecretService(t *testing.T) {
 		t.Error("ls did not ask to unlock")
 	}
 }
+
+// Without a home directory, keys must not end up in the current directory.
+func TestDefaultDirs(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "/config")
+	t.Setenv("XDG_DATA_HOME", "/data")
+	t.Setenv("XDG_CACHE_HOME", "relative")
+	if d, err := defaultDirs(); err == nil {
+		t.Errorf("defaultDirs = %v without a home directory", d)
+	}
+	t.Setenv("XDG_CACHE_HOME", "/cache")
+	want := dirs{config: "/config/passmesh", data: "/data/passmesh", cache: "/cache/passmesh"}
+	if d, err := defaultDirs(); err != nil || d != want {
+		t.Errorf("defaultDirs = %v, %v", d, err)
+	}
+	t.Setenv("HOME", "/home/x")
+	t.Setenv("XDG_DATA_HOME", "")
+	want.data = "/home/x/.local/share/passmesh"
+	if d, err := defaultDirs(); err != nil || d != want {
+		t.Errorf("defaultDirs = %v, %v", d, err)
+	}
+}

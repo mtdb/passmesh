@@ -34,20 +34,26 @@ type dirs struct{ config, data, cache string }
 
 func (d dirs) vault() vault.Dirs { return vault.Dirs{Data: d.data, Cache: d.cache} }
 
-func defaultDirs() dirs {
+func defaultDirs() (dirs, error) {
+	var missing error
 	dir := func(env, fallback string) string {
 		// The XDG specification requires absolute paths.
 		if base := os.Getenv(env); filepath.IsAbs(base) {
 			return filepath.Join(base, "passmesh")
 		}
-		home, _ := os.UserHomeDir()
+		home, err := os.UserHomeDir()
+		if err != nil {
+			// Never fall back to the current directory, which may be shared.
+			missing = err
+		}
 		return filepath.Join(home, fallback, "passmesh")
 	}
-	return dirs{
+	d := dirs{
 		config: dir("XDG_CONFIG_HOME", ".config"),
 		data:   dir("XDG_DATA_HOME", ".local/share"),
 		cache:  dir("XDG_CACHE_HOME", ".cache"),
 	}
+	return d, missing
 }
 
 // config is config.json, which the user may edit.

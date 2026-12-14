@@ -36,10 +36,15 @@ func main() {
 	git.RunSSH()
 	// Everything passmesh creates is readable only by its owner.
 	syscall.Umask(0o077)
+	locations, err := defaultDirs()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "passmesh:", err)
+		os.Exit(exitError)
+	}
 	a := &app{
 		in: os.Stdin, out: os.Stdout, err: os.Stderr,
 		prompt: terminal{}, kernel: keys.Kernel{}, secrets: keys.SecretService{},
-		dirs: defaultDirs(),
+		dirs: locations,
 	}
 	os.Exit(a.run(os.Args[1:]))
 }

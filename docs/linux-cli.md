@@ -186,7 +186,7 @@ passmesh ls
 | `~/.local/share/passmesh/` | Protected SK, SSH key, known hosts, pinned fingerprint, saved generation, and the master's full clone and names file |
 | `~/.cache/passmesh/` | Reader's Git cache, safe to delete |
 
-The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change these locations. Files are readable only by their owner. Logs contain no values, paths, names or URLs.
+The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change these locations. If a location needs the home directory and `HOME` is not set, every command fails. Files are readable only by their owner. Logs contain no values, paths, names or URLs.
 
 ## 7. Code layout
 
