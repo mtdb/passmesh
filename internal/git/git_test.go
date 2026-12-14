@@ -74,28 +74,48 @@ func TestInitSettings(t *testing.T) {
 	}
 }
 
-func TestCommitAndRead(t *testing.T) {
-	r := &Repo{Dir: filepath.Join(t.TempDir(), "repo.git"), Offline: true}
+var binaryFile = []byte("a\x00b\nM 100644 inline x\n")
+
+// newTwoCommits returns a repository whose second commit keeps "dir/one",
+// which holds binaryFile, adds an empty "three" and deletes "two".
+func newTwoCommits(t *testing.T) (r *Repo, first, second string) {
+	t.Helper()
+	r = &Repo{Dir: filepath.Join(t.TempDir(), "repo.git"), Offline: true}
 	if err := r.Init("/nonexistent", false); err != nil {
 		t.Fatal(err)
 	}
-	binary := []byte("a\x00b\nM 100644 inline x\n")
-	first, err := r.Commit("", map[string][]byte{"dir/one": binary, "two": []byte("2")}, nil)
+	first, err := r.Commit("", map[string][]byte{"dir/one": binaryFile, "two": []byte("2")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := r.Commit(first, map[string][]byte{"three": {}}, []string{"two"})
+	second, err = r.Commit(first, map[string][]byte{"three": {}}, []string{"two"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r, first, second
+}
+
+func TestList(t *testing.T) {
+	r, _, second := newTwoCommits(t)
 	files, err := r.List(second)
-	if err != nil || len(files) != 2 || files[0].Path != "dir/one" || files[1].Path != "three" {
-		t.Fatalf("List = %v, %v", files, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, err := r.Read(second, "dir/one", 100); err != nil || string(got) != string(binary) {
+	var paths []string
+	for _, file := range files {
+		paths = append(paths, file.Path)
+	}
+	if want := []string{"dir/one", "three"}; !slices.Equal(paths, want) {
+		t.Errorf("List = %q, want %q", paths, want)
+	}
+}
+
+func TestRead(t *testing.T) {
+	r, _, second := newTwoCommits(t)
+	if got, err := r.Read(second, "dir/one", 100); err != nil || string(got) != string(binaryFile) {
 		t.Errorf("Read = %q, %v", got, err)
 	}
-	if _, err := r.Read(second, "dir/one", len(binary)-1); !errors.Is(err, ErrTooLarge) {
+	if _, err := r.Read(second, "dir/one", len(binaryFile)-1); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("large file: %v", err)
 	}
 	if _, err := r.Read(second, "two", 100); !errors.Is(err, ErrMissing) {
@@ -104,6 +124,10 @@ func TestCommitAndRead(t *testing.T) {
 	if err := r.ReadAll(second, []string{"two"}, 100, func(string, []byte) error { return nil }); !errors.Is(err, ErrMissing) {
 		t.Errorf("ReadAll of a deleted file: %v", err)
 	}
+}
+
+func TestHistory(t *testing.T) {
+	r, first, second := newTwoCommits(t)
 	if history, err := r.History(second); err != nil || !slices.Equal(history, []string{second, first}) {
 		t.Errorf("History = %v, %v", history, err)
 	}
@@ -115,6 +139,10 @@ func TestCommitAndRead(t *testing.T) {
 			t.Errorf("IsAncestor = %v, %v; want %v", got, err, c.want)
 		}
 	}
+}
+
+func TestOfflineRepositoryDoesNotFetch(t *testing.T) {
+	r, _, _ := newTwoCommits(t)
 	if _, err := r.Fetch(false); err == nil {
 		t.Error("an offline repository used the network")
 	}

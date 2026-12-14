@@ -115,21 +115,27 @@ func TestOpenRejectsAlteredFiles(t *testing.T) {
 	wantRejected(t, nil, device, masterPub)
 }
 
-func TestMessageProfile(t *testing.T) {
-	master, masterPub := newKey(t)
-	data := seal(t, master, masterPub)
-	reader := packet.NewReader(bytes.NewReader(data))
+// encryptedPacket returns the packet that holds the content of a message.
+func encryptedPacket(t *testing.T, message []byte) *packet.SymmetricallyEncrypted {
+	t.Helper()
+	reader := packet.NewReader(bytes.NewReader(message))
 	for {
 		p, err := reader.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if encrypted, ok := p.(*packet.SymmetricallyEncrypted); ok {
-			if encrypted.Version != 1 || !encrypted.IntegrityProtected {
-				t.Errorf("want SEIPDv1, got version %d", encrypted.Version)
-			}
-			break
+			return encrypted
 		}
+	}
+}
+
+// Core section 4: SEIPDv1 with AES-256, which standard gpg can read.
+func TestMessageProfile(t *testing.T) {
+	master, masterPub := newKey(t)
+	data := seal(t, master, masterPub)
+	if p := encryptedPacket(t, data); p.Version != 1 || !p.IntegrityProtected {
+		t.Errorf("want SEIPDv1, got version %d", p.Version)
 	}
 	handle, err := pgp.PGP().Decryption().DecryptionKey(master.key).RetrieveSessionKey().New()
 	if err != nil {
@@ -153,23 +159,49 @@ func TestLockUnlock(t *testing.T) {
 	if _, err := Unlock(locked, []byte("wrong")); !errors.Is(err, ErrPassphrase) {
 		t.Errorf("wrong passphrase: %v", err)
 	}
-	got, err := Unlock(locked, []byte("correct"))
-	if err != nil || got.Fingerprint() != key.Fingerprint() {
-		t.Fatalf("Unlock: %v", err)
-	}
-	raw, err := got.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again, err := UnmarshalPrivate(raw); err != nil || again.Fingerprint() != key.Fingerprint() {
-		t.Errorf("UnmarshalPrivate: %v", err)
+	if got, err := Unlock(locked, []byte("correct")); err != nil || got.Fingerprint() != key.Fingerprint() {
+		t.Errorf("Unlock: %v", err)
 	}
 	if _, err := key.Lock(nil); err == nil {
 		t.Error("an empty passphrase was accepted")
 	}
 }
 
-func TestParsePublicRejectsOtherProfiles(t *testing.T) {
+// An unlocked key survives the form in which keyrings store it.
+func TestMarshalUnlockedKey(t *testing.T) {
+	key, _ := newKey(t)
+	locked, err := key.Lock([]byte("correct"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := Unlock(locked, []byte("correct"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := unlocked.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := UnmarshalPrivate(raw); err != nil || again.Fingerprint() != key.Fingerprint() {
+		t.Errorf("UnmarshalPrivate: %v", err)
+	}
+}
+
+// foreignKey returns an armored public key that another profile generates.
+func foreignKey(t *testing.T, p *profile.Custom) string {
+	t.Helper()
+	key, err := pgp.PGPWithProfile(p).KeyGeneration().AddUserId("x", "").New().GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	armored, err := key.GetArmoredPublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return armored
+}
+
+func TestParsePublic(t *testing.T) {
 	key, public := newKey(t)
 	armored, err := public.Armor()
 	if err != nil {
@@ -182,18 +214,10 @@ func TestParsePublicRejectsOtherProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejected := map[string]string{"private": private, "garbage": "not a key", "empty": ""}
-	for name, p := range map[string]*profile.Custom{"v6": profile.RFC9580(), "rsa": profile.RFC4880()} {
-		other, err := pgp.PGPWithProfile(p).KeyGeneration().AddUserId("x", "").New().GenerateKey()
-		if err != nil {
-			t.Fatal(err)
-		}
-		rejected[name], err = other.GetArmoredPublicKey()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, text := range rejected {
+	for name, text := range map[string]string{
+		"private": private, "garbage": "not a key", "empty": "",
+		"v6": foreignKey(t, profile.RFC9580()), "rsa": foreignKey(t, profile.RFC4880()),
+	} {
 		if _, err := ParsePublic(text); err == nil {
 			t.Errorf("%s key accepted", name)
 		}
