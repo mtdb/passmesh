@@ -95,13 +95,26 @@ func TestCompletion(t *testing.T) {
 		{[]string{"join", ""}, ""},
 		{[]string{"j"}, ""},
 		{[]string{"unknown", ""}, ""},
+		{[]string{"meta", "dev/gitl"}, "dev/gitlab"},
+		{[]string{"meta", "dev/github", ""}, "username"},
+		{[]string{"meta", "dev/github", "username", ""}, ""},
+		{[]string{"append", "dev/github", ""}, "username"},
+		{[]string{"d"}, "dev|dev/|device"}, // commands and entries
+		{[]string{"dev/"}, "dev/aws/|dev/github|dev/gitlab"},
+		{[]string{"github"}, "dev/github"},
+		{[]string{"dev/github", ""}, "username"},
+		{[]string{"dev/github", "username", ""}, ""},
+		{[]string{"-c", "dev/github", ""}, "username"},
+		{[]string{"--no-prompt", "dev/gitl"}, "dev/gitlab"},
+		{[]string{"my bank/main account", "u"}, "username"},
+		{[]string{"help", ""}, ""},
 	} {
 		if got := master.complete(c.words...); got != c.want {
 			t.Errorf("%q offers %q, want %q", c.words, got, c.want)
 		}
 	}
 	equal(t, "reader commands", reader.complete("s"), "show|status|sync")
-	equal(t, "reader all", reader.complete(""), "cache|completion|fields|find|help|init|join|ls|show|status|sync")
+	equal(t, "reader all", reader.complete(""), "cache|completion|dev|dev/|fields|find|help|init|join|ls|meta|my bank/|show|status|sync")
 	equal(t, "reader on master command", reader.complete("rm", ""), "")
 	equal(t, "reader entries", reader.complete("show", "dev/g"), "dev/github|dev/gitlab")
 	equal(t, "no vault", newMachine(t).complete("show", ""), "")
@@ -122,6 +135,9 @@ func TestCompletionWithoutTrustedData(t *testing.T) {
 	}
 	master.secrets.locked = true
 	nothing("locked CK", master, "show", "")
+	nothing("locked CK", master, "dev/")
+	nothing("locked CK", master, "dev/github", "")
+	nothing("locked CK", master, "meta", "dev/github", "")
 	nothing("locked CK", master, "group", "rm", "")
 	master.secrets.locked = false
 

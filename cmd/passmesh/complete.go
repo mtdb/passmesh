@@ -90,16 +90,21 @@ func completeFoldersAndEntries(c *completion) []string { return c.paths(true, tr
 // starts with the word, a single match anywhere in the offered paths is used.
 func (c *completion) paths(entries, folders bool) []string {
 	listed := c.catalog()
+	if found := c.steps(listed, entries); len(found) > 0 {
+		return found
+	}
+	return c.onlyMatch(allPaths(listed, entries, folders))
+}
+
+// steps returns the folders, and the entries if wanted, that follow the word.
+func (c *completion) steps(listed []vault.CatalogEntry, entries bool) []string {
 	var found []string
 	for _, e := range listed {
 		if step, isEntry, ok := nextStep(e.Path, c.word); ok && (entries || !isEntry) {
 			found = append(found, step)
 		}
 	}
-	if len(found) > 0 {
-		return found
-	}
-	return c.onlyMatch(allPaths(listed, entries, folders))
+	return found
 }
 
 // allPaths returns the paths of the entries, of their folders, or both.
@@ -161,6 +166,11 @@ func completeFields(c *completion) []string {
 	return nil
 }
 
+// completeMetadata offers the fields of the typed entry except its password.
+func completeMetadata(c *completion) []string {
+	return slices.DeleteFunc(slices.Clone(completeFields(c)), func(name string) bool { return name == passwordField })
+}
+
 func completeDevices(c *completion) []string { return c.names().Devices }
 
 // completeAllGroups offers the groups that were not typed yet.
@@ -211,8 +221,12 @@ func (a *app) complete(typed []string, word string) (candidates []string, files 
 	}
 	role := a.role()
 	c := &completion{app: a, word: word}
-	if command, rest := findCommand(typed); command == nil {
-		candidates = c.commandNames(role, typed)
+	command, rest := findCommand(typed)
+	if command == nil && len(typed) > 0 {
+		command = implicitCommand(typed)
+	}
+	if command == nil {
+		candidates = c.firstWords(role, typed)
 	} else if command.offeredTo(role) {
 		candidates = c.argument(command, rest)
 	}
@@ -246,7 +260,20 @@ func (c *completion) usable(candidates []string) []string {
 
 func (c *command) offeredTo(role vault.Role) bool { return c.role == "" || c.role == role }
 
-// commandNames offers the next word of a command name.
+// firstWords offers the next word of a command name. The first word may also
+// be an entry, which is then shown.
+func (c *completion) firstWords(role vault.Role, typed []string) []string {
+	names := slices.DeleteFunc(c.commandNames(role, typed), func(name string) bool { return !strings.HasPrefix(name, c.word) })
+	switch {
+	case len(typed) > 0 || strings.HasPrefix(c.word, "-"):
+		return names
+	case len(names) > 0:
+		return append(names, c.steps(c.catalog(), true)...)
+	}
+	return completeEntries(c)
+}
+
+// commandNames returns the possible next words of a command name.
 func (c *completion) commandNames(role vault.Role, typed []string) []string {
 	if len(typed) == 0 && strings.HasPrefix(c.word, "-") {
 		return []string{"--no-prompt", "--help"}

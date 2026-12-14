@@ -67,10 +67,64 @@ func TestEntryCommands(t *testing.T) {
 	m.ok("sync")
 }
 
+func TestImplicitShow(t *testing.T) {
+	_, m, _ := newVault(t)
+	m.insert("dev/github", "hunter2")
+	m.insert("sync", "shadowed")
+	equal(t, "path", m.ok("dev/github"), "hunter2\n")
+	equal(t, "field", m.ok("dev/github", "username"), "someone\n")
+	equal(t, "option after", m.ok("dev/github", "--all"), "hunter2\nusername: someone\n")
+	equal(t, "option before", m.ok("--no-prompt", "--all", "dev/github"), "hunter2\nusername: someone\n")
+	equal(t, "a command wins", m.ok("sync"), "")
+	equal(t, "show", m.ok("show", "sync"), "shadowed\n")
+	m.fails(exitNotFound, "dev/missing")
+	if strings.Contains(m.stderr, "missing") {
+		t.Errorf("the error repeats an entry name: %s", m.stderr)
+	}
+}
+
+func TestMetadata(t *testing.T) {
+	remote, m, fingerprint := newVault(t)
+	m.ok("group", "add", "work")
+	m.insert("dev/github", "hunter2", "work")
+	equal(t, "meta", m.ok("meta", "dev/github", "username"), "someone\n")
+	m.fails(exitNotFound, "meta", "dev/github", "url")
+
+	m.okWith("", []string{"https://example.org/a: b"}, "append", "dev/github", "url")
+	equal(t, "added", m.ok("meta", "dev/github", "url"), "https://example.org/a: b\n")
+	m.okWith("", []string{"y", "other"}, "append", "dev/github", "username")
+	m.okWith(" a \\ \"b\"\r\n", nil, "append", "--stdin", "-f", "dev/github", "my note")
+	want := "hunter2\nusername: other\nurl: https://example.org/a: b\nmy note:  a \\ \"b\"\n"
+	equal(t, "all", m.ok("show", "--all", "dev/github"), want)
+
+	refused := func(code int, stdin string, answers []string, args ...string) {
+		t.Helper()
+		if _, got := m.runWith(stdin, answers, append([]string{"append"}, args...)...); got != code {
+			t.Errorf("append %q: exit %d, want %d\n%s", args, got, code, m.stderr)
+		}
+	}
+	refused(exitError, "", []string{"n"}, "dev/github", "url")
+	refused(exitError, "", []string{""}, "dev/github", "new")
+	refused(exitError, "a\nb: c\n", nil, "dev/github", "new", "--stdin")
+	refused(exitError, "x", nil, "dev/github", "url", "--stdin", "--no-prompt")
+	refused(exitNotFound, "x", nil, "dev/missing", "new", "--stdin")
+	for _, name := range []string{"password", "", "a: b", "a\nb"} {
+		refused(exitUsage, "x", nil, "dev/github", name, "--stdin")
+	}
+	equal(t, "unchanged", m.ok("show", "--all", "dev/github"), want)
+	m.okWith("other", nil, "append", "dev/github", "username", "--stdin", "--force")
+	contains(t, "same value", m.stderr, "Nothing to change")
+
+	reader := enroll(t, remote, m, fingerprint, "laptop", "work")
+	equal(t, "reader", reader.ok("meta", "dev/github", "username"), "other\n")
+	reader.fails(exitUsage, "append", "dev/github", "x")
+}
+
 func TestArguments(t *testing.T) {
 	m := newMachine(t)
 	for _, args := range [][]string{
-		{}, {"nothing"}, {"show"}, {"show", "a", "b", "c"}, {"ls", "--unknown"}, {"ls", "--json=x"},
+		{}, {"group"}, {"group", "unknown"}, {"a", "b", "c"}, {"a", "--unknown"}, {"show"},
+		{"meta", "a"}, {"meta", "a", "b", "--all"}, {"append", "a"}, {"append", "a", "b", "value"}, {"show", "a", "b", "c"}, {"ls", "--unknown"}, {"ls", "--json=x"},
 		{"init", "--name"}, {"init", "--name", "a", "--name", "b", "/x"}, {"init", "https://example.org/x.git"},
 		{"init", "--oProxyCommand=x:y"}, {"init", "--", "-oProxyCommand=x:y"},
 		{"init", "--reader", "--restore", "x", "/x"}, {"init", "--restore", "x", "--name", "a", "/x"},
@@ -82,6 +136,7 @@ func TestArguments(t *testing.T) {
 		}
 	}
 	m.fails(exitError, "ls")
+	m.fails(exitError, "nothing") // an entry, but there is no vault
 	contains(t, "help", m.ok("help"), "Master only")
 	contains(t, "command help", m.ok("insert", "--help"), "--group <name>")
 }

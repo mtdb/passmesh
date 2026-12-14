@@ -79,6 +79,9 @@ func init() {
 		{name: "show", usage: "<path> [field]", help: "Print one field, the password by default", min: 1, max: 2,
 			flags: []flag{{long: "all"}, clipFlag, jsonFlag},
 			args:  []completer{completeEntries, completeFields}, run: (*app).show},
+		{name: "meta", usage: "<path> <field>", help: "Print one field other than the password", min: 2, max: 2,
+			flags: []flag{clipFlag, jsonFlag},
+			args:  []completer{completeEntries, completeMetadata}, run: (*app).show},
 		{name: "sync", help: "Fetch and verify the latest version", run: (*app).sync},
 		{name: "status", help: "Show the generation, last sync, lock state and cache size",
 			flags: []flag{jsonFlag}, run: (*app).status},
@@ -106,6 +109,9 @@ func init() {
 			min: 1, max: 2, role: vault.RoleMaster,
 			flags: []flag{{long: "no-symbols", short: "n"}, clipFlag, {long: "in-place", short: "i", alias: "force"}, forceFlag},
 			args:  []completer{completeFoldersAndEntries, completeNothing}, run: (*app).generate},
+		{name: "append", usage: "<path> <field>", help: "Add a field to an entry, or replace its value", min: 2, max: 2,
+			role: vault.RoleMaster, flags: []flag{{long: "stdin"}, forceFlag},
+			args: []completer{completeEntries, completeMetadata}, run: (*app).appendField},
 		{name: "edit", usage: "<path>", help: "Change an entry in an editor", min: 1, max: 1, role: vault.RoleMaster,
 			flags: []flag{{long: "stdin"}}, args: []completer{completeEntries}, run: (*app).edit},
 		{name: "mv", usage: "<path> <new-path>", help: "Rename an entry", min: 2, max: 2, role: vault.RoleMaster,
@@ -151,6 +157,21 @@ func findCommand(args []string) (*command, []string) {
 		}
 	}
 	return nil, args
+}
+
+// implicitCommand returns the command for args that do not name one: "show",
+// so that "passmesh <path>" works. It returns nil if the first word belongs to
+// a command, such as "group" alone.
+func implicitCommand(args []string) *command {
+	if args[0] == "help" || slices.ContainsFunc(commands, func(c command) bool {
+		return strings.Fields(c.name)[0] == args[0]
+	}) {
+		return nil
+	}
+	show, _ := findCommand([]string{"show"})
+	implicit := *show
+	implicit.args = []completer{completeEntries, completeMetadata}
+	return &implicit
 }
 
 func (c *command) findFlag(name string) *flag {
@@ -266,6 +287,9 @@ func (a *app) dispatch(args []string) error {
 	}
 	c, rest := findCommand(args)
 	if c == nil {
+		c = implicitCommand(args)
+	}
+	if c == nil {
 		return fmt.Errorf("%w: unknown command; see \"passmesh help\"", errUsage)
 	}
 	if wantsHelp(rest) {
@@ -310,6 +334,7 @@ func (a *app) requireMaster() error {
 
 func (a *app) printHelp() {
 	fmt.Fprintln(a.out, "Usage: passmesh <command> [arguments]")
+	fmt.Fprintln(a.out, "       passmesh <path> [field]        Same as \"passmesh show\"")
 	for _, section := range []struct {
 		title string
 		in    func(c *command) bool

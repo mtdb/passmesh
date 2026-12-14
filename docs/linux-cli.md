@@ -33,6 +33,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `find <text>` | Search entry and field names | no |
 | `fields <path>` | List an entry's field names | no |
 | `show <path> [field]` | Print one field, `password` by default. `--all` prints every field and `-c` copies to the clipboard. | yes |
+| `meta <path> <field>` | Print one field, such as `username`. `-c` copies it to the clipboard. | yes |
 | `sync` | Fetch and verify the latest catalog | no |
 | `status` | Show the generation, last sync, lock state, cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
@@ -54,12 +55,17 @@ While SK is cached, other programs running as the same user could read it. On th
 | `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#9-backup-and-recovery). |
 | `insert <path> [--group <name>]` | Add an entry, or replace all fields of an existing one |
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
+| `append <path> <field>` | Add a field to an entry, or replace its value |
 | `edit`, `mv`, `rm` | Change, rename or delete an entry |
 | `share`, `unshare <path> --group <name>` | Change who can read an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
 | `device add <request> --group <name>` | Approve a device |
 | `device set-groups <device> [name]...` | Replace a device's groups. Without names, it has none. |
 | `device revoke`, `device ls` | Revoke or list devices |
+
+`passmesh <path> [field]` is the same as `passmesh show <path> [field]`, with the same options. If an entry has the name of a command, the command wins; use `show` for that entry.
+
+`append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is one line and not empty. It does not change the password. Attachments are not supported, and a TOTP seed is printed as it is stored.
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
@@ -75,9 +81,9 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 
 - Requested data goes to stdout and everything else to stderr. `--json` is available on read commands.
 - `--no-prompt` fails instead of asking for a passphrase or a confirmation, and never connects to an unknown SSH host.
-- Commands that change access first print which devices gain or lose which entries. `share`, `unshare`, `group rm` and the `device` commands then ask for confirmation, as do `rm` and replacing an entry. `--force` (`-f`) skips the question.
+- Commands that change access first print which devices gain or lose which entries. `share`, `unshare`, `group rm` and the `device` commands then ask for confirmation, as do `rm` and replacing an entry or the value of a field. `--force` (`-f`) skips the question.
 - `ls`, `find` and `fields` read the version of the last `sync`, without using the network. `show` may download the entry, from that same version.
-- Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert` and `edit` accept.
+- Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert`, `append` and `edit` accept.
 - `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line. An empty first line means that there is no password. `--stdin` reads the same format and `show --all` prints it.
 - `edit` refuses to open an entry that this format cannot hold, such as a value with line breaks.
 - From `pass` come also `-m` and `-e` for `insert`, and `-n`, `-c` and `-i` for `generate`, whose default length is 25. `mv` keeps the entry's own name if the destination ends in `/`, and never replaces an entry.
@@ -93,6 +99,7 @@ Paths complete one folder at a time, as in `pass`:
 passmesh show <TAB>             dev/  home/  work/
 passmesh show dev/<TAB>         dev/github  dev/gitlab  dev/aws/
 passmesh show dev/github <TAB>  password  username
+passmesh dev/github <TAB>       username
 ```
 
 - Folders end in `/` with no space after them. Entries are followed by a space. If a path is both an entry and a folder, offer both. fish itself adds no space after some characters, such as `.` and `-`.
@@ -100,6 +107,9 @@ passmesh show dev/github <TAB>  password  username
 
 | Argument | Offers |
 | --- | --- |
+| First word | Commands and entries |
+| Second word after an entry | The same as `meta` |
+| `meta`, `append` | Entries, then the fields of that entry except `password` |
 | `show` | Entries, then the fields of that entry |
 | `fields`, `edit`, `rm` | Entries |
 | `ls`, `insert` | Folders |
@@ -111,6 +121,14 @@ passmesh show dev/github <TAB>  password  username
 | `device add` | Files, then all groups for `--group` |
 | `device set-groups`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
 | `join` | Nothing. The fingerprint must come from a trusted channel. |
+
+For the first word, entries are searched anywhere only if no command matches either.
+
+zsh loads the installed completion only if its directory is in `fpath` before `compinit` runs. For the default `PREFIX`, add this line to `~/.zshrc` before `compinit`:
+
+```sh
+fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
+```
 
 Commands and flags complete too. Readers are not offered master commands.
 

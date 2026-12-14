@@ -345,6 +345,77 @@ func (a *app) edit(c *call) error {
 	})
 }
 
+// metadataField returns the name of a field that "append" may write. It must
+// also fit the format of "edit".
+func metadataField(name string) (string, error) {
+	name = vault.NormalizePath(strings.TrimSpace(name))
+	switch {
+	case vault.CheckName(name) != nil || strings.Contains(name, ": "):
+		return "", fmt.Errorf("%w: the field name is not valid", errUsage)
+	case name == passwordField:
+		return "", fmt.Errorf("%w: change the password with \"edit\" or \"generate\"", errUsage)
+	}
+	return name, nil
+}
+
+// readValue reads the value of one field, which is never an argument.
+func (a *app) readValue(stdin bool) (string, error) {
+	var value string
+	if stdin {
+		data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
+		if err != nil {
+			return "", err
+		}
+		if len(data) > maxInput {
+			return "", errors.New("the input is too large")
+		}
+		value = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	} else {
+		var err error
+		if value, err = a.prompt.line("Value: "); err != nil {
+			return "", err
+		}
+	}
+	if value == "" || strings.ContainsAny(value, "\r\n") {
+		return "", errors.New("the value must be one line and must not be empty")
+	}
+	return value, nil
+}
+
+func (a *app) appendField(c *call) error {
+	path := vault.NormalizePath(c.args[0])
+	name, err := metadataField(c.args[1])
+	if err != nil {
+		return err
+	}
+	return a.change(showAccess, func(edit *vault.Edit) error {
+		fields, err := edit.Fields(path)
+		if err != nil {
+			return err
+		}
+		position := fieldIndex(vault.FieldNames(fields), name)
+		if position >= 0 {
+			if err := a.require("The field already exists. Replace its value?", c.has("force")); err != nil {
+				return err
+			}
+		}
+		value, err := a.readValue(c.has("stdin"))
+		if err != nil {
+			return err
+		}
+		field := vault.Field{Name: name, Value: value}
+		switch {
+		case position < 0:
+			fields = append(fields, field)
+		case fields[position] == field:
+			return nil
+		default:
+			fields[position] = field
+		}
+		return edit.SetFields(path, fields)
+	})
+}
+
 // sameFields ignores the position of the password, which the edit format
 // always puts first.
 func sameFields(a, b []vault.Field) bool {

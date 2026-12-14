@@ -24,3 +24,5 @@ install:
 	install -Dm644 dist/completions/passmesh '$(DESTDIR)$(PREFIX)/share/bash-completion/completions/passmesh'
 	install -Dm644 dist/completions/_passmesh '$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_passmesh'
 	install -Dm644 dist/completions/passmesh.fish '$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/passmesh.fish'
+	@echo 'zsh completes passmesh only if this line comes before "compinit" in ~/.zshrc:'
+	@echo '  fpath=("$(PREFIX)/share/zsh/site-functions" $$fpath)'
