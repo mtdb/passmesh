@@ -163,6 +163,17 @@ func (c *command) findFlag(name string) *flag {
 	return nil
 }
 
+// findValueFlag is findFlag for flags that take a value.
+func (c *command) findValueFlag(name string) *flag {
+	if f := c.findFlag(name); f != nil && f.value != "" {
+		return f
+	}
+	return nil
+}
+
+// isFlag reports whether arg is written like a flag. "-" alone is not one.
+func isFlag(arg string) bool { return len(arg) > 1 && arg[0] == '-' }
+
 // parse reads the arguments of a command. Flags may appear anywhere before
 // "--". Messages never repeat an argument, which may be an entry name.
 func (c *command) parse(args []string) (*call, error) {
@@ -173,7 +184,7 @@ func (c *command) parse(args []string) (*call, error) {
 			parsed.args = append(parsed.args, args[i+1:]...)
 			break
 		}
-		if len(arg) < 2 || arg[0] != '-' {
+		if !isFlag(arg) {
 			parsed.args = append(parsed.args, arg)
 			continue
 		}

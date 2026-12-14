@@ -79,7 +79,7 @@ func completeFiles(c *completion) []string {
 	return nil
 }
 
-func completeShells(*completion) []string { return []string{"bash", "zsh", "fish"} }
+func completeShells(*completion) []string { return shells }
 
 func completeEntries(c *completion) []string           { return c.paths(true, false) }
 func completeFolders(c *completion) []string           { return c.paths(false, true) }
@@ -89,35 +89,66 @@ func completeFoldersAndEntries(c *completion) []string { return c.paths(true, tr
 // their folders, so folders are offered for an entry argument too. If nothing
 // starts with the word, a single match anywhere in the offered paths is used.
 func (c *completion) paths(entries, folders bool) []string {
-	var found, anywhere []string
-	for _, e := range c.catalog() {
-		if rest, ok := strings.CutPrefix(e.Path, c.word); ok {
-			if slash := strings.Index(rest, "/"); slash >= 0 {
-				found = append(found, e.Path[:len(c.word)+slash+1])
-			} else if entries {
-				found = append(found, e.Path)
-			}
-		}
-		if entries && strings.Contains(e.Path, c.word) {
-			anywhere = append(anywhere, e.Path)
-		}
-		if folders {
-			for i, r := range e.Path {
-				if r == '/' && strings.Contains(e.Path[:i+1], c.word) {
-					anywhere = append(anywhere, e.Path[:i+1])
-				}
-			}
+	listed := c.catalog()
+	var found []string
+	for _, e := range listed {
+		if step, isEntry, ok := nextStep(e.Path, c.word); ok && (entries || !isEntry) {
+			found = append(found, step)
 		}
 	}
 	if len(found) > 0 {
 		return found
 	}
-	slices.Sort(anywhere)
-	if anywhere = slices.Compact(anywhere); len(anywhere) == 1 {
-		c.anywhere = true
-		return anywhere
+	return c.onlyMatch(allPaths(listed, entries, folders))
+}
+
+// allPaths returns the paths of the entries, of their folders, or both.
+func allPaths(listed []vault.CatalogEntry, entries, folders bool) []string {
+	var paths []string
+	for _, e := range listed {
+		if entries {
+			paths = append(paths, e.Path)
+		}
+		if folders {
+			paths = append(paths, parents(e.Path)...)
+		}
 	}
-	return nil
+	return paths
+}
+
+// onlyMatch returns the path that contains the word, if there is exactly one.
+func (c *completion) onlyMatch(paths []string) []string {
+	paths = slices.DeleteFunc(paths, func(path string) bool { return !strings.Contains(path, c.word) })
+	slices.Sort(paths)
+	if paths = slices.Compact(paths); len(paths) != 1 {
+		return nil
+	}
+	c.anywhere = true
+	return paths
+}
+
+// nextStep returns path up to the end of the first folder after prefix, or
+// the whole path of the entry if no folder follows.
+func nextStep(path, prefix string) (step string, isEntry, ok bool) {
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return "", false, false
+	}
+	if folder, _, found := strings.Cut(rest, "/"); found {
+		return prefix + folder + "/", false, true
+	}
+	return path, true, true
+}
+
+// parents returns every folder that path is in, each ending in "/".
+func parents(path string) []string {
+	var folders []string
+	for i, r := range path {
+		if r == '/' {
+			folders = append(folders, path[:i+1])
+		}
+	}
+	return folders
 }
 
 func completeFields(c *completion) []string {
@@ -141,30 +172,35 @@ func (c *completion) without(groups []string) []string {
 	})
 }
 
-func (c *completion) entryGroups() (groups []string, known bool) {
+// typedEntry returns the entry that was typed as the first argument, or nil.
+func (c *completion) typedEntry() *vault.NamedEntry {
 	if len(c.call.args) == 0 {
-		return nil, false
+		return nil
 	}
 	path := vault.NormalizePath(c.call.args[0])
-	for _, e := range c.names().Entries {
-		if e.Path == path {
-			return e.Groups, true
+	entries := c.names().Entries
+	for i := range entries {
+		if entries[i].Path == path {
+			return &entries[i]
 		}
 	}
-	return nil, false
+	return nil
 }
 
 func completeGroupsOfEntry(c *completion) []string {
-	groups, _ := c.entryGroups()
-	return c.without(groups)
+	entry := c.typedEntry()
+	if entry == nil {
+		return nil
+	}
+	return c.without(entry.Groups)
 }
 
 func completeGroupsNotOfEntry(c *completion) []string {
-	groups, known := c.entryGroups()
-	if !known {
+	entry := c.typedEntry()
+	if entry == nil {
 		return nil
 	}
-	return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(groups, name) })
+	return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(entry.Groups, name) })
 }
 
 // complete returns the candidates for word, which follows the words typed
@@ -173,26 +209,39 @@ func (a *app) complete(typed []string, word string) (candidates []string, files 
 	for len(typed) > 0 && typed[0] == "--no-prompt" {
 		typed = typed[1:]
 	}
-	role := vault.Role("")
-	if client, err := vault.Load(a.dirs.vault()); err == nil {
-		role = client.Identity.Role
-	}
+	role := a.role()
 	c := &completion{app: a, word: word}
 	if command, rest := findCommand(typed); command == nil {
 		candidates = c.commandNames(role, typed)
 	} else if command.offeredTo(role) {
 		candidates = c.argument(command, rest)
 	}
-	candidates = slices.DeleteFunc(slices.Clone(candidates), func(s string) bool {
-		return s == "" || strings.ContainsFunc(s, unicode.IsControl) || !c.anywhere && !strings.HasPrefix(s, c.word)
-	})
-	slices.Sort(candidates)
-	candidates = slices.Compact(candidates)
+	candidates = c.usable(candidates)
 	// Put back the "--flag=" that argument removed from the word.
 	for i := range candidates {
 		candidates[i] = strings.TrimSuffix(word, c.word) + candidates[i]
 	}
 	return candidates, c.files
+}
+
+// role returns the role of this device, or "" if it has no vault.
+func (a *app) role() vault.Role {
+	client, err := vault.Load(a.dirs.vault())
+	if err != nil {
+		return ""
+	}
+	return client.Identity.Role
+}
+
+// usable returns the candidates that match the word and are safe to print,
+// sorted and without duplicates.
+func (c *completion) usable(candidates []string) []string {
+	candidates = slices.DeleteFunc(slices.Clone(candidates), func(s string) bool {
+		matches := c.anywhere || strings.HasPrefix(s, c.word)
+		return s == "" || !matches || strings.ContainsFunc(s, unicode.IsControl)
+	})
+	slices.Sort(candidates)
+	return slices.Compact(candidates)
 }
 
 func (c *command) offeredTo(role vault.Role) bool { return c.role == "" || c.role == role }
@@ -219,19 +268,33 @@ func (c *completion) commandNames(role vault.Role, typed []string) []string {
 func (c *completion) argument(command *command, typed []string) []string {
 	waiting, onlyArgs := c.parseTyped(command, typed)
 	if waiting == nil && !onlyArgs && strings.HasPrefix(c.word, "-") {
-		name, value, hasValue := strings.Cut(c.word, "=")
-		f := command.findFlag(name)
-		if !hasValue || f == nil || f.value == "" {
+		if waiting = c.cutFlag(command); waiting == nil {
 			return c.flagNames(command)
 		}
-		waiting, c.word = f, value
 	}
-	if waiting != nil {
-		if waiting.complete == nil {
-			return nil
-		}
-		return waiting.complete(c)
+	if waiting == nil {
+		return c.argumentValues(command)
 	}
+	if waiting.complete == nil {
+		return nil
+	}
+	return waiting.complete(c)
+}
+
+// cutFlag removes "--flag=" from the start of the word and returns that flag.
+// It returns nil if the word is not a flag with a value.
+func (c *completion) cutFlag(command *command) *flag {
+	name, value, hasValue := strings.Cut(c.word, "=")
+	f := command.findValueFlag(name)
+	if !hasValue || f == nil {
+		return nil
+	}
+	c.word = value
+	return f
+}
+
+// argumentValues offers values for the next argument of a command.
+func (c *completion) argumentValues(command *command) []string {
 	position := len(c.call.args)
 	if len(command.args) == 0 || command.max >= 0 && position >= command.max {
 		return nil
@@ -250,15 +313,17 @@ func (c *completion) parseTyped(command *command, typed []string) (waiting *flag
 			c.call.args = append(c.call.args, typed[i+1:]...)
 			return nil, true
 		}
-		if len(text) < 2 || text[0] != '-' {
+		if !isFlag(text) {
 			c.call.args = append(c.call.args, text)
 			continue
 		}
-		used, err := command.parseFlag(c.call, typed[i:])
-		if f := command.findFlag(text); err != nil && f != nil && f.value != "" && i == len(typed)-1 {
+		if f := command.findValueFlag(text); f != nil && i == len(typed)-1 {
 			return f, false
 		}
-		i += max(used, 1) - 1
+		// A mistake takes up one word.
+		if used, err := command.parseFlag(c.call, typed[i:]); err == nil {
+			i += used - 1
+		}
 	}
 	return nil, false
 }
@@ -299,182 +364,4 @@ func (a *app) runComplete(args []string) int {
 		}
 	}
 	return exitOK
-}
-
-// shellLine is a bash command line up to the cursor, split like bash does.
-type shellLine struct {
-	words []string // complete words after the command name
-	last  string   // the unfinished word
-	quote rune     // the quote that is open at the cursor, or 0
-	// kept is the length of the part of last that readline leaves in place,
-	// because it ends in a character such as ":".
-	kept int
-}
-
-func splitLine(line, wordBreaks string) shellLine {
-	s := lineSplitter{breaks: wordBreaks}
-	for _, r := range line {
-		s.next(r)
-	}
-	s.last = s.word.String()
-	if len(s.words) > 0 {
-		s.words = s.words[1:]
-	}
-	return s.shellLine
-}
-
-type lineSplitter struct {
-	shellLine
-	breaks  string
-	word    strings.Builder
-	started bool // whether a word has begun, which may still be empty
-	escaped bool // whether the last character was a backslash
-}
-
-func (s *lineSplitter) next(r rune) {
-	switch {
-	case s.escaped:
-		// Inside double quotes, a backslash is special only before these.
-		if s.quote == '"' && !strings.ContainsRune("$`\"\\", r) {
-			s.word.WriteRune('\\')
-		}
-		s.word.WriteRune(r)
-		s.escaped = false
-	case r == '\\' && s.quote != '\'':
-		s.escaped, s.started = true, true
-	case s.quote != 0:
-		s.quoted(r)
-	default:
-		s.unquoted(r)
-	}
-}
-
-func (s *lineSplitter) quoted(r rune) {
-	if r == s.quote {
-		s.quote = 0
-		return
-	}
-	s.word.WriteRune(r)
-}
-
-func (s *lineSplitter) unquoted(r rune) {
-	switch r {
-	case '\'', '"':
-		s.quote, s.started = r, true
-	case ' ', '\t', '\n':
-		if s.started {
-			s.words = append(s.words, s.word.String())
-		}
-		s.word.Reset()
-		s.started, s.kept = false, 0
-	default:
-		s.word.WriteRune(r)
-		s.started = true
-		if strings.ContainsRune(s.breaks, r) {
-			s.kept = s.word.Len()
-		}
-	}
-}
-
-// quoteCandidate returns the text that readline must insert for a candidate,
-// or "" if the candidate cannot replace the word.
-func (l shellLine) quoteCandidate(candidate string) string {
-	rest, ok := strings.CutPrefix(candidate, l.last[:l.kept])
-	if !ok {
-		return ""
-	}
-	var out strings.Builder
-	for _, r := range rest {
-		special := r < 0x80 && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-+,@:=%", r)
-		if l.quote == '"' {
-			special = strings.ContainsRune("$`\"\\", r)
-		}
-		if l.quote == '\'' {
-			if r == '\'' {
-				return "" // cannot be written inside single quotes
-			}
-			special = false
-		}
-		if special {
-			out.WriteRune('\\')
-		}
-		out.WriteRune(r)
-	}
-	return out.String()
-}
-
-func (a *app) completion(c *call) error {
-	script, ok := completionScripts[c.args[0]]
-	if !ok {
-		return fmt.Errorf("%w: the shell must be bash, zsh or fish", errUsage)
-	}
-	_, err := fmt.Fprint(a.out, script)
-	return err
-}
-
-var completionScripts = map[string]string{
-	"bash": `# bash completion for passmesh
-_passmesh() {
-    local output code
-    COMPREPLY=()
-    output=$(passmesh __complete bash "$COMP_WORDBREAKS" "${COMP_LINE:0:COMP_POINT}" 2>/dev/null)
-    code=$?
-    if [[ $code -eq 64 ]]; then
-        compopt -o default
-        return
-    fi
-    [[ $code -eq 0 && -n $output ]] || return
-    mapfile -t COMPREPLY <<<"$output"
-    if [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == */ ]]; then
-        compopt -o nospace
-    fi
-}
-complete -F _passmesh passmesh
-`,
-	"zsh": `#compdef passmesh
-# zsh completion for passmesh
-_passmesh() {
-    local output code
-    local -a lines folders others
-    output=$(passmesh __complete zsh "${(@Q)words[2,CURRENT-1]}" "${(Q)PREFIX}" 2>/dev/null)
-    code=$?
-    if (( code == 64 )); then
-        _files
-        return
-    fi
-    (( code == 0 )) && [[ -n $output ]] || return 1
-    lines=("${(@f)output}")
-    folders=("${(@M)lines:#*/}")
-    others=("${(@)lines:#*/}")
-    # -U: passmesh has already matched the candidates.
-    (( $#folders )) && compadd -U -S '' -a folders
-    (( $#others )) && compadd -U -a others
-    return 0
-}
-if [[ $funcstack[1] == _passmesh ]]; then
-    _passmesh "$@"
-else
-    compdef _passmesh passmesh
-fi
-`,
-	"fish": `# fish completion for passmesh
-function __passmesh_complete
-    set -l typed (commandline -opc)
-    set -l word (commandline -ct)
-    # Remove the quoting that is still in the unfinished word.
-    if string match -qr '^["\']' -- $word
-        set word (string sub -s 2 -- $word)
-    else
-        set word (string unescape -- $word)
-    end
-    set -l output (passmesh __complete fish $typed[2..] "$word" 2>/dev/null)
-    set -l code $status
-    if test $code -eq 64
-        __fish_complete_path "$word"
-    else if test $code -eq 0; and set -q output[1]
-        printf '%s\n' $output
-    end
-end
-complete -c passmesh -f -a '(__passmesh_complete)'
-`,
 }

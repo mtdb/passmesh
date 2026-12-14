@@ -70,6 +70,10 @@ func TestCompletion(t *testing.T) {
 		{[]string{"insert", "x", "--group", ""}, "home|my group|work"},
 		{[]string{"insert", "x", "--group=w"}, "--group=work"},
 		{[]string{"insert", "x", "--group", "work", "--group", ""}, "home|my group"},
+		{[]string{"show", "--unknown", "dev/gitl"}, "dev/gitlab"}, // mistakes are skipped
+		{[]string{"show", "--all=x", "dev/gitl"}, "dev/gitlab"},
+		{[]string{"share", "missing", "--group", ""}, ""},
+		{[]string{"unshare", "--group", ""}, ""},
 		{[]string{"generate", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
 		{[]string{"generate", "x", ""}, ""},
 		{[]string{"mv", "dev/gith"}, "dev/github"},
