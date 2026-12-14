@@ -79,6 +79,10 @@ type State struct {
 	Setup bool `json:"setup,omitzero"`
 	// BackupDone tells whether "init" has written the initial backup.
 	BackupDone bool `json:"backup_done,omitzero"`
+	// Local is true while the master's vault has no remote. It is kept apart
+	// from the URL in the user's configuration, so that losing the URL cannot
+	// turn a shared vault into a local one.
+	Local bool `json:"local,omitzero"`
 }
 
 // Dirs are the locations of local files.

@@ -25,6 +25,10 @@ var (
 	ErrUnconfirmed = errors.New("it is not known whether the change was published; run \"passmesh sync\" when the remote can be reached")
 )
 
+// errURLMismatch reports that the configuration and the state disagree about
+// whether the vault has a remote.
+var errURLMismatch = errors.New("the repository URL in config.json does not match the state of the vault; run \"passmesh remote add <url>\"")
+
 // Names of the files in a backup directory.
 const (
 	BackupKey  = "master-key.asc"
@@ -67,7 +71,8 @@ func newMaster(dirs Dirs, url, deviceID, name string, ckRef CKRef, sk *crypto.Pr
 	return c.AsMaster(url, sk)
 }
 
-// CreateVault builds a new vault locally. Finish publishes it.
+// CreateVault builds a new vault locally. Finish publishes it. Without a url
+// the vault has no remote until Attach.
 func CreateVault(dirs Dirs, url, name string, ckRef CKRef, ck, sk *crypto.PrivateKey, noPrompt bool) (*Master, error) {
 	id := newID()
 	m, err := newMaster(dirs, url, id, name, ckRef, sk, noPrompt)
@@ -81,12 +86,10 @@ func CreateVault(dirs Dirs, url, name string, ckRef CKRef, ck, sk *crypto.Privat
 	if err := m.repo.Init(url, false); err != nil {
 		return nil, err
 	}
-	empty, err := m.repo.RemoteIsEmpty()
-	if err != nil {
-		return nil, m.discardRepo(err)
-	}
-	if !empty {
-		return nil, m.discardRepo(errors.New("the remote repository is not empty; a new vault needs an empty one"))
+	if url != "" {
+		if err := m.requireEmptyRemote(); err != nil {
+			return nil, m.discardRepo(err)
+		}
 	}
 	old := &Policy{Schema: schema, Kind: "policy", MasterID: id,
 		Groups: []Group{}, Devices: []Device{}, Entries: []PolicyEntry{}}
@@ -98,6 +101,62 @@ func CreateVault(dirs Dirs, url, name string, ckRef CKRef, ck, sk *crypto.Privat
 		return nil, m.discardRepo(err)
 	}
 	return m, m.beginSetup(position)
+}
+
+func (m *Master) requireEmptyRemote() error {
+	empty, err := m.repo.RemoteIsEmpty()
+	if err == nil && !empty {
+		err = errors.New("the remote repository is not empty; a new vault needs an empty one")
+	}
+	return err
+}
+
+// Attach gives a vault without a remote its first one and publishes the whole
+// history there. If it fails, the vault stays as it was and Attach can be
+// called again, also if the commit did arrive.
+func (m *Master) Attach(url string) error {
+	if m.State.Local {
+		if err := m.settleLocal(); err != nil {
+			return err
+		}
+	}
+	// Publish only what this master has accepted.
+	if _, err := m.Policy(); err != nil {
+		return err
+	}
+	if err := m.repo.SetURL(url); err != nil {
+		return err
+	}
+	tip, err := m.fetch()
+	if err != nil {
+		return err
+	}
+	if tip == "" {
+		err = m.requireEmptyRemote()
+	} else {
+		// An earlier attempt may have arrived. Nothing else may be there.
+		var ours bool
+		if ours, err = m.repo.IsAncestor(tip, m.State.Accepted.Commit); err == nil && !ours {
+			err = errors.New("the remote repository holds something else; use an empty one")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := m.repo.Push(m.State.Accepted.Commit); err != nil {
+		return err
+	}
+	m.url, m.State.Local = url, false
+	return m.accept(m.State.Accepted)
+}
+
+// settleLocal completes a change to a vault without a remote that was
+// interrupted after its commit had been prepared and checked.
+func (c *Client) settleLocal() error {
+	if c.State.Pending == nil {
+		return nil
+	}
+	return c.accept(*c.State.Pending)
 }
 
 // RestoreVault rebuilds the master from a backup, with a new CK. The next
@@ -193,8 +252,11 @@ func (m *Master) Finish() error {
 	if !m.State.BackupDone {
 		return errors.New("the initial backup is missing")
 	}
-	if err := m.repo.SetURL(m.url); err != nil {
-		return err
+	m.State.Local = m.url == ""
+	if !m.State.Local {
+		if err := m.repo.SetURL(m.url); err != nil {
+			return err
+		}
 	}
 	if err := m.push(); err != nil {
 		return err
@@ -245,7 +307,9 @@ func (c *Client) accept(position Position) error {
 	c.State.Accepted = position
 	c.State.Pending = nil
 	c.State.Setup = false
-	c.State.LastSync = time.Now().UTC()
+	if !c.State.Local {
+		c.State.LastSync = time.Now().UTC()
+	}
 	return c.saveState()
 }
 
@@ -275,8 +339,11 @@ func (c *Client) settle(tip string) (arrived bool, err error) {
 }
 
 // push sends the pending commit. After a failure it checks whether the commit
-// arrived anyway.
+// arrived anyway. Without a remote it only makes the commit the current one.
 func (m *Master) push() error {
+	if m.State.Local {
+		return m.settleLocal()
+	}
 	pushErr := m.repo.Push(m.State.Pending.Commit)
 	if pushErr == nil {
 		return m.accept(*m.State.Pending)
@@ -293,10 +360,17 @@ func (m *Master) push() error {
 }
 
 // CheckRemote fetches the remote for the master without any key. It reports
-// whether the remote has another version, which AcceptRemote must verify.
+// whether the remote has another version, which AcceptRemote must verify. A
+// vault without a remote never has one.
 func (c *Client) CheckRemote(url string) (changed bool, err error) {
 	if err := c.Ready(); err != nil {
 		return false, err
+	}
+	if c.State.Local != (url == "") {
+		return false, errURLMismatch
+	}
+	if c.State.Local {
+		return false, c.settleLocal()
 	}
 	if err := c.repo.SetURL(url); err != nil {
 		return false, err

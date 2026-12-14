@@ -24,7 +24,7 @@ MUST marks a requirement. Everything here is decided unless it is listed under [
 
 ### Not in scope
 
-Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits, hardware keys and a native Android client.
+Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, hardware keys and a native Android client.
 
 Other clients may be allowed to write in a future design. This release has exactly one writer; adding writers requires a separate security and publishing design.
 
@@ -232,6 +232,8 @@ Only the master publishes. One user action produces one commit:
 3. Re-encrypt entries whose content, path or recipients changed.
 4. Increase the policy generation by one. Rebuild each catalog whose entry list changed and give it that generation. Leave other catalogs untouched.
 5. Check the complete result against the policy, commit with a generic message and identity, and push without force.
+
+A new vault may have no remote yet. The master then skips the fetch and the push, and its local repository is the current version. Adding the first remote pushes the complete history to an empty repository; stop if it holds anything else. A vault that has a remote never goes back to this state, and losing the configured address MUST be an error.
 
 If the push is rejected, stop. Never merge, rebase or force-push. If the result is unclear, fetch and check whether the commit arrived before trying again.
 

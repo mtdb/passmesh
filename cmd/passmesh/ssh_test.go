@@ -150,3 +150,26 @@ func TestSSH(t *testing.T) {
 		t.Errorf("push with the reader's key: %v\n%s", err, out)
 	}
 }
+
+// TestRemoteAddSSH publishes a local vault over SSH. The key is created by
+// the first attempt, which has no access yet.
+func TestRemoteAddSSH(t *testing.T) {
+	server := newSSHServer(t)
+	remote := newRemote(t)
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("ssh://%s@127.0.0.1:%d%s", me.Username, server.port, remote)
+	m, _ := newLocalVault(t)
+	server.trust(m)
+	public, code := m.runWith("", []string{masterPass, ""}, "remote", "add", url)
+	if code != exitNetwork || !strings.HasPrefix(public, "ssh-ed25519 ") {
+		t.Fatalf("remote add without access: exit %d, %q\n%s", code, public, m.stderr)
+	}
+	m.insert("one", "1")
+	server.allow(public, "git-upload-pack*|git-receive-pack*")
+	equal(t, "key", m.okWith("", []string{""}, "remote", "add", url), public)
+	m.insert("two", "2")
+	equal(t, "history", gitRun(t, "-C", remote, "rev-list", "--count", "main"), "3")
+}

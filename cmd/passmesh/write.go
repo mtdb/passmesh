@@ -101,6 +101,10 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 	if err := edit.Publish(); err != nil {
 		return err
 	}
+	if edit.Local() {
+		a.note("Saved generation %d on this device only.", edit.Policy().Generation)
+		return nil
+	}
 	a.note("Published generation %d.", edit.Policy().Generation)
 	return nil
 }

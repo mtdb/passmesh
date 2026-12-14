@@ -46,6 +46,9 @@ func (m *Master) Begin() (*Edit, error) {
 // Policy returns the policy with the changes made so far.
 func (e *Edit) Policy() *Policy { return e.next }
 
+// Local reports whether the vault has no remote.
+func (e *Edit) Local() bool { return e.m.State.Local }
+
 // AccessChanges lists what each device gains and loses.
 func (e *Edit) AccessChanges() []AccessChange { return accessChanges(e.old, e.next) }
 

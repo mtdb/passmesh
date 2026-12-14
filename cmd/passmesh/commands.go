@@ -86,7 +86,7 @@ func init() {
 			args: []completer{completeShells}, run: (*app).completion},
 		{name: "cache clear", help: "Delete the local Git cache", run: (*app).cacheClear},
 
-		{name: "init", usage: "<url>", help: "Create a vault, or a reader with --reader", min: 1, max: 1,
+		{name: "init", usage: "[url]", help: "Create a vault, or a reader with --reader", max: 1,
 			flags: []flag{{long: "reader"}, {long: "name", value: "device"},
 				{long: "backup", value: "directory", complete: completeFiles},
 				{long: "restore", value: "backup", complete: completeFiles},
@@ -94,6 +94,9 @@ func init() {
 			run: (*app).initialize},
 		{name: "join", usage: "<master-fingerprint>", help: "Pin the master and open the first catalog",
 			min: 1, max: 1, role: vault.RoleReader, run: (*app).join},
+
+		{name: "remote add", usage: "<url>", help: "Publish a vault that was created without a URL",
+			min: 1, max: 1, role: vault.RoleMaster, run: (*app).remoteAdd},
 
 		{name: "insert", usage: "<path>", help: "Add an entry", min: 1, max: 1, role: vault.RoleMaster,
 			flags: []flag{groupFlag(completeAllGroups), {long: "stdin"}, {long: "multiline", short: "m", alias: "stdin"},

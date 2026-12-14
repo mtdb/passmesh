@@ -72,10 +72,12 @@ func CheckURL(url string) error {
 func IsLocal(url string) bool { return filepath.IsAbs(url) }
 
 // Init creates the local repository. A partial repository downloads file
-// content only when it is read.
+// content only when it is read. Without a url it has no remote yet.
 func (r *Repo) Init(url string, partial bool) error {
-	if err := CheckURL(url); err != nil {
-		return err
+	if url != "" {
+		if err := CheckURL(url); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
@@ -83,7 +85,10 @@ func (r *Repo) Init(url string, partial bool) error {
 	if _, err := r.run(nil, "init", "--quiet", "--bare", "--template=", "--initial-branch=main"); err != nil {
 		return err
 	}
-	settings := [][2]string{{"remote.origin.url", url}, {"gc.auto", "0"}, {"maintenance.auto", "false"}}
+	settings := [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}
+	if url != "" {
+		settings = append(settings, [2]string{"remote.origin.url", url})
+	}
 	if partial {
 		settings = append(settings, [][2]string{
 			{"core.repositoryformatversion", "1"},

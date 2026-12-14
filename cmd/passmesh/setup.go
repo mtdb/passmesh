@@ -19,7 +19,10 @@ import (
 const requestFile = "request.json"
 
 func (a *app) initialize(c *call) error {
-	url := c.args[0]
+	url := ""
+	if len(c.args) > 0 {
+		url = c.args[0]
+	}
 	if err := checkInit(c, url); err != nil {
 		return err
 	}
@@ -61,7 +64,11 @@ func (a *app) initialize(c *call) error {
 
 // checkInit rejects a wrong URL and options that exclude each other.
 func checkInit(c *call, url string) error {
-	if err := git.CheckURL(url); err != nil {
+	if len(c.args) == 0 {
+		if c.has("reader") || c.has("restore") {
+			return fmt.Errorf("%w: --reader and --restore need the repository URL", errUsage)
+		}
+	} else if err := git.CheckURL(url); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)
 	}
 	modes := 0
@@ -98,9 +105,13 @@ func deviceName(c *call) (string, error) {
 	return name, nil
 }
 
+// needsSSH reports whether url is reached with the device's SSH key. A vault
+// without a remote has no url.
+func needsSSH(url string) bool { return url != "" && !git.IsLocal(url) }
+
 // setupSSH creates the repository credential and shows its public key.
 func (a *app) setupSSH(url, access string) error {
-	if git.IsLocal(url) {
+	if !needsSSH(url) {
 		return nil
 	}
 	public, err := git.CreateSSHKey(a.dirs.vault().SSHKey())
@@ -114,7 +125,7 @@ func (a *app) setupSSH(url, access string) error {
 
 // waitForKey pauses until the user has registered the SSH key.
 func (a *app) waitForKey(url string) error {
-	if git.IsLocal(url) || a.noPrompt {
+	if !needsSSH(url) || a.noPrompt {
 		return nil
 	}
 	_, err := a.prompt.line("Press Enter when the key has been added. ")
@@ -196,7 +207,7 @@ func (a *app) initReader(url, name string) error {
 	}
 	defer ck.Wipe()
 	defer sk.Wipe()
-	if err := a.writeConfig(url); err != nil {
+	if err := a.writeConfig(newConfig(url)); err != nil {
 		return a.abandonSetup(err)
 	}
 	request, err := vault.NewReader(a.dirs.vault(), name, ref, ck, sk)
@@ -260,7 +271,7 @@ func (a *app) initMaster(c *call, url, name string) error {
 	}
 	defer ck.Wipe()
 	defer sk.Wipe()
-	if err := a.writeConfig(url); err != nil {
+	if err := a.writeConfig(newConfig(url)); err != nil {
 		return a.abandonSetup(err)
 	}
 	m, err := vault.CreateVault(a.dirs.vault(), url, name, ref, ck, sk, a.noPrompt)
@@ -271,10 +282,17 @@ func (a *app) initMaster(c *call, url, name string) error {
 }
 
 // finishSetup continues an "init" that was interrupted after the vault had
-// been created locally.
+// been created locally. Without a url it uses the one given before, if any.
 func (a *app) finishSetup(c *call, client *vault.Client, url string) error {
 	a.note("Finishing the setup that was started before.")
-	if err := a.writeConfig(url); err != nil {
+	if url == "" {
+		cfg, _, err := a.readConfig()
+		if err != nil {
+			return err
+		}
+		url = cfg.URL
+	}
+	if err := a.writeConfig(newConfig(url)); err != nil {
 		return err
 	}
 	if err := a.setupSSH(url, "with write access"); err != nil {
@@ -314,9 +332,45 @@ func (a *app) backUpAndFinish(c *call, m *vault.Master) error {
 	if err := m.Finish(); err != nil {
 		return fmt.Errorf("the vault is not published yet; run \"passmesh init\" again: %w", err)
 	}
+	if m.State.Local {
+		a.note("The vault is only on this device. Publish it with \"passmesh remote add <url>\".")
+	}
 	a.note("The vault is ready at generation %d. Master fingerprint:", m.State.Accepted.PolicyGeneration)
 	_, err := fmt.Fprintln(a.out, m.Identity.MasterFingerprint)
 	return err
+}
+
+// remoteAdd publishes a vault that was created without a remote.
+func (a *app) remoteAdd(c *call) error {
+	url := c.args[0]
+	if err := git.CheckURL(url); err != nil {
+		return fmt.Errorf("%w: %v", errUsage, err)
+	}
+	return a.master(func(m *vault.Master) error {
+		cfg, _, err := a.readConfig()
+		if err != nil {
+			return err
+		}
+		if !m.State.Local && cfg.URL != "" {
+			return errors.New("the vault already has a remote; to change its address, edit \"url\" in config.json")
+		}
+		if err := a.setupSSH(url, "with write access"); err != nil {
+			return err
+		}
+		if err := a.waitForKey(url); err != nil {
+			return err
+		}
+		if err := m.Attach(url); err != nil {
+			return fmt.Errorf("the remote was not added; run this command again: %w", err)
+		}
+		// Last, so that a failed attempt does not stop changes to the vault.
+		cfg.URL = url
+		if err := a.writeConfig(cfg); err != nil {
+			return fmt.Errorf("the vault was published, but config.json was not updated; run this command again: %w", err)
+		}
+		a.note("Published generation %d.", m.State.Accepted.PolicyGeneration)
+		return nil
+	})
 }
 
 func expandHome(path string) string {
@@ -402,7 +456,7 @@ func (a *app) rebuild(url, backupRepo string, locked []byte, sk *crypto.PrivateK
 	if err := keys.WriteFile(a.dirs.vault().SK(), locked); err != nil {
 		return nil, err
 	}
-	if err := a.writeConfig(url); err != nil {
+	if err := a.writeConfig(newConfig(url)); err != nil {
 		return nil, a.abandonSetup(err)
 	}
 	m, err := vault.RestoreVault(a.dirs.vault(), url, backupRepo, ref, ck, sk, generation, a.noPrompt)

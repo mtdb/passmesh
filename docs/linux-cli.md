@@ -49,7 +49,8 @@ While SK is cached, other programs running as the same user could read it. On th
 
 | Command | Action |
 | --- | --- |
-| `init <url>` | Create the vault, its keys and the first backup; this device becomes the master |
+| `init [url]` | Create the vault, its keys and the first backup; this device becomes the master. Without a URL the vault stays on this device. |
+| `remote add <url>` | Publish a vault that was created without a URL |
 | `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#9-backup-and-recovery). |
 | `insert <path> [--group <name>]` | Add an entry, or replace all fields of an existing one |
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
@@ -62,9 +63,11 @@ While SK is cached, other programs running as the same user could read it. On th
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
-`init <url>` and `init --reader` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question, and `--generation <number>` the question that `--restore` asks.
+`init` and `init --reader` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question, and `--generation <number>` the question that `--restore` asks.
 
 During `init`, ask where to save the initial backup of the passphrase-protected master SK and the complete encrypted repository. The user must retain the passphrase securely and update the repository backup as the vault changes. If `init` is interrupted after that point, run it again to finish.
+
+**Starting without a remote.** After `init` without a URL, every command works on the master's own repository, and nothing uses the network. `remote add` creates the SSH key, waits until it is registered, and pushes the complete history to an empty repository. If it fails, the vault stays as it was and the command can be run again. From then on, every change needs the remote. Readers can join only after that. `remote add` does not replace an existing remote; to change its address, edit `url` in `config.json`. `--reader` and `--restore` always need a URL.
 
 `device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated.
 
@@ -161,7 +164,7 @@ passmesh ls
 
 | Location | Content |
 | --- | --- |
-| `~/.config/passmesh/` | `config.json`: repository URL and settings, including `sk_timeout` |
+| `~/.config/passmesh/` | `config.json`: repository URL, if there is one, and settings, including `sk_timeout` |
 | `~/.local/share/passmesh/` | Protected SK, SSH key, known hosts, pinned fingerprint, saved generation, and the master's full clone and names file |
 | `~/.cache/passmesh/` | Reader's Git cache, safe to delete |
 
@@ -196,7 +199,7 @@ M1, M2 and M3 are done. These items remain:
 | --- | --- |
 | M0 | Run `scripts/check-lazy-fetch.sh` against a private GitHub repository with a read-only deploy key |
 | M4 | `pass` import, which has no agreed command yet |
-| M4 | Packages for distributions. `scripts/build.sh` builds a static binary and the completion files in `dist/`. |
+| M4 | Packages for distributions. `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
 
 ### Tests

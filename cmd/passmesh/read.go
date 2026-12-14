@@ -231,6 +231,9 @@ func (a *app) sync(*call) error {
 	if err != nil {
 		return err
 	}
+	if client.State.Local {
+		a.note("The vault has no remote, so there is nothing to fetch.")
+	}
 	a.note("Up to date at generation %d, with %d entries.", client.State.Accepted.PolicyGeneration, len(v.Catalog.Entries))
 	return nil
 }
@@ -262,6 +265,8 @@ type statusReport struct {
 	Role       vault.Role `json:"role"`
 	Device     string     `json:"device"`
 	Generation int64      `json:"generation"`
+	// Local is true if the vault has no remote.
+	Local      bool       `json:"local"`
 	LastSync   *time.Time `json:"last_sync"`
 	Vault      string     `json:"vault"`
 	Names      string     `json:"names,omitempty"`
@@ -279,6 +284,7 @@ func (a *app) status(c *call) error {
 	r := statusReport{
 		Role: client.Identity.Role, Device: client.Identity.Name,
 		Generation: client.State.Accepted.Generation, SecretKey: "locked",
+		Local: client.State.Local,
 	}
 	if isMaster {
 		r.Generation = client.State.Accepted.PolicyGeneration
@@ -336,6 +342,9 @@ func (a *app) printStatus(r statusReport) {
 	lastSync := "never"
 	if r.LastSync != nil {
 		lastSync = r.LastSync.Local().Format(time.DateTime)
+	}
+	if r.Local {
+		lastSync = "never; the vault has no remote"
 	}
 	for _, row := range [][2]string{
 		{"Device", fmt.Sprintf("%s (%s)", r.Device, r.Role)},

@@ -16,6 +16,8 @@ import (
 
 const defaultSKTimeout = 5 * time.Minute
 
+func newConfig(url string) config { return config{URL: url, SKTimeout: "5m"} }
+
 type kernelStore interface {
 	Put(name string, value []byte, timeout time.Duration) error
 	Get(name string) ([]byte, error)
@@ -50,7 +52,8 @@ func defaultDirs() dirs {
 
 // config is config.json, which the user may edit.
 type config struct {
-	URL string `json:"url"`
+	// URL is empty while the master's vault has no remote.
+	URL string `json:"url,omitzero"`
 	// SKTimeout is a duration such as "5m", or "0" to never cache SK.
 	SKTimeout string `json:"sk_timeout,omitzero"`
 }
@@ -76,8 +79,8 @@ func (a *app) readConfig() (config, time.Duration, error) {
 	return c, timeout, nil
 }
 
-func (a *app) writeConfig(url string) error {
-	data, err := json.Marshal(config{URL: url, SKTimeout: "5m"})
+func (a *app) writeConfig(c config) error {
+	data, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
