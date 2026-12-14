@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Enforce RepoWise's structure-only scores for changed Go files."""
+
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+
+def score(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def check(report, changes):
+    if report.get("status") not in ("available", "partial"):
+        raise ValueError("health comparison is unavailable")
+    rows = {row["path"]: row for row in report["files"]}
+    errors = []
+    for status, path in changes:
+        if not path.endswith(".go") or status == "D":
+            continue
+        row = rows.get(path)
+        if row is None or not score(row.get("head_score")):
+            errors.append(f"{path}: missing head score")
+            continue
+        head = row["head_score"]
+        if status in ("A", "C"):
+            if head < 9:
+                errors.append(f"{path}: new file scored {head:.2f}; minimum is 9.00")
+        else:
+            base = row.get("base_score")
+            if not score(base):
+                errors.append(f"{path}: missing base score")
+            elif head < base:
+                errors.append(f"{path}: score fell from {base:.2f} to {head:.2f}")
+    return errors
+
+
+def changed_files(base):
+    output = subprocess.check_output(
+        ["git", "diff", "--name-status", "-z", "--find-renames", f"{base}...HEAD"]
+    )
+    fields = iter(output.decode("utf-8").split("\0")[:-1])
+    changes = []
+    for status in fields:
+        path = next(fields)
+        if status.startswith(("R", "C")):
+            path = next(fields)
+        changes.append((status[0], path))
+    return changes
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise ValueError("usage: check_health_scores.py REPORT BASE")
+    report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    errors = check(report, changed_files(sys.argv[2]))
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    print("Changed Go files meet the structure score policy.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError) as exc:
+        print(f"health scores: {exc}", file=sys.stderr)
+        sys.exit(2)

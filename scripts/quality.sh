@@ -16,9 +16,11 @@ usage() {
   cat <<'EOF'
 Usage: scripts/quality.sh [--fast|--full] [--base REF]
 
-  --fast   gofmt, go vet and go test (default). Skipped until go.mod exists.
+  --fast   Score policy tests, gofmt, go vet and go test (default).
+           Go checks are skipped until go.mod exists.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
-           against REF...HEAD, plus an informational change-risk score.
+           and the Go file score policy against REF...HEAD, plus an
+           informational change-risk score.
 
 Environment:
   BASE     Base revision for --full (default: main).
@@ -149,6 +151,8 @@ run_json() {
 
 printf 'quality: mode=%s\n' "$MODE"
 
+run_text score-tests python3 -B -m unittest discover -s scripts -p test_health_scores.py
+
 check_gofmt() {
   local files
   files=$(gofmt -l .) || return 1
@@ -184,7 +188,8 @@ if [[ $MODE == full ]]; then
     printf 'FAIL %-14s no commits ahead of %s; diff gates cannot run\n' "base" "$BASE"
     exit 2
   else
-    run_json health repowise health check "$BASE...HEAD" --fail-on introduced --fail-at high --format json
+    run_json health repowise health check "$BASE...HEAD" --fail-on worsened --fail-at medium --format json
+    run_text health-scores python3 -B scripts/check_health_scores.py "$REPORT_DIR/health.json" "$BASE"
     run_json security repowise security check "$BASE...HEAD" --fail-on high --format json
     risk_target=("$BASE...HEAD")
   fi

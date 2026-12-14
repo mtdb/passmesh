@@ -17,6 +17,7 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 
 - After substantial edits, run `./scripts/quality.sh --fast` and fix failures. It runs `gofmt`, `go vet` and `go test`, and skips them until `go.mod` exists.
 - Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
+- The full gate checks RepoWise's structure-only scores for changed Go files against the base: new files must score at least 9.00 and existing files must not score lower. Review and fix regressions before finishing; report any blockers.
 - Use only the deterministic RepoWise checks as quality gates, never its model-backed commands.
 - In a new clone, run `repowise init --yes --no-prose --no-editor-setup` and `uvx pre-commit install`.
 
