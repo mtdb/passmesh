@@ -17,7 +17,7 @@ func newReadApp(m *machine) (*app, *bytes.Buffer, *bytes.Buffer) {
 	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
 	return &app{
 		out: out, err: stderr, prompt: &script{passphrase: m.passphrase},
-		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs,
+		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now,
 	}, out, stderr
 }
 

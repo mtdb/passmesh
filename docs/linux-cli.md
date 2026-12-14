@@ -32,8 +32,8 @@ While SK is cached, other programs running as the same user could read it. On th
 | `ls [prefix]` | List entries | no |
 | `find <text>` | Search entry and field names | no |
 | `fields <path>` | List an entry's field names | no |
-| `show <path> [field]` | Print one field, `password` by default. `--all` prints every field and `-c` copies to the clipboard. | yes |
-| `meta <path> <field>` | Print one field, such as `username`. `-c` copies it to the clipboard. | yes |
+| `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored and `-c` copies to the clipboard. | yes |
+| `meta <path> <field>` | Print one field, such as `username`, or the current code for `otp`. `-c` copies it to the clipboard. | yes |
 | `sync` | Fetch and verify the latest catalog | no |
 | `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
@@ -65,7 +65,9 @@ While SK is cached, other programs running as the same user could read it. On th
 
 `passmesh <path> [field]` is the same as `passmesh show <path> [field]`, with the same options. If an entry has the name of a command, the command wins; use `show` for that entry.
 
-`append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is one line and not empty. It does not change the password. Attachments are not supported, and a TOTP seed is printed as it is stored.
+`append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is one line and not empty. It does not change the password. Attachments are not supported.
+
+**One-time codes.** As in pass-meta, a field named `otp` holds a TOTP seed (RFC 6238): a base32 key, or an `otpauth://totp/` URI. `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. A base32 key may contain spaces, lowercase letters and `=` padding, and uses SHA-1, 6 digits and 30 seconds, the defaults of `oathtool`. A URI may set `algorithm` (`SHA1`, `SHA256` or `SHA512`), `digits` (6 to 8) and `period` (1 to 3600 seconds). `show --all` and `edit` keep the seed. A seed that cannot be read is an error that does not repeat it.
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
@@ -198,6 +200,7 @@ The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change the
 | `internal/crypto` | The only package that uses GopenPGP |
 | `internal/git` | Runs `git` and `ssh` |
 | `internal/keys` | Secret Service, kernel keyring and key files |
+| `internal/otp` | One-time codes from `otp` fields |
 | `testdata` | Sample vaults shared with future clients |
 
 ## 8. Milestones

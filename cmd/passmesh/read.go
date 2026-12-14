@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/otp"
 	"passmesh/internal/vault"
 )
 
@@ -122,8 +123,22 @@ func (a *app) show(c *call) error {
 	}
 	if !c.has("all") {
 		entry.Fields = entry.Fields[position : position+1]
+		if err := a.showCode(&entry.Fields[0]); err != nil {
+			return err
+		}
 	}
 	return a.printFields(c, entry)
+}
+
+// showCode replaces the seed of an otp field with its current code. --all
+// keeps the seed, because it prints the format that edit reads.
+func (a *app) showCode(field *vault.Field) error {
+	if field.Name != otp.Field {
+		return nil
+	}
+	code, err := otp.Code(field.Value, a.now())
+	field.Value = code
+	return err
 }
 
 func checkShowFlags(c *call) error {

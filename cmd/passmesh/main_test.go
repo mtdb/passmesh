@@ -108,6 +108,7 @@ type machine struct {
 	kernel  *fakeKeyring
 	secrets *fakeKeyring
 	prompt  *script
+	now     func() time.Time
 	// passphrase unlocks SK without a scripted answer, if set.
 	passphrase string
 	// stderr holds the messages of the last command.
@@ -117,7 +118,7 @@ type machine struct {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	home := t.TempDir()
-	return &machine{t: t, home: home, kernel: newKeyring(), secrets: newKeyring(), dirs: dirs{
+	return &machine{t: t, home: home, kernel: newKeyring(), secrets: newKeyring(), now: time.Now, dirs: dirs{
 		config: filepath.Join(home, "config"), data: filepath.Join(home, "data"), cache: filepath.Join(home, "cache"),
 	}}
 }
@@ -127,7 +128,7 @@ func (m *machine) runWith(stdin string, answers []string, args ...string) (strin
 	var out, stderr bytes.Buffer
 	m.prompt = &script{answers: answers, passphrase: m.passphrase}
 	a := &app{in: strings.NewReader(stdin), out: &out, err: &stderr, prompt: m.prompt,
-		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs}
+		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now}
 	m.t.Chdir(m.home)
 	code := a.run(args)
 	m.stderr = stderr.String()

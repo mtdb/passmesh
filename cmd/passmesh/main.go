@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"syscall"
+	"time"
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/git"
@@ -44,7 +45,7 @@ func main() {
 	a := &app{
 		in: os.Stdin, out: os.Stdout, err: os.Stderr,
 		prompt: terminal{}, kernel: keys.Kernel{}, secrets: keys.SecretService{},
-		dirs: locations,
+		dirs: locations, now: time.Now,
 	}
 	os.Exit(a.run(os.Args[1:]))
 }
@@ -57,6 +58,7 @@ type app struct {
 	kernel   kernelStore
 	secrets  secretStore
 	dirs     dirs
+	now      func() time.Time
 	noPrompt bool
 }
 
