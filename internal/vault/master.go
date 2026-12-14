@@ -209,12 +209,15 @@ func (m *Master) restoreBase(backupRepo string) (*Policy, Position, error) {
 		return nil, Position{}, err
 	}
 	remote, err := m.fetch()
-	if err != nil || remote == "" {
-		return policy, position, err
+	if err != nil {
+		return nil, Position{}, err
 	}
-	newest, err := m.newerRestoreBase(backup, remote)
-	if err != nil || !newest {
-		return policy, position, err
+	newer, err := m.newerRestoreBase(backup, remote)
+	if err != nil {
+		return nil, Position{}, err
+	}
+	if !newer {
+		return policy, position, nil
 	}
 	newPolicy, newPosition, err := m.verifyAll(remote)
 	if err != nil {
@@ -226,7 +229,12 @@ func (m *Master) restoreBase(backupRepo string) (*Policy, Position, error) {
 	return newPolicy, newPosition, nil
 }
 
+// newerRestoreBase reports whether the remote tip, if there is one, continues
+// the history of the backup.
 func (m *Master) newerRestoreBase(backup, remote string) (bool, error) {
+	if remote == "" {
+		return false, nil
+	}
 	backupContainsRemote, err := m.repo.IsAncestor(remote, backup)
 	if err != nil || backupContainsRemote {
 		return false, err
@@ -394,17 +402,26 @@ func (c *Client) CheckRemote(url string) (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if c.State.Pending != nil {
-		// A conflict only means that the remote has another version.
-		if _, err := c.settle(tip); err != nil && !errors.Is(err, ErrConflict) {
-			return false, err
-		}
+	if err := c.settleFetched(tip); err != nil {
+		return false, err
 	}
 	if tip != c.State.Accepted.Commit {
 		return true, nil
 	}
 	c.State.LastSync = time.Now().UTC()
 	return false, c.saveState()
+}
+
+// settleFetched decides what happened to a pending commit, if there is one. A
+// conflict is no error here: it only means that the remote has another version.
+func (c *Client) settleFetched(tip string) error {
+	if c.State.Pending == nil {
+		return nil
+	}
+	if _, err := c.settle(tip); err != nil && !errors.Is(err, ErrConflict) {
+		return err
+	}
+	return nil
 }
 
 // AcceptRemote verifies a newer version published by this master, for example
@@ -414,34 +431,54 @@ func (m *Master) AcceptRemote(ck *crypto.PrivateKey) error {
 	if err != nil {
 		return err
 	}
-	newer := false
-	if tip != "" {
-		if newer, err = m.repo.IsAncestor(m.State.Accepted.Commit, tip); err != nil {
-			return err
-		}
+	if err := m.checkContinues(tip); err != nil {
+		return err
 	}
-	if !newer {
-		return fmt.Errorf("%w: the remote does not continue the accepted history", crypto.ErrVerify)
-	}
-	policy, position, err := m.verifyAll(tip)
+	policy, position, err := m.verifySuccessor(tip, ck)
 	if err != nil {
 		return err
 	}
-	if policy.Generation <= m.State.Accepted.PolicyGeneration {
-		return fmt.Errorf("%w: the remote policy is not newer", crypto.ErrVerify)
-	}
-	_, catalog, err := m.readCatalog(tip, m.Identity.MasterFingerprint, ck)
-	if err != nil {
-		return err
-	}
-	if err := checkRollback(m.State.Accepted, catalog); err != nil {
-		return err
-	}
-	position.Generation, position.CatalogSHA256 = catalog.Generation, catalog.CatalogSHA256
 	if err := m.accept(position); err != nil {
 		return err
 	}
 	return m.writeNames(policy)
+}
+
+// checkContinues rejects a remote tip that does not descend from the accepted
+// commit, or a remote without a branch.
+func (m *Master) checkContinues(tip string) error {
+	continues := false
+	if tip != "" {
+		var err error
+		if continues, err = m.repo.IsAncestor(m.State.Accepted.Commit, tip); err != nil {
+			return err
+		}
+	}
+	if !continues {
+		return fmt.Errorf("%w: the remote does not continue the accepted history", crypto.ErrVerify)
+	}
+	return nil
+}
+
+// verifySuccessor checks that commit is a complete and newer version of the
+// vault, including this device's catalog, and returns its full position.
+func (m *Master) verifySuccessor(commit string, ck *crypto.PrivateKey) (*Policy, Position, error) {
+	policy, position, err := m.verifyAll(commit)
+	if err != nil {
+		return nil, Position{}, err
+	}
+	if policy.Generation <= m.State.Accepted.PolicyGeneration {
+		return nil, Position{}, fmt.Errorf("%w: the remote policy is not newer", crypto.ErrVerify)
+	}
+	_, catalog, err := m.readCatalog(commit, m.Identity.MasterFingerprint, ck)
+	if err != nil {
+		return nil, Position{}, err
+	}
+	if err := checkRollback(m.State.Accepted, catalog); err != nil {
+		return nil, Position{}, err
+	}
+	position.Generation, position.CatalogSHA256 = catalog.Generation, catalog.CatalogSHA256
+	return policy, position, nil
 }
 
 // Policy returns the accepted policy.
@@ -581,6 +618,41 @@ type ExposedEntry struct {
 	Deleted bool   `json:"deleted"`
 }
 
+// exposure collects what one device could read, from the newest version of the
+// policy to the oldest.
+type exposure struct {
+	deviceID string
+	// latest holds the newest known path of every entry by ID.
+	latest map[string]ExposedEntry
+	// readable holds the IDs of the entries that the device could read.
+	readable map[string]bool
+}
+
+// add records one version of the policy. The current one lists the entries
+// that still exist.
+func (x *exposure) add(policy *Policy, current bool) {
+	device := policy.device(x.deviceID)
+	for i := range policy.Entries {
+		e := &policy.Entries[i]
+		if _, known := x.latest[e.ID]; !known {
+			x.latest[e.ID] = ExposedEntry{Path: e.Path, Deleted: !current}
+		}
+		if device != nil && policy.CanRead(device, e) {
+			x.readable[e.ID] = true
+		}
+	}
+}
+
+// entries returns the result, sorted by path.
+func (x *exposure) entries() []ExposedEntry {
+	out := []ExposedEntry{}
+	for id := range x.readable {
+		out = append(out, x.latest[id])
+	}
+	slices.SortFunc(out, func(a, b ExposedEntry) int { return strings.Compare(a.Path, b.Path) })
+	return out
+}
+
 // Exposed lists every entry that the device could read in any published
 // version of the vault.
 func (m *Master) Exposed(deviceID string) ([]ExposedEntry, error) {
@@ -588,34 +660,19 @@ func (m *Master) Exposed(deviceID string) ([]ExposedEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	exposed := map[string]bool{}
-	latest := map[string]ExposedEntry{}
-	newest := true
+	found := &exposure{deviceID: deviceID, latest: map[string]ExposedEntry{}, readable: map[string]bool{}}
+	current := true
 	err = m.repo.ReadFromCommits(commits, policyFile, maxIndexSize+cipherOverhead, func(data []byte) error {
 		policy, err := m.decodePolicy(data)
 		if err != nil {
 			return err
 		}
-		device := policy.device(deviceID)
-		for i := range policy.Entries {
-			e := &policy.Entries[i]
-			if _, known := latest[e.ID]; !known {
-				latest[e.ID] = ExposedEntry{Path: e.Path, Deleted: !newest}
-			}
-			if device != nil && policy.CanRead(device, e) {
-				exposed[e.ID] = true
-			}
-		}
-		newest = false
+		found.add(policy, current)
+		current = false
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := []ExposedEntry{}
-	for id := range exposed {
-		out = append(out, latest[id])
-	}
-	slices.SortFunc(out, func(a, b ExposedEntry) int { return strings.Compare(a.Path, b.Path) })
-	return out, nil
+	return found.entries(), nil
 }

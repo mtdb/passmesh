@@ -287,39 +287,43 @@ func (e *Edit) commit() (Position, error) {
 	m, parent := e.m, e.m.State.Accepted.Commit
 	e.next.Generation = max(e.old.Generation, e.minGeneration) + 1
 	write := map[string][]byte{}
-	var remove []string
 	if parent == "" {
-		armored, err := m.pub.Armor()
-		if err != nil {
-			return Position{}, err
-		}
-		if write[vaultFile], err = encode(VaultInfo{Schema: schema, MasterPublicKey: armored}, maxVaultSize); err != nil {
+		if err := m.addVaultInfo(write); err != nil {
 			return Position{}, err
 		}
 	}
-	removed, err := e.sealEntries(parent, write)
+	deleted, err := e.sealEntries(parent, write)
 	if err != nil {
 		return Position{}, err
 	}
-	remove = append(remove, removed...)
 	if err := e.next.check(); err != nil {
 		return Position{}, err
 	}
 	position := m.State.Accepted
-	if removed, err = e.sealCatalogs(write, &position); err != nil {
+	revoked, err := e.sealCatalogs(write, &position)
+	if err != nil {
 		return Position{}, err
 	}
-	remove = append(remove, removed...)
 	policy, err := e.seal(e.next, maxIndexSize, []*crypto.PublicKey{m.pub})
 	if err != nil {
 		return Position{}, err
 	}
 	write[policyFile] = policy
 	position.PolicyGeneration, position.PolicySHA256 = e.next.Generation, hash(policy)
-	if position.Commit, err = m.repo.Commit(parent, write, remove); err != nil {
+	if position.Commit, err = m.repo.Commit(parent, write, slices.Concat(deleted, revoked)); err != nil {
 		return Position{}, err
 	}
 	return position, e.checkCommit(position.Commit, parent, write)
+}
+
+// addVaultInfo adds the public vault.json, which only the first commit writes.
+func (m *Master) addVaultInfo(write map[string][]byte) error {
+	armored, err := m.pub.Armor()
+	if err != nil {
+		return err
+	}
+	write[vaultFile], err = encode(VaultInfo{Schema: schema, MasterPublicKey: armored}, maxVaultSize)
+	return err
 }
 
 // seal encodes, signs and encrypts content that the master can read, and
@@ -408,7 +412,7 @@ func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (remove
 			continue
 		}
 		entries := e.next.readable(d)
-		if !e.allCatalogs && old != nil && old.CK == d.CK && reflect.DeepEqual(entries, e.old.readable(old)) {
+		if !e.allCatalogs && e.catalogIsCurrent(old, d, entries) {
 			continue
 		}
 		sealed, err := e.sealCatalog(d, entries)
@@ -421,6 +425,12 @@ func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (remove
 		}
 	}
 	return removed, nil
+}
+
+// catalogIsCurrent reports whether the published catalog of a device already
+// lists entries and is encrypted to its CK. A new device has no old version.
+func (e *Edit) catalogIsCurrent(old, d *Device, entries []CatalogEntry) bool {
+	return old != nil && old.CK == d.CK && reflect.DeepEqual(entries, e.old.readable(old))
 }
 
 // sealCatalog encrypts a catalog to its device. Only CK, which the master does

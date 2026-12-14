@@ -6,8 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,14 +53,8 @@ type testVault struct {
 func newTestVault(t *testing.T) *testVault {
 	t.Helper()
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	for _, args := range [][]string{
-		{"init", "--quiet", "--bare", "--initial-branch=main", remote},
-		{"-C", remote, "config", "uploadpack.allowFilter", "true"},
-	} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-	}
+	runGit(t, "init", "--quiet", "--bare", "--initial-branch=main", remote)
+	runGit(t, "-C", remote, "config", "uploadpack.allowFilter", "true")
 	v := &testVault{t: t, remote: remote, ck: must[*crypto.PrivateKey](t)(crypto.Generate()), sk: must[*crypto.PrivateKey](t)(crypto.Generate())}
 	dirs := testDirs(t)
 	check(t, os.MkdirAll(dirs.Data, 0o700))
@@ -112,11 +106,19 @@ func (v *testVault) files() map[string][]byte {
 // forge makes the server offer a commit with the given files replaced.
 func (v *testVault) forge(replace map[string][]byte) {
 	v.t.Helper()
-	repo := *v.master.repo
-	commit := must[string](v.t)(repo.Commit(v.master.State.Accepted.Commit, replace, nil))
-	out, err := exec.Command("git", "-C", repo.Dir, "push", "--quiet", "--force", v.remote, commit+":refs/heads/main").CombinedOutput()
-	if err != nil {
-		v.t.Fatalf("%v: %s", err, out)
+	v.offer(must[string](v.t)(v.master.repo.Commit(v.master.State.Accepted.Commit, replace, nil)))
+}
+
+// offer makes the server offer a commit from the master's repository.
+func (v *testVault) offer(commit string) {
+	v.t.Helper()
+	runGit(v.t, "-C", v.master.repo.Dir, "push", "--quiet", "--force", v.remote, commit+":refs/heads/main")
+}
+
+func runGit(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 }
 
@@ -135,47 +137,71 @@ func sealRaw(t *testing.T, plain []byte, signer *crypto.PrivateKey, to ...*crypt
 	return must[[]byte](t)(crypto.Seal(plain, signer, keys))
 }
 
-// Tests 1 and 2: a device opens exactly the entries its groups allow, even
-// with every file, and neither key opens what belongs to the other.
-func TestAccess(t *testing.T) {
+// accessCase is a reader and the paths that its groups allow.
+type accessCase struct {
+	*testReader
+	want []string
+}
+
+// newAccessVault creates entries in every combination of two groups, and
+// readers for each.
+func newAccessVault(t *testing.T) (*testVault, map[string]accessCase) {
+	t.Helper()
 	v := newTestVault(t)
 	v.insert("work/a", "work")
 	v.insert("home/b", "home")
 	v.insert("both/c", "work", "home")
 	v.insert("none/d")
-	readers := map[string]*testReader{
-		"w": v.enroll("w", "work"), "h": v.enroll("h", "home"), "wh": v.enroll("wh", "home", "work"), "x": v.enroll("x"),
+	return v, map[string]accessCase{
+		"w":  {v.enroll("w", "work"), []string{"both/c", "work/a"}},
+		"h":  {v.enroll("h", "home"), []string{"both/c", "home/b"}},
+		"wh": {v.enroll("wh", "home", "work"), []string{"both/c", "home/b", "work/a"}},
+		"x":  {v.enroll("x"), nil},
 	}
-	want := map[string][]string{
-		"w": {"both/c", "work/a"}, "h": {"both/c", "home/b"}, "wh": {"both/c", "home/b", "work/a"}, "x": {},
+}
+
+// openable returns the sorted names of the published files that key opens.
+func (v *testVault) openable(key *crypto.PrivateKey) []string {
+	v.t.Helper()
+	master := must[*crypto.PublicKey](v.t)(v.sk.Public())
+	var paths []string
+	for path, data := range v.files() {
+		if _, err := crypto.Open(data, key, master, maxIndexSize); err == nil {
+			paths = append(paths, path)
+		}
 	}
-	files := v.files()
+	slices.Sort(paths)
+	return paths
+}
+
+// Tests 1 and 2: even with every file, SK opens exactly the entries that the
+// device's groups allow, and CK opens only the device's own catalog.
+func TestKeysOpenOnlyTheirFiles(t *testing.T) {
+	v, readers := newAccessVault(t)
 	policy := must[*Policy](t)(v.master.Policy())
-	masterPub := must[*crypto.PublicKey](t)(v.sk.Public())
 	for name, r := range readers {
-		var paths []string
-		for i := range policy.Entries {
-			e := &policy.Entries[i]
-			if _, err := crypto.Open(files[entryFile(e.ID)], r.sk, masterPub, maxEntrySize); err == nil {
-				paths = append(paths, e.Path)
-			}
-			if _, err := crypto.Open(files[entryFile(e.ID)], r.ck, masterPub, maxEntrySize); err == nil {
-				t.Errorf("the CK of %s opens an entry", name)
-			}
+		var entries []string
+		for _, path := range r.want {
+			entries = append(entries, entryFile(policy.FindEntry(path).ID))
 		}
-		slices.Sort(paths)
-		if !slices.Equal(paths, want[name]) {
-			t.Errorf("%s opens %v, want %v", name, paths, want[name])
+		slices.Sort(entries)
+		if got := v.openable(r.sk); !slices.Equal(got, entries) {
+			t.Errorf("the SK of %s opens %v, want %v", name, got, entries)
 		}
-		for path, data := range files {
-			_, ckErr := crypto.Open(data, r.ck, masterPub, maxIndexSize)
-			if opens := ckErr == nil; opens != (path == catalogFile(r.Identity.DeviceID)) {
-				t.Errorf("the CK of %s on %s: opens = %v", name, path, opens)
-			}
-			if _, err := crypto.Open(data, r.sk, masterPub, maxIndexSize); err == nil && !strings.HasPrefix(path, "entries/") {
-				t.Errorf("the SK of %s opens %s", name, path)
-			}
+		if got, want := v.openable(r.ck), []string{catalogFile(r.Identity.DeviceID)}; !slices.Equal(got, want) {
+			t.Errorf("the CK of %s opens %v, want %v", name, got, want)
 		}
+	}
+	// The master's CK must not open its policy either.
+	if got, want := v.openable(v.ck), []string{catalogFile(policy.MasterID)}; !slices.Equal(got, want) {
+		t.Errorf("the master's CK opens %v, want %v", got, want)
+	}
+}
+
+// Test 1 for the client: a synced reader lists and reads what its groups allow.
+func TestReaderSeesItsEntries(t *testing.T) {
+	v, readers := newAccessVault(t)
+	for name, r := range readers {
 		view := must[*Vault](t)(r.Sync(v.remote, r.ck))
 		var listed []string
 		for _, e := range view.Catalog.Entries {
@@ -185,13 +211,9 @@ func TestAccess(t *testing.T) {
 				t.Errorf("%s reads %q", name, entry.Fields[0].Value)
 			}
 		}
-		if !slices.Equal(listed, want[name]) {
-			t.Errorf("%s lists %v, want %v", name, listed, want[name])
+		if !slices.Equal(listed, r.want) {
+			t.Errorf("%s lists %v, want %v", name, listed, r.want)
 		}
-	}
-	// The master's CK must not open its policy either.
-	if _, err := crypto.Open(files[policyFile], v.ck, masterPub, maxIndexSize); err == nil {
-		t.Error("CK opens the policy")
 	}
 }
 
@@ -365,9 +387,11 @@ func TestNamesFile(t *testing.T) {
 	v.insert("a", "work")
 	v.enroll("r", "work")
 	names := must[*Names](t)(v.master.ReadNames(v.ck))
-	if !slices.Equal(names.Groups, []string{"home", "work"}) || !slices.Equal(names.Devices, []string{"r"}) ||
-		len(names.Entries) != 1 || !slices.Equal(names.Entries[0].Groups, []string{"work"}) {
-		t.Errorf("names = %+v", names)
+	want := &Names{Schema: schema, Kind: "names", Generation: v.master.State.Accepted.PolicyGeneration,
+		Groups: []string{"home", "work"}, Devices: []string{"r"},
+		Entries: []NamedEntry{{Path: "a", Groups: []string{"work"}}}}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("names = %+v, want %+v", names, want)
 	}
 	path := v.master.Dirs.names()
 	genuine := must[[]byte](t)(os.ReadFile(path))
