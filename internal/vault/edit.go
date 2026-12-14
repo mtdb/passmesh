@@ -351,29 +351,14 @@ func (e *Edit) sealEntries(parent string, write map[string][]byte) (removed []st
 	}
 	for i := range e.next.Entries {
 		entry := &e.next.Entries[i]
-		old, content := before[entry.ID], e.contents[entry.ID]
+		old := before[entry.ID]
 		delete(before, entry.ID)
-		recipients := e.next.recipients(entry)
-		if content == nil {
-			if old.Path == entry.Path && slices.Equal(recipients, e.old.recipients(old)) {
-				continue
-			}
-			content, err = readEntry(e.m.repo, parent, catalogEntries([]PolicyEntry{*old})[0], e.m.sk, e.m.pub)
-			if err != nil {
-				return nil, err
-			}
-		}
-		content.Path = entry.Path
-		if err := content.check(); err != nil {
-			return nil, err
-		}
-		publicKeys, err := parseKeys(recipients)
+		sealed, changed, err := e.sealEntry(parent, entry, old)
 		if err != nil {
 			return nil, err
 		}
-		sealed, err := e.seal(content, maxEntrySize, publicKeys)
-		if err != nil {
-			return nil, err
+		if !changed {
+			continue
 		}
 		entry.SHA256 = hash(sealed)
 		write[entryFile(entry.ID)] = sealed
@@ -382,6 +367,31 @@ func (e *Edit) sealEntries(parent string, write map[string][]byte) (removed []st
 		removed = append(removed, entryFile(id))
 	}
 	return removed, nil
+}
+
+func (e *Edit) sealEntry(parent string, entry, old *PolicyEntry) ([]byte, bool, error) {
+	content := e.contents[entry.ID]
+	recipients := e.next.recipients(entry)
+	if content == nil {
+		if old.Path == entry.Path && slices.Equal(recipients, e.old.recipients(old)) {
+			return nil, false, nil
+		}
+		var err error
+		content, err = readEntry(e.m.repo, parent, catalogEntries([]PolicyEntry{*old})[0], e.m.sk, e.m.pub)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	content.Path = entry.Path
+	if err := content.check(); err != nil {
+		return nil, false, err
+	}
+	publicKeys, err := parseKeys(recipients)
+	if err != nil {
+		return nil, false, err
+	}
+	sealed, err := e.seal(content, maxEntrySize, publicKeys)
+	return sealed, true, err
 }
 
 // sealCatalogs rebuilds each catalog whose entry list changed and returns the

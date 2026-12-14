@@ -34,14 +34,22 @@ func (a *app) initialize(c *call) error {
 
 	client, err := vault.Load(a.dirs.vault())
 	if err == nil {
-		if client.State.Setup && !c.has("reader") && !c.has("restore") {
-			return a.finishSetup(c, client, url)
-		}
-		return errors.New("this device already has a vault")
+		return a.initializeExisting(c, client, url)
 	}
 	if !errors.Is(err, vault.ErrNotSetUp) {
 		return err
 	}
+	return a.initializeNew(c, url)
+}
+
+func (a *app) initializeExisting(c *call, client *vault.Client, url string) error {
+	if client.State.Setup && !c.has("reader") && !c.has("restore") {
+		return a.finishSetup(c, client, url)
+	}
+	return errors.New("this device already has a vault")
+}
+
+func (a *app) initializeNew(c *call, url string) error {
 	found, err := exists(a.dirs.vault().SK())
 	if err != nil {
 		return err
@@ -71,13 +79,7 @@ func checkInit(c *call, url string) error {
 	} else if err := git.CheckURL(url); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)
 	}
-	modes := 0
-	for _, name := range []string{"reader", "restore", "backup"} {
-		if c.has(name) {
-			modes++
-		}
-	}
-	if modes > 1 {
+	if mutuallyExclusive(c, "reader", "restore", "backup") {
 		return fmt.Errorf("%w: use only one of --reader, --restore and --backup", errUsage)
 	}
 	if c.has("restore") && c.has("name") {
@@ -87,6 +89,20 @@ func checkInit(c *call, url string) error {
 		return fmt.Errorf("%w: --generation needs --restore", errUsage)
 	}
 	return nil
+}
+
+func mutuallyExclusive(c *call, names ...string) bool {
+	found := false
+	for _, name := range names {
+		if !c.has(name) {
+			continue
+		}
+		if found {
+			return true
+		}
+		found = true
+	}
+	return false
 }
 
 // deviceName returns the name given with --name, or the host name.

@@ -127,20 +127,7 @@ func (m *Master) Attach(url string) error {
 	if err := m.repo.SetURL(url); err != nil {
 		return err
 	}
-	tip, err := m.fetch()
-	if err != nil {
-		return err
-	}
-	if tip == "" {
-		err = m.requireEmptyRemote()
-	} else {
-		// An earlier attempt may have arrived. Nothing else may be there.
-		var ours bool
-		if ours, err = m.repo.IsAncestor(tip, m.State.Accepted.Commit); err == nil && !ours {
-			err = errors.New("the remote repository holds something else; use an empty one")
-		}
-	}
-	if err != nil {
+	if err := m.checkAttachTarget(); err != nil {
 		return err
 	}
 	if err := m.repo.Push(m.State.Accepted.Commit); err != nil {
@@ -148,6 +135,25 @@ func (m *Master) Attach(url string) error {
 	}
 	m.url, m.State.Local = url, false
 	return m.accept(m.State.Accepted)
+}
+
+func (m *Master) checkAttachTarget() error {
+	tip, err := m.fetch()
+	if err != nil {
+		return err
+	}
+	if tip == "" {
+		return m.requireEmptyRemote()
+	}
+	// An earlier attempt may have arrived. Nothing else may be there.
+	ours, err := m.repo.IsAncestor(tip, m.State.Accepted.Commit)
+	if err != nil {
+		return err
+	}
+	if !ours {
+		return errors.New("the remote repository holds something else; use an empty one")
+	}
+	return nil
 }
 
 // settleLocal completes a change to a vault without a remote that was
@@ -206,15 +212,9 @@ func (m *Master) restoreBase(backupRepo string) (*Policy, Position, error) {
 	if err != nil || remote == "" {
 		return policy, position, err
 	}
-	if older, err := m.repo.IsAncestor(remote, backup); err != nil || older {
+	newest, err := m.newerRestoreBase(backup, remote)
+	if err != nil || !newest {
 		return policy, position, err
-	}
-	newer, err := m.repo.IsAncestor(backup, remote)
-	if err != nil {
-		return nil, Position{}, err
-	}
-	if !newer {
-		return nil, Position{}, ErrConflict
 	}
 	newPolicy, newPosition, err := m.verifyAll(remote)
 	if err != nil {
@@ -224,6 +224,21 @@ func (m *Master) restoreBase(backupRepo string) (*Policy, Position, error) {
 		return nil, Position{}, fmt.Errorf("%w: the remote policy is not newer than the backup", crypto.ErrVerify)
 	}
 	return newPolicy, newPosition, nil
+}
+
+func (m *Master) newerRestoreBase(backup, remote string) (bool, error) {
+	backupContainsRemote, err := m.repo.IsAncestor(remote, backup)
+	if err != nil || backupContainsRemote {
+		return false, err
+	}
+	remoteContainsBackup, err := m.repo.IsAncestor(backup, remote)
+	if err != nil {
+		return false, err
+	}
+	if !remoteContainsBackup {
+		return false, ErrConflict
+	}
+	return true, nil
 }
 
 // discardRepo removes the clone that a failed setup created.

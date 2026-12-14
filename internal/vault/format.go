@@ -220,11 +220,15 @@ func CheckPath(path string) error {
 
 // CheckName reports whether name is valid for a field, group or device.
 func CheckName(name string) error {
-	if name == "" || len(name) > maxNameBytes || !utf8.ValidString(name) ||
-		!norm.NFC.IsNormalString(name) || hasControl(name) {
+	if !validName(name) {
 		return invalid("a name is empty, too long or contains invalid characters")
 	}
 	return nil
+}
+
+func validName(name string) bool {
+	return name != "" && len(name) <= maxNameBytes && utf8.ValidString(name) &&
+		norm.NFC.IsNormalString(name) && !hasControl(name)
 }
 
 func checkID(id string) error {
@@ -359,24 +363,29 @@ func checkMembership(groups unique, ids []string) error {
 func (p *Policy) checkDevices(groups unique) error {
 	ids, names, keys := unique{}, unique{}, unique{}
 	for _, d := range p.Devices {
-		if err := errors.Join(checkID(d.ID), CheckName(d.Name), ids.add(d.ID, "device ID"),
-			checkMembership(groups, d.Groups), keys.addKeys(d.CK, d.SK)); err != nil {
+		if err := checkDevice(d, groups, ids, names, keys); err != nil {
 			return err
-		}
-		switch d.Status {
-		case statusActive:
-			if err := names.add(d.Name, "device name"); err != nil {
-				return err
-			}
-		case statusRevoked:
-		default:
-			return invalid("unknown device status")
 		}
 	}
 	if master := p.device(p.MasterID); master == nil || !master.IsActive() {
 		return invalid("the master device is missing")
 	}
 	return nil
+}
+
+func checkDevice(d Device, groups, ids, names, keys unique) error {
+	if err := errors.Join(checkID(d.ID), CheckName(d.Name), ids.add(d.ID, "device ID"),
+		checkMembership(groups, d.Groups), keys.addKeys(d.CK, d.SK)); err != nil {
+		return err
+	}
+	switch d.Status {
+	case statusActive:
+		return names.add(d.Name, "device name")
+	case statusRevoked:
+		return nil
+	default:
+		return invalid("unknown device status")
+	}
 }
 
 // addKeys checks public keys and adds their fingerprints.
