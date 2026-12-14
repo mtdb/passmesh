@@ -73,6 +73,8 @@ func TestArguments(t *testing.T) {
 		{}, {"nothing"}, {"show"}, {"show", "a", "b", "c"}, {"ls", "--unknown"}, {"ls", "--json=x"},
 		{"init", "--name"}, {"init", "--name", "a", "--name", "b", "/x"}, {"init", "https://example.org/x.git"},
 		{"init", "--oProxyCommand=x:y"}, {"init", "--", "-oProxyCommand=x:y"},
+		{"init", "--reader", "--restore", "x", "/x"}, {"init", "--restore", "x", "--name", "a", "/x"},
+		{"init", "--generation", "1", "/x"},
 		{"init", "--reader", "--backup", "x", "/x"}, {"join", "1234"}, {"completion", "tcsh"},
 	} {
 		if _, code := m.runWith("", nil, args...); code != exitUsage {

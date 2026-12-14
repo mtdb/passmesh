@@ -79,6 +79,10 @@ func checkInit(c *call, url string) error {
 	} else if err := git.CheckURL(url); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)
 	}
+	return checkInitOptions(c)
+}
+
+func checkInitOptions(c *call) error {
 	if mutuallyExclusive(c, "reader", "restore", "backup") {
 		return fmt.Errorf("%w: use only one of --reader, --restore and --backup", errUsage)
 	}
@@ -139,8 +143,12 @@ func (a *app) setupSSH(url, access string) error {
 	return err
 }
 
-// waitForKey pauses until the user has registered the SSH key.
-func (a *app) waitForKey(url string) error {
+// setupWriteAccess creates the master's repository credential and pauses until
+// the user has registered it.
+func (a *app) setupWriteAccess(url string) error {
+	if err := a.setupSSH(url, "with write access"); err != nil {
+		return err
+	}
 	if !needsSSH(url) || a.noPrompt {
 		return nil
 	}
@@ -162,16 +170,24 @@ func (a *app) storeCK(ck *crypto.PrivateKey, skPassphrase []byte) (vault.CKRef, 
 	}
 	ref.Store = vault.CKInFile
 	a.note("This machine has no Secret Service, so the catalog key needs its own passphrase.")
+	passphrase, err := a.newCKPassphrase(skPassphrase)
+	if err != nil {
+		return ref, err
+	}
+	return ref, writeLocked(a.dirs.vault().CK(), ck, passphrase)
+}
+
+// newCKPassphrase asks until the passphrase differs from skPassphrase.
+func (a *app) newCKPassphrase(skPassphrase []byte) ([]byte, error) {
 	for {
 		passphrase, err := a.newPassphrase("catalog key")
 		if err != nil {
-			return ref, err
+			return nil, err
 		}
-		if string(passphrase) == string(skPassphrase) {
-			a.note("It must differ from the passphrase of the secret key.")
-			continue
+		if string(passphrase) != string(skPassphrase) {
+			return passphrase, nil
 		}
-		return ref, writeLocked(a.dirs.vault().CK(), ck, passphrase)
+		a.note("It must differ from the passphrase of the secret key.")
 	}
 }
 
@@ -275,10 +291,7 @@ func (a *app) join(c *call) error {
 }
 
 func (a *app) initMaster(c *call, url, name string) error {
-	if err := a.setupSSH(url, "with write access"); err != nil {
-		return err
-	}
-	if err := a.waitForKey(url); err != nil {
+	if err := a.setupWriteAccess(url); err != nil {
 		return err
 	}
 	ck, sk, ref, err := a.createKeys()
@@ -370,10 +383,7 @@ func (a *app) remoteAdd(c *call) error {
 		if !m.State.Local && cfg.URL != "" {
 			return errors.New("the vault already has a remote; to change its address, edit \"url\" in config.json")
 		}
-		if err := a.setupSSH(url, "with write access"); err != nil {
-			return err
-		}
-		if err := a.waitForKey(url); err != nil {
+		if err := a.setupWriteAccess(url); err != nil {
 			return err
 		}
 		if err := m.Attach(url); err != nil {
@@ -398,22 +408,29 @@ func expandHome(path string) string {
 	return path
 }
 
+// backupSource is what a backup directory provides to restore a master.
+type backupSource struct {
+	lockedSK []byte
+	repo     string // absolute path of the encrypted repository
+}
+
+func openBackup(dir string) (backupSource, error) {
+	locked, err := os.ReadFile(filepath.Join(dir, vault.BackupKey))
+	if err != nil {
+		return backupSource{}, err
+	}
+	repo, err := filepath.Abs(filepath.Join(dir, vault.BackupRepo))
+	return backupSource{lockedSK: locked, repo: repo}, err
+}
+
 // restore rebuilds the master from a backup. See "Backup and recovery" in
 // docs/linux-cli.md.
 func (a *app) restore(c *call, url string) error {
-	backup := c.value("restore")
-	locked, err := os.ReadFile(filepath.Join(backup, vault.BackupKey))
+	backup, err := openBackup(c.value("restore"))
 	if err != nil {
 		return err
 	}
-	backupRepo, err := filepath.Abs(filepath.Join(backup, vault.BackupRepo))
-	if err != nil {
-		return err
-	}
-	if err := a.setupSSH(url, "with write access"); err != nil {
-		return err
-	}
-	if err := a.waitForKey(url); err != nil {
+	if err := a.setupWriteAccess(url); err != nil {
 		return err
 	}
 	generation, err := a.askGeneration(c)
@@ -425,12 +442,12 @@ func (a *app) restore(c *call, url string) error {
 		return err
 	}
 	defer clear(passphrase)
-	sk, err := crypto.Unlock(locked, passphrase)
+	sk, err := crypto.Unlock(backup.lockedSK, passphrase)
 	if err != nil {
 		return err
 	}
 	defer sk.Wipe()
-	m, err := a.rebuild(url, backupRepo, locked, sk, passphrase, generation)
+	m, err := a.rebuild(url, backup, sk, passphrase, generation)
 	if err != nil {
 		return err
 	}
@@ -459,7 +476,7 @@ func (a *app) askGeneration(c *call) (int64, error) {
 }
 
 // rebuild stores the restored SK and a new CK, and prepares the next version.
-func (a *app) rebuild(url, backupRepo string, locked []byte, sk *crypto.PrivateKey, passphrase []byte, generation int64) (*vault.Master, error) {
+func (a *app) rebuild(url string, backup backupSource, sk *crypto.PrivateKey, passphrase []byte, generation int64) (*vault.Master, error) {
 	ck, err := crypto.Generate()
 	if err != nil {
 		return nil, err
@@ -469,13 +486,13 @@ func (a *app) rebuild(url, backupRepo string, locked []byte, sk *crypto.PrivateK
 	if err != nil {
 		return nil, err
 	}
-	if err := keys.WriteFile(a.dirs.vault().SK(), locked); err != nil {
+	if err := keys.WriteFile(a.dirs.vault().SK(), backup.lockedSK); err != nil {
 		return nil, err
 	}
 	if err := a.writeConfig(newConfig(url)); err != nil {
 		return nil, a.abandonSetup(err)
 	}
-	m, err := vault.RestoreVault(a.dirs.vault(), url, backupRepo, ref, ck, sk, generation, a.noPrompt)
+	m, err := vault.RestoreVault(a.dirs.vault(), url, backup.repo, ref, ck, sk, generation, a.noPrompt)
 	if err != nil {
 		return nil, a.abandonSetup(err)
 	}

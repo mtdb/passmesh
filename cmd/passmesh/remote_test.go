@@ -115,3 +115,11 @@ func TestInitWithoutURL(t *testing.T) {
 	m.ok("init", "--backup", "backup")
 	equal(t, "history", gitRun(t, "-C", remote, "rev-list", "--count", "main"), "1")
 }
+
+func TestCatalogKeyNeedsOwnPassphrase(t *testing.T) {
+	m := newMachine(t)
+	m.secrets.unavailable = true
+	m.okWith("", []string{masterPass, masterPass, masterPass, masterPass, "ck", "ck"}, "init", "--backup", "backup")
+	contains(t, "refusal", m.stderr, "It must differ from the passphrase of the secret key.")
+	m.okWith("", []string{"ck"}, "ls")
+}
