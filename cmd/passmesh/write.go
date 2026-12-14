@@ -298,6 +298,22 @@ func withPassword(fields []vault.Field, password string) []vault.Field {
 	return append([]vault.Field{field}, fields...)
 }
 
+// setPassword creates an entry, or asks before it replaces the password of an
+// existing one and keeps its other fields.
+func (a *app) setPassword(edit *vault.Edit, path, password string, force bool) error {
+	var fields []vault.Field
+	if edit.Policy().FindEntry(path) != nil {
+		if err := a.require("The entry already exists. Replace its password?", force); err != nil {
+			return err
+		}
+		var err error
+		if fields, err = edit.Fields(path); err != nil {
+			return err
+		}
+	}
+	return edit.SetFields(path, withPassword(fields, password))
+}
+
 func (a *app) generate(c *call) error {
 	path, err := newPath(c.args[0])
 	if err != nil {
@@ -316,17 +332,7 @@ func (a *app) generate(c *call) error {
 		return err
 	}
 	err = a.change(showAccess, func(edit *vault.Edit) error {
-		var fields []vault.Field
-		if edit.Policy().FindEntry(path) != nil {
-			if err := a.require("The entry already exists. Replace its password?", c.has("force")); err != nil {
-				return err
-			}
-			var err error
-			if fields, err = edit.Fields(path); err != nil {
-				return err
-			}
-		}
-		return edit.SetFields(path, withPassword(fields, password))
+		return a.setPassword(edit, path, password, c.has("force"))
 	})
 	if err != nil {
 		return err

@@ -3,6 +3,7 @@ package crypto
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
@@ -201,6 +202,22 @@ func foreignKey(t *testing.T, p *profile.Custom) string {
 	return armored
 }
 
+// withSubkeys returns an armored copy of key that repeats its subkey n times.
+func withSubkeys(t *testing.T, key *PublicKey, n int) string {
+	t.Helper()
+	changed, err := key.key.Copy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity := changed.GetEntity()
+	entity.Subkeys = slices.Repeat(entity.Subkeys, n)
+	armored, err := changed.GetArmoredPublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return armored
+}
+
 func TestParsePublic(t *testing.T) {
 	key, public := newKey(t)
 	armored, err := public.Armor()
@@ -216,6 +233,7 @@ func TestParsePublic(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"private": private, "garbage": "not a key", "empty": "",
+		"no subkey": withSubkeys(t, public, 0), "two subkeys": withSubkeys(t, public, 2),
 		"v6": foreignKey(t, profile.RFC9580()), "rsa": foreignKey(t, profile.RFC4880()),
 	} {
 		if _, err := ParsePublic(text); err == nil {

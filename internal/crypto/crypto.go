@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 	pgp "github.com/ProtonMail/gopenpgp/v3/crypto"
 )
 
@@ -109,25 +111,34 @@ func ParsePublic(armored string) (*PublicKey, error) {
 	if err != nil {
 		return nil, errors.New("cannot read the public key")
 	}
-	entity := key.GetEntity()
-	if key.IsPrivate() {
+	if hasPrivatePart(key) {
 		return nil, errors.New("expected a public key, found a private key")
 	}
-	for _, subkey := range entity.Subkeys {
-		if subkey.PrivateKey != nil {
-			return nil, errors.New("expected a public key, found a private key")
-		}
-	}
-	if key.GetVersion() != 4 || !isEd25519(entity.PrimaryKey) {
-		return nil, errors.New("the public key is not an OpenPGP v4 Ed25519 key")
-	}
-	if len(entity.Subkeys) != 1 || !isX25519(entity.Subkeys[0].PublicKey) {
-		return nil, errors.New("the public key must have exactly one X25519 encryption subkey")
-	}
-	if !key.CanEncrypt(futureLimit()) {
-		return nil, errors.New("the public key cannot be used for encryption")
+	if err := checkProfile(key); err != nil {
+		return nil, err
 	}
 	return &PublicKey{key}, nil
+}
+
+// hasPrivatePart reports whether the primary key or a subkey is private.
+func hasPrivatePart(key *pgp.Key) bool {
+	return key.IsPrivate() || slices.ContainsFunc(key.GetEntity().Subkeys,
+		func(subkey openpgp.Subkey) bool { return subkey.PrivateKey != nil })
+}
+
+// checkProfile checks the version, algorithms and validity of a public key.
+func checkProfile(key *pgp.Key) error {
+	entity := key.GetEntity()
+	if key.GetVersion() != 4 || !isEd25519(entity.PrimaryKey) {
+		return errors.New("the public key is not an OpenPGP v4 Ed25519 key")
+	}
+	if len(entity.Subkeys) != 1 || !isX25519(entity.Subkeys[0].PublicKey) {
+		return errors.New("the public key must have exactly one X25519 encryption subkey")
+	}
+	if !key.CanEncrypt(futureLimit()) {
+		return errors.New("the public key cannot be used for encryption")
+	}
+	return nil
 }
 
 func isEd25519(key *packet.PublicKey) bool {
