@@ -5,8 +5,14 @@ DESTDIR ?=
 
 .PHONY: build test install
 
+# A static, reproducible binary and its completion files.
 build:
-	./scripts/build.sh
+	mkdir -p dist/completions
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o dist/passmesh ./cmd/passmesh
+	dist/passmesh completion bash >dist/completions/passmesh
+	dist/passmesh completion zsh >dist/completions/_passmesh
+	dist/passmesh completion fish >dist/completions/passmesh.fish
+	cd dist && sha256sum passmesh
 
 test:
 	./scripts/quality.sh --fast
