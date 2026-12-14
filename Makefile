@@ -3,7 +3,7 @@
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 
-.PHONY: build test install
+.PHONY: build test install setup-zsh
 
 # A static, reproducible binary and its completion files.
 build:
@@ -24,5 +24,8 @@ install:
 	install -Dm644 dist/completions/passmesh '$(DESTDIR)$(PREFIX)/share/bash-completion/completions/passmesh'
 	install -Dm644 dist/completions/_passmesh '$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_passmesh'
 	install -Dm644 dist/completions/passmesh.fish '$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/passmesh.fish'
-	@echo 'zsh completes passmesh only if this line comes before "compinit" in ~/.zshrc:'
-	@echo '  fpath=("$(PREFIX)/share/zsh/site-functions" $$fpath)'
+	@echo 'For completion in zsh, run "make setup-zsh" once, without sudo.'
+
+# Separate from install, which must not change files in the home directory.
+setup-zsh:
+	./scripts/setup-zsh.sh '$(PREFIX)/share/zsh/site-functions'

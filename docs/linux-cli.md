@@ -124,7 +124,7 @@ passmesh dev/github <TAB>       username
 
 For the first word, entries are searched anywhere only if no command matches either.
 
-zsh loads the installed completion only if its directory is in `fpath` before `compinit` runs. For the default `PREFIX`, add this line to `~/.zshrc` before `compinit`:
+zsh loads the installed completion only if its directory is in `fpath` before `compinit` runs. Run `make setup-zsh` once, with the same `PREFIX` as `make install`, to add it at the top of `~/.zshrc`. `make install` never changes that file. For the default `PREFIX`, the line is:
 
 ```sh
 fpath=("$HOME/.local/share/zsh/site-functions" $fpath)

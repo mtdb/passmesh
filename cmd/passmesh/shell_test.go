@@ -279,3 +279,59 @@ func readIdentity(t *testing.T, m *machine) map[string]string {
 	}
 	return map[string]string{"passmesh:sk:": client.Identity.DeviceID, "passmesh:ck:": client.Identity.CK.Name}
 }
+
+// "make setup-zsh" makes a new zsh load the completion, and keeps .zshrc.
+func TestSetupZsh(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not installed")
+	}
+	script, err := filepath.Abs("../../scripts/setup-zsh.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	functions := filepath.Join(home, "my files", "site-functions")
+	run := func(name string, args ...string) (string, error) {
+		cmd := exec.Command(name, args...)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TERM=xterm"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(script, functions); err == nil {
+		t.Errorf("succeeded without an installed completion: %s", out)
+	}
+	if err := os.MkdirAll(functions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	completion, err := completionScripts.ReadFile("completions/passmesh.zsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = "autoload -Uz compinit\ncompinit -u\n"
+	dotfile, zshrc := filepath.Join(home, "dotfile"), filepath.Join(home, ".zshrc")
+	for path, data := range map[string][]byte{filepath.Join(functions, "_passmesh"): completion, dotfile: []byte(old)} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(dotfile, zshrc); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second run changes nothing
+		if out, err := run(script, functions); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	data, err := os.ReadFile(dotfile) // the link was followed, not replaced
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, ".zshrc", string(data), "# Completion for passmesh. Must come before compinit.\n"+
+		"fpath=(\"$HOME/my files/site-functions\" $fpath)\n\n"+old)
+	out, err := run(zsh, "-ic", "print -r -- \"<${_comps[passmesh]}>\"")
+	if err != nil {
+		t.Error(err)
+	}
+	contains(t, "completion in a new shell", out, "<_passmesh>")
+}
