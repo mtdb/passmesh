@@ -6,7 +6,7 @@ zmodload -i zsh/complist
 _passmesh_set_folder_colors() {
     local -a colors
     zstyle -a ':completion:*:default' list-colors colors || colors=()
-    colors+=('=(passmesh-folders)*/=34')
+    colors+=('(passmesh-folders)=*/=34')
     zstyle ':completion:*:default' list-colors "${colors[@]}"
 }
 _passmesh_set_folder_colors

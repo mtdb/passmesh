@@ -361,11 +361,12 @@ func TestSetupZsh(t *testing.T) {
 	}
 	equal(t, ".zshrc", string(data), "# Completion for passmesh. Must come before compinit.\n"+
 		"fpath=(\"$HOME/my files/site-functions\" $fpath)\n\n"+old)
-	out, err := runIn(home, zsh, "-ic", "print -r -- \"<${_comps[passmesh]}>\"")
+	out, err := runIn(home, zsh, "-ic", "source \"$HOME/my files/site-functions/_passmesh\"; print -r -- \"<${_comps[passmesh]}>\"; zstyle -L ':completion:*:default' list-colors")
 	if err != nil {
 		t.Error(err)
 	}
 	contains(t, "completion in a new shell", out, "<_passmesh>")
+	contains(t, "folder completion color", out, "'(passmesh-folders)=*/=34'")
 }
 
 func TestSetupZshNeedsInstalledCompletion(t *testing.T) {
