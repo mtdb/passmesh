@@ -262,9 +262,11 @@ func (a *app) cacheClear(*call) error {
 
 // statusReport is the JSON form of "status". Times are in UTC.
 type statusReport struct {
-	Role       vault.Role `json:"role"`
-	Device     string     `json:"device"`
-	Generation int64      `json:"generation"`
+	Role   vault.Role `json:"role"`
+	Device string     `json:"device"`
+	// Location is the local Git repository: the master's clone or a reader's cache.
+	Location   string `json:"location"`
+	Generation int64  `json:"generation"`
 	// Local is true if the vault has no remote.
 	Local      bool       `json:"local"`
 	LastSync   *time.Time `json:"last_sync"`
@@ -282,7 +284,7 @@ func (a *app) status(c *call) error {
 	}
 	isMaster := client.Identity.Role == vault.RoleMaster
 	r := statusReport{
-		Role: client.Identity.Role, Device: client.Identity.Name,
+		Role: client.Identity.Role, Device: client.Identity.Name, Location: client.RepoDir(),
 		Generation: client.State.Accepted.Generation, SecretKey: "locked",
 		Local: client.State.Local,
 	}
@@ -346,15 +348,20 @@ func (a *app) printStatus(r statusReport) {
 	if r.Local {
 		lastSync = "never; the vault has no remote"
 	}
+	cacheSize := ""
+	if r.Role != vault.RoleMaster { // the master has no cache
+		cacheSize = fmt.Sprintf("%d KiB", (r.CacheBytes+1023)/1024)
+	}
 	for _, row := range [][2]string{
 		{"Device", fmt.Sprintf("%s (%s)", r.Device, r.Role)},
+		{"Location", r.Location},
 		{"Generation", fmt.Sprint(r.Generation)},
 		{"Last sync", lastSync},
 		{"Vault", r.Vault},
 		{"Names file", r.Names},
 		{"Catalog key", r.CatalogKey},
 		{"Secret key", r.SecretKey},
-		{"Cache size", fmt.Sprintf("%d KiB", (r.CacheBytes+1023)/1024)},
+		{"Cache size", cacheSize},
 	} {
 		if row[1] != "" {
 			fmt.Fprintf(a.out, "%-12s %s\n", row[0]+":", row[1])

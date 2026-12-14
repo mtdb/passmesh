@@ -131,7 +131,7 @@ func Load(dirs Dirs) (*Client, error) {
 	if err := readJSON(dirs.state(), &c.State); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	c.repo = &git.Repo{Dir: c.repoDir()}
+	c.repo = &git.Repo{Dir: c.RepoDir()}
 	c.SetNetwork(false, false)
 	return c, nil
 }
@@ -151,9 +151,9 @@ func readIdentity(dirs Dirs) (*Identity, error) {
 	return &identity, nil
 }
 
-// repoDir returns this device's local repository: the master's own clone or
+// RepoDir returns this device's local repository: the master's own clone or
 // the reader's cache.
-func (c *Client) repoDir() string {
+func (c *Client) RepoDir() string {
 	if c.Identity.Role == RoleReader {
 		return c.Dirs.readerRepo()
 	}

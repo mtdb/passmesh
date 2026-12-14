@@ -35,7 +35,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `show <path> [field]` | Print one field, `password` by default. `--all` prints every field and `-c` copies to the clipboard. | yes |
 | `meta <path> <field>` | Print one field, such as `username`. `-c` copies it to the clipboard. | yes |
 | `sync` | Fetch and verify the latest catalog | no |
-| `status` | Show the generation, last sync, lock state, cache size and any verification problem | no |
+| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
 

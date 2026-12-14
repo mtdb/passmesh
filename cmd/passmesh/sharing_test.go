@@ -178,6 +178,26 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
+func TestStatusLocation(t *testing.T) {
+	remote, master, fingerprint := newVault(t)
+	master.ok("group", "add", "work")
+	reader := enroll(t, remote, master, fingerprint, "laptop", "work")
+
+	clone := filepath.Join(master.dirs.data, "vault.git")
+	out := master.ok("status")
+	contains(t, "master", out, "Location:    "+clone+"\n")
+	contains(t, "master", master.ok("status", "--json"), `"location": "`+clone+`"`)
+	if strings.Contains(out, "Cache size") {
+		t.Errorf("the master has no cache, but status shows its size:\n%s", out)
+	}
+
+	cache := filepath.Join(reader.dirs.cache, "vault.git")
+	out = reader.ok("status")
+	contains(t, "reader", out, "Location:    "+cache+"\n")
+	contains(t, "reader", out, "Cache size:")
+	contains(t, "reader", reader.ok("status", "--json"), `"location": "`+cache+`"`)
+}
+
 // Test 10: reading one entry does not download the others.
 func TestLazyReads(t *testing.T) {
 	remote, master, fingerprint := newVault(t)
