@@ -389,6 +389,37 @@ func TestNamesFile(t *testing.T) {
 	}
 }
 
+// Load rejects a device file it cannot trust and reports a device without one.
+func TestLoadChecksIdentityAndState(t *testing.T) {
+	for name, data := range map[string]string{
+		"unknown schema": `{"schema": 2, "role": "reader"}`,
+		"unknown role":   `{"schema": 1, "role": "writer"}`,
+		"malformed":      `{`,
+	} {
+		dirs := testDirs(t)
+		check(t, os.MkdirAll(dirs.Data, 0o700))
+		check(t, os.WriteFile(dirs.identity(), []byte(data), 0o600))
+		if _, err := Load(dirs); err == nil {
+			t.Errorf("%s: Load succeeded", name)
+		}
+	}
+	dirs := testDirs(t)
+	if _, err := Load(dirs); !errors.Is(err, ErrNotSetUp) {
+		t.Errorf("without device.json: %v", err)
+	}
+	check(t, os.MkdirAll(dirs.Data, 0o700))
+	check(t, os.WriteFile(dirs.identity(), []byte(`{"schema": 1, "role": "master"}`), 0o600))
+	check(t, os.WriteFile(dirs.state(), []byte(`{`), 0o600))
+	if _, err := Load(dirs); err == nil {
+		t.Error("a malformed state.json was accepted")
+	}
+	check(t, os.Remove(dirs.state()))
+	c, err := Load(dirs)
+	if err != nil || c.Identity.Role != RoleMaster || c.State != (State{}) {
+		t.Fatalf("Load = %+v, %v", c, err)
+	}
+}
+
 // A reader's client must have no way to publish.
 func TestReaderIsNotMaster(t *testing.T) {
 	v := newTestVault(t)

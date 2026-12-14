@@ -41,6 +41,39 @@ func TestSSHArguments(t *testing.T) {
 	}
 }
 
+// A new repository is quiet, remembers its remote and, when partial, filters
+// blobs.
+func TestInitSettings(t *testing.T) {
+	dir := t.TempDir()
+	r := &Repo{Dir: filepath.Join(dir, "repo.git"), Offline: true}
+	if err := r.Init("ssh://git@example.org/vault.git", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][2]string{
+		{"gc.auto", "0"},
+		{"maintenance.auto", "false"},
+		{"remote.origin.url", "ssh://git@example.org/vault.git"},
+		{"core.repositoryformatversion", "1"},
+		{"extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"},
+		{"remote.origin.partialclonefilter", "blob:none"},
+	} {
+		out, err := r.run(nil, "config", "--local", "--get", want[0])
+		if err != nil || strings.TrimSpace(string(out)) != want[1] {
+			t.Errorf("%s = %q, %v; want %q", want[0], out, err, want[1])
+		}
+	}
+	full := &Repo{Dir: filepath.Join(dir, "full.git"), Offline: true}
+	if err := full.Init("", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"remote.origin.url", "remote.origin.promisor", "extensions.partialClone"} {
+		if _, err := full.run(nil, "config", "--local", "--get", key); err == nil {
+			t.Errorf("a complete repository has %s", key)
+		}
+	}
+}
+
 func TestCommitAndRead(t *testing.T) {
 	r := &Repo{Dir: filepath.Join(t.TempDir(), "repo.git"), Offline: true}
 	if err := r.Init("/nonexistent", false); err != nil {

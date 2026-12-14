@@ -35,6 +35,8 @@ var (
 	ErrMissing = errors.New("file not found in the repository")
 	// ErrTooLarge reports a file above the caller's limit.
 	ErrTooLarge = errors.New("the repository file is too large")
+	// errNotRegular reports content that is not a regular file.
+	errNotRegular = errors.New("the repository contains something other than regular files")
 )
 
 // Repo is a bare local repository with at most one remote.
@@ -79,30 +81,46 @@ func (r *Repo) Init(url string, partial bool) error {
 			return err
 		}
 	}
+	if err := r.create(); err != nil {
+		return err
+	}
+	return r.configure(url, partial)
+}
+
+// create makes an empty bare repository at r.Dir.
+func (r *Repo) create() error {
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
-	if _, err := r.run(nil, "init", "--quiet", "--bare", "--template=", "--initial-branch=main"); err != nil {
-		return err
-	}
-	settings := [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}
-	if url != "" {
-		settings = append(settings, [2]string{"remote.origin.url", url})
-	}
-	if partial {
-		settings = append(settings, [][2]string{
-			{"core.repositoryformatversion", "1"},
-			{"extensions.partialClone", remote},
-			{"remote.origin.promisor", "true"},
-			{"remote.origin.partialclonefilter", "blob:none"},
-		}...)
-	}
-	for _, s := range settings {
+	_, err := r.run(nil, "init", "--quiet", "--bare", "--template=", "--initial-branch=main")
+	return err
+}
+
+// configure writes the local settings of a new repository.
+func (r *Repo) configure(url string, partial bool) error {
+	for _, s := range newRepoSettings(url, partial) {
 		if _, err := r.run(nil, "config", "--local", s[0], s[1]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// newRepoSettings returns the local settings of a new repository.
+func newRepoSettings(url string, partial bool) [][2]string {
+	settings := [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}
+	if url != "" {
+		settings = append(settings, [2]string{"remote.origin.url", url})
+	}
+	if !partial {
+		return settings
+	}
+	return append(settings, [][2]string{
+		{"core.repositoryformatversion", "1"},
+		{"extensions.partialClone", remote},
+		{"remote.origin.promisor", "true"},
+		{"remote.origin.partialclonefilter", "blob:none"},
+	}...)
 }
 
 // SetURL changes the address of the remote.
@@ -190,14 +208,26 @@ func (r *Repo) List(commit string) ([]File, error) {
 		if line == "" {
 			continue
 		}
-		meta, path, _ := strings.Cut(line, "\t")
-		fields := strings.Fields(meta)
-		if len(fields) != 3 || fields[0] != "100644" || fields[1] != "blob" {
-			return nil, errors.New("the repository contains something other than regular files")
+		file, err := parseFile(line)
+		if err != nil {
+			return nil, err
 		}
-		files = append(files, File{Path: path, OID: fields[2]})
+		files = append(files, file)
 	}
 	return files, nil
+}
+
+// parseFile reads one line of "ls-tree -r -z". A path never holds a tab.
+func parseFile(line string) (File, error) {
+	meta, path, ok := strings.Cut(line, "\t")
+	fields := strings.Fields(meta)
+	if !ok || len(fields) != 3 {
+		return File{}, errNotRegular
+	}
+	if fields[0] != "100644" || fields[1] != "blob" {
+		return File{}, errNotRegular
+	}
+	return File{Path: path, OID: fields[2]}, nil
 }
 
 // Read returns one file of commit. In a partial repository it downloads the
@@ -272,30 +302,39 @@ func (r *Repo) readObjects(names []string, limit int, use func(i int, data []byt
 	}()
 	in := bufio.NewReader(stdout)
 	for i := range names {
-		header, err := in.ReadString('\n')
-		if err != nil {
-			return fmt.Errorf("read git objects: %w", err)
-		}
-		fields := strings.Fields(header)
-		if len(fields) != 3 || fields[1] != "blob" {
-			return ErrMissing
-		}
-		size, err := strconv.Atoi(fields[2])
+		data, err := readObject(in, limit)
 		if err != nil {
 			return err
 		}
-		if size > limit {
-			return ErrTooLarge
-		}
-		data := make([]byte, size+1)
-		if _, err := io.ReadFull(in, data); err != nil {
-			return err
-		}
-		if err := use(i, data[:size]); err != nil {
+		if err := use(i, data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// readObject reads one blob from the output of "cat-file --batch".
+func readObject(in *bufio.Reader, limit int) ([]byte, error) {
+	header, err := in.ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("read git objects: %w", err)
+	}
+	fields := strings.Fields(header)
+	if len(fields) != 3 || fields[1] != "blob" {
+		return nil, ErrMissing
+	}
+	size, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return nil, err
+	}
+	if size > limit {
+		return nil, ErrTooLarge
+	}
+	data := make([]byte, size+1)
+	if _, err := io.ReadFull(in, data); err != nil {
+		return nil, err
+	}
+	return data[:size], nil
 }
 
 // Commit creates a commit on top of parent, which is empty for the first one.
