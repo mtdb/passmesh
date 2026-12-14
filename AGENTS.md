@@ -11,6 +11,7 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 - Do not silence errors, disable checks or skip tests without a documented reason.
 - Ask before adding a dependency. Prefer the Go standard library.
 - Do not bypass hooks with `--no-verify`.
+- Do not add `Co-Authored-By` or other attribution lines to commits.
 
 ## Quality checks
 
