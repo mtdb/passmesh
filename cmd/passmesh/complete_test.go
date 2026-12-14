@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,76 +40,80 @@ func completionVault(t *testing.T) (master, reader *machine) {
 	return master, reader
 }
 
+// masterCompletions are the candidates that completionVault's master offers for
+// the last word.
+var masterCompletions = []struct {
+	words []string
+	want  string
+}{
+	{[]string{"show", ""}, "dev|dev/|home/|my bank/"},
+	{[]string{"show", "de"}, "dev|dev/"},
+	{[]string{"show", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
+	{[]string{"show", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"show", "github"}, "dev/github"}, // a single match anywhere
+	{[]string{"show", "git"}, ""},              // several matches
+	{[]string{"show", "nothing"}, ""},
+	{[]string{"show", "dev/github", ""}, "password|username"},
+	{[]string{"show", "-c", "dev/github", "u"}, "username"},
+	{[]string{"show", "dev/github", "username", ""}, ""},
+	{[]string{"show", "--"}, "--all|--clip|--help|--json|--no-prompt"},
+	{[]string{"show", "--", "de"}, "dev|dev/"},
+	{[]string{"--no-prompt", "show", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"fields", "home/"}, "home/wifi"},
+	{[]string{"edit", "wifi"}, "home/wifi"},
+	{[]string{"rm", "my"}, "my bank/"},
+	{[]string{"ls", ""}, "dev/|home/|my bank/"},
+	{[]string{"ls", "dev/"}, "dev/aws/"},
+	{[]string{"ls", "aws"}, "dev/aws/"},
+	{[]string{"insert", "dev/"}, "dev/aws/"},
+	{[]string{"insert", "github"}, ""},
+	{[]string{"insert", "x", "--group", ""}, "home|my group|work"},
+	{[]string{"insert", "x", "--group=w"}, "--group=work"},
+	{[]string{"insert", "x", "--group", "work", "--group", ""}, "home|my group"},
+	{[]string{"show", "--unknown", "dev/gitl"}, "dev/gitlab"}, // mistakes are skipped
+	{[]string{"show", "--all=x", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"share", "missing", "--group", ""}, ""},
+	{[]string{"unshare", "--group", ""}, ""},
+	{[]string{"generate", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
+	{[]string{"generate", "x", ""}, ""},
+	{[]string{"mv", "dev/gith"}, "dev/github"},
+	{[]string{"mv", "dev/github", "h"}, "home/"},
+	{[]string{"share", "dev/github", "--group", ""}, "home|my group"},
+	{[]string{"unshare", "dev/github", "--group", ""}, "work"},
+	{[]string{"unshare", "home/wifi", "--group", ""}, ""},
+	{[]string{"group", ""}, "add|ls|rm"},
+	{[]string{"group", "rm", ""}, "home|my group|work"},
+	{[]string{"group", "add", ""}, ""},
+	{[]string{"device", "add", ""}, "FILES"},
+	{[]string{"device", "add", "x", "--group", "m"}, "my group"},
+	{[]string{"device", "set-groups", ""}, "work laptop"},
+	{[]string{"device", "set-groups", "work laptop", "home", ""}, "my group|work"},
+	{[]string{"device", "revoke", "w"}, "work laptop"},
+	{[]string{"completion", ""}, "bash|fish|zsh"},
+	{[]string{"cache", ""}, "clear"},
+	{[]string{"s"}, "share|show|status|sync"},
+	{[]string{"join", ""}, ""},
+	{[]string{"j"}, ""},
+	{[]string{"unknown", ""}, ""},
+	{[]string{"meta", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"meta", "dev/github", ""}, "username"},
+	{[]string{"meta", "dev/github", "username", ""}, ""},
+	{[]string{"append", "dev/github", ""}, "username"},
+	{[]string{"d"}, "dev|dev/|device"}, // commands and entries
+	{[]string{"dev/"}, "dev/aws/|dev/github|dev/gitlab"},
+	{[]string{"github"}, "dev/github"},
+	{[]string{"dev/github", ""}, "username"},
+	{[]string{"dev/github", "username", ""}, ""},
+	{[]string{"-c", "dev/github", ""}, "username"},
+	{[]string{"--no-prompt", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"my bank/main account", "u"}, "username"},
+	{[]string{"help", ""}, ""},
+}
+
 // Test 14, for the choice of candidates.
 func TestCompletion(t *testing.T) {
 	master, reader := completionVault(t)
-	for _, c := range []struct {
-		words []string
-		want  string
-	}{
-		{[]string{"show", ""}, "dev|dev/|home/|my bank/"},
-		{[]string{"show", "de"}, "dev|dev/"},
-		{[]string{"show", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
-		{[]string{"show", "dev/gitl"}, "dev/gitlab"},
-		{[]string{"show", "github"}, "dev/github"}, // a single match anywhere
-		{[]string{"show", "git"}, ""},              // several matches
-		{[]string{"show", "nothing"}, ""},
-		{[]string{"show", "dev/github", ""}, "password|username"},
-		{[]string{"show", "-c", "dev/github", "u"}, "username"},
-		{[]string{"show", "dev/github", "username", ""}, ""},
-		{[]string{"show", "--"}, "--all|--clip|--help|--json|--no-prompt"},
-		{[]string{"show", "--", "de"}, "dev|dev/"},
-		{[]string{"--no-prompt", "show", "dev/gitl"}, "dev/gitlab"},
-		{[]string{"fields", "home/"}, "home/wifi"},
-		{[]string{"edit", "wifi"}, "home/wifi"},
-		{[]string{"rm", "my"}, "my bank/"},
-		{[]string{"ls", ""}, "dev/|home/|my bank/"},
-		{[]string{"ls", "dev/"}, "dev/aws/"},
-		{[]string{"ls", "aws"}, "dev/aws/"},
-		{[]string{"insert", "dev/"}, "dev/aws/"},
-		{[]string{"insert", "github"}, ""},
-		{[]string{"insert", "x", "--group", ""}, "home|my group|work"},
-		{[]string{"insert", "x", "--group=w"}, "--group=work"},
-		{[]string{"insert", "x", "--group", "work", "--group", ""}, "home|my group"},
-		{[]string{"show", "--unknown", "dev/gitl"}, "dev/gitlab"}, // mistakes are skipped
-		{[]string{"show", "--all=x", "dev/gitl"}, "dev/gitlab"},
-		{[]string{"share", "missing", "--group", ""}, ""},
-		{[]string{"unshare", "--group", ""}, ""},
-		{[]string{"generate", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
-		{[]string{"generate", "x", ""}, ""},
-		{[]string{"mv", "dev/gith"}, "dev/github"},
-		{[]string{"mv", "dev/github", "h"}, "home/"},
-		{[]string{"share", "dev/github", "--group", ""}, "home|my group"},
-		{[]string{"unshare", "dev/github", "--group", ""}, "work"},
-		{[]string{"unshare", "home/wifi", "--group", ""}, ""},
-		{[]string{"group", ""}, "add|ls|rm"},
-		{[]string{"group", "rm", ""}, "home|my group|work"},
-		{[]string{"group", "add", ""}, ""},
-		{[]string{"device", "add", ""}, "FILES"},
-		{[]string{"device", "add", "x", "--group", "m"}, "my group"},
-		{[]string{"device", "set-groups", ""}, "work laptop"},
-		{[]string{"device", "set-groups", "work laptop", "home", ""}, "my group|work"},
-		{[]string{"device", "revoke", "w"}, "work laptop"},
-		{[]string{"completion", ""}, "bash|fish|zsh"},
-		{[]string{"cache", ""}, "clear"},
-		{[]string{"s"}, "share|show|status|sync"},
-		{[]string{"join", ""}, ""},
-		{[]string{"j"}, ""},
-		{[]string{"unknown", ""}, ""},
-		{[]string{"meta", "dev/gitl"}, "dev/gitlab"},
-		{[]string{"meta", "dev/github", ""}, "username"},
-		{[]string{"meta", "dev/github", "username", ""}, ""},
-		{[]string{"append", "dev/github", ""}, "username"},
-		{[]string{"d"}, "dev|dev/|device"}, // commands and entries
-		{[]string{"dev/"}, "dev/aws/|dev/github|dev/gitlab"},
-		{[]string{"github"}, "dev/github"},
-		{[]string{"dev/github", ""}, "username"},
-		{[]string{"dev/github", "username", ""}, ""},
-		{[]string{"-c", "dev/github", ""}, "username"},
-		{[]string{"--no-prompt", "dev/gitl"}, "dev/gitlab"},
-		{[]string{"my bank/main account", "u"}, "username"},
-		{[]string{"help", ""}, ""},
-	} {
+	for _, c := range masterCompletions {
 		if got := master.complete(c.words...); got != c.want {
 			t.Errorf("%q offers %q, want %q", c.words, got, c.want)
 		}
@@ -120,82 +125,105 @@ func TestCompletion(t *testing.T) {
 	equal(t, "no vault", newMachine(t).complete("show", ""), "")
 }
 
+// offersNothing checks that completion has no candidates and asks for no key.
+func (m *machine) offersNothing(what string, words ...string) {
+	m.t.Helper()
+	if got := m.complete(words...); got != "" {
+		m.t.Errorf("%s: offers %q", what, got)
+	}
+	if m.secrets.prompted {
+		m.t.Errorf("%s: asked the Secret Service to unlock", what)
+	}
+}
+
 // Test 15: completion offers nothing, prints nothing and never prompts when a
 // key is locked or a file is missing, altered or not signed by the master.
-func TestCompletionWithoutTrustedData(t *testing.T) {
-	master, reader := completionVault(t)
-	nothing := func(what string, m *machine, words ...string) {
-		t.Helper()
-		if got := m.complete(words...); got != "" {
-			t.Errorf("%s: offers %q", what, got)
-		}
-		if m.secrets.prompted {
-			t.Errorf("%s: asked the Secret Service to unlock", what)
-		}
-	}
+func TestCompletionWithLockedKey(t *testing.T) {
+	master, _ := completionVault(t)
 	master.secrets.locked = true
-	nothing("locked CK", master, "show", "")
-	nothing("locked CK", master, "dev/")
-	nothing("locked CK", master, "dev/github", "")
-	nothing("locked CK", master, "meta", "dev/github", "")
-	nothing("locked CK", master, "group", "rm", "")
-	master.secrets.locked = false
+	master.offersNothing("locked CK", "show", "")
+	master.offersNothing("locked CK", "dev/")
+	master.offersNothing("locked CK", "dev/github", "")
+	master.offersNothing("locked CK", "meta", "dev/github", "")
+	master.offersNothing("locked CK", "group", "rm", "")
+}
 
-	names := filepath.Join(master.dirs.data, "names.pgp")
-	genuine, err := os.ReadFile(names)
+// Test 15 for the master's names file.
+func TestCompletionWithoutTrustedNames(t *testing.T) {
+	master, _ := completionVault(t)
+	path := filepath.Join(master.dirs.data, "names.pgp")
+	genuine, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
-	}
-	var ck *crypto.PrivateKey
-	for _, raw := range master.secrets.values {
-		if ck, err = crypto.UnmarshalPrivate(raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-	public, err := ck.Public()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := vault.Load(master.dirs.vault())
-	if err != nil {
-		t.Fatal(err)
-	}
-	forged, err := crypto.Seal([]byte(`{"schema":1,"kind":"names","generation":`+
-		strings.Trim(strings.Split(strings.Split(string(master.state()), `"policy_generation":`)[1], ",")[0], " ")+
-		`,"groups":["evil"],"devices":["evil"],"entries":[]}`), ck, []*crypto.PublicKey{public})
-	if err != nil || client.Identity.Role != vault.RoleMaster {
 		t.Fatal(err)
 	}
 	altered := bytes.Clone(genuine)
 	altered[len(altered)-30] ^= 1
-	for what, data := range map[string][]byte{"altered names": altered, "names signed by CK": forged, "missing names": nil} {
-		if err := os.Remove(names); err != nil {
-			t.Fatal(err)
-		}
-		if data != nil {
-			if err := os.WriteFile(names, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		nothing(what, master, "group", "rm", "")
-		nothing(what, master, "device", "revoke", "")
+	for what, data := range map[string][]byte{
+		"altered names": altered, "names signed by CK": forgedNames(t, master), "missing names": nil,
+	} {
+		replaceFile(t, path, data)
+		master.offersNothing(what, "group", "rm", "")
+		master.offersNothing(what, "device", "revoke", "")
 		equal(t, what+": entries", master.complete("show", "dev/gitl"), "dev/gitlab")
-		contains(t, what, master.ok("status"), "Names file:")
-		if strings.Contains(master.ok("status"), "Names file:  verified") {
+		status := master.ok("status")
+		contains(t, what, status, "Names file:")
+		if strings.Contains(status, "Names file:  verified") {
 			t.Errorf("%s: status says the names file is verified", what)
 		}
 		master.ok("show", "dev/github") // SK is used, so the file is recreated
 		equal(t, what+": recreated", master.complete("group", "rm", "w"), "work")
 	}
+}
 
-	// The reader's catalog: another hash, then no local copy at all.
+// Test 15 for the reader's catalog.
+func TestCompletionWithoutTrustedCatalog(t *testing.T) {
+	_, reader := completionVault(t)
 	state := reader.state()
 	reader.setState(bytes.Replace(state, []byte(`"catalog_sha256":"`), []byte(`"catalog_sha256":"0`), 1))
-	nothing("altered state", reader, "show", "")
+	reader.offersNothing("altered state", "show", "")
 	reader.setState(state)
 	equal(t, "reader", reader.complete("show", "dev/gitl"), "dev/gitlab")
 	reader.ok("cache", "clear")
-	nothing("no cache", reader, "show", "")
+	reader.offersNothing("no cache", "show", "")
+}
+
+// forgedNames returns a names file of the current generation that is signed by
+// the master's own CK instead of its SK.
+func forgedNames(t *testing.T, master *machine) []byte {
+	t.Helper()
+	client, err := vault.Load(master.dirs.vault())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ck, err := crypto.UnmarshalPrivate(master.secrets.values[client.Identity.CK.Name])
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := ck.Public()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := fmt.Sprintf(`{"schema":1,"kind":"names","generation":%d,"groups":["evil"],"devices":["evil"],"entries":[]}`,
+		client.State.Accepted.PolicyGeneration)
+	forged, err := crypto.Seal([]byte(names), ck, []*crypto.PublicKey{public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return forged
+}
+
+// replaceFile removes a file and writes data in its place, unless it is nil.
+func replaceFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if data == nil {
+		return
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSplitLine(t *testing.T) {

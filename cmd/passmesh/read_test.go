@@ -189,22 +189,29 @@ func TestReadHandlers(t *testing.T) {
 	}
 }
 
-func TestReaderCacheHandlers(t *testing.T) {
+// newTestReader returns a reader that can read "dev/github", and its master.
+func newTestReader(t *testing.T) (master, reader *machine) {
+	t.Helper()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	master.insert("dev/github", "hunter2", "work")
-	reader := enroll(t, remote, master, fingerprint, "laptop", "work")
-	a, out, stderr := newReadApp(reader)
+	return master, enroll(t, remote, master, fingerprint, "laptop", "work")
+}
 
+func TestReaderSync(t *testing.T) {
+	master, reader := newTestReader(t)
+	a, _, stderr := newReadApp(reader)
 	master.insert("dev/gitlab", "hunter3", "work")
 	if err := a.sync(newCall(nil)); err != nil {
 		t.Fatal(err)
 	}
 	contains(t, "sync note", stderr.String(), "Up to date at generation")
-	if got := reader.ok("ls"); got != "dev/github\ndev/gitlab\n" {
-		t.Errorf("ls after sync = %q", got)
-	}
+	equal(t, "ls after sync", reader.ok("ls"), "dev/github\ndev/gitlab\n")
+}
 
+func TestReaderStatus(t *testing.T) {
+	_, reader := newTestReader(t)
+	a, out, _ := newReadApp(reader)
 	client, err := vault.Load(a.dirs.vault())
 	if err != nil {
 		t.Fatal(err)
@@ -213,13 +220,8 @@ func TestReaderCacheHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Role != vault.RoleReader {
-		t.Errorf("role = %q", r.Role)
-	}
-	if r.Names != "" {
-		t.Errorf("a reader reported a names file: %q", r.Names)
-	}
-	out.Reset()
+	equal(t, "role", string(r.Role), string(vault.RoleReader))
+	equal(t, "names file of a reader", r.Names, "")
 	a.printStatus(r)
 	contains(t, "reader status", out.String(), "Cache size:")
 
@@ -228,14 +230,16 @@ func TestReaderCacheHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, "reader status json", out.String(), `"cache_bytes":`)
+}
 
+func TestReaderCacheClear(t *testing.T) {
+	_, reader := newTestReader(t)
+	a, _, stderr := newReadApp(reader)
 	if err := a.cacheClear(newCall(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(client.CacheDir()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(reader.dirs.cache, "vault.git")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("cache still exists after cache clear: %v", err)
 	}
-	if !strings.Contains(stderr.String(), "Git cache was deleted") {
-		t.Errorf("cache clear said %q", stderr.String())
-	}
+	contains(t, "cache clear", stderr.String(), "Git cache was deleted")
 }

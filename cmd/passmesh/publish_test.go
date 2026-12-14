@@ -282,79 +282,132 @@ func entryPath(t *testing.T, repo string) string {
 	return path
 }
 
-// Test 13: no secret appears in arguments, logs, Git history or files.
-func TestNoSecretsLeak(t *testing.T) {
-	// Record the arguments and environment of every git and ssh process.
+// recordGit puts a git in PATH that records the arguments and environment of
+// every call in the returned file.
+func recordGit(t *testing.T) (log string) {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
-	wrapper := "#!/bin/sh\n{ printf '%s\\n' \"$@\"; env; } >>'" + log + "'\nexec '" + realGit + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+	log = filepath.Join(t.TempDir(), "log")
+	bin := filepath.Dir(writeScript(t, "git",
+		"{ printf '%s\\n' \"$@\"; env; } >>'"+log+"'\nexec '"+realGit+"' \"$@\""))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	return log
+}
+
+// writeScript creates an executable shell script in its own directory.
+func writeScript(t *testing.T, name, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	return path
+}
 
+// lacks checks that text contains none of the secrets.
+func lacks(t *testing.T, where, text string, secrets []string) {
+	t.Helper()
+	for _, secret := range secrets {
+		if strings.Contains(text, secret) {
+			t.Errorf("%s contains %q", where, secret)
+		}
+	}
+}
+
+// checkPrivateFiles checks that no file below dir contains a secret or, outside
+// Git's own, can be read by other users.
+func checkPrivateFiles(t *testing.T, dir string, secrets []string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o077 != 0 && !strings.Contains(path, ".git/") {
+			t.Errorf("%s is readable by others: %v", path, info.Mode())
+		}
+		data, err := os.ReadFile(path)
+		lacks(t, path, string(data), secrets)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Test 13: no secret appears in arguments, logs, Git history or files.
+func TestNoSecretsLeak(t *testing.T) {
+	log := recordGit(t)
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "group-name")
 	master.insert("secret-path/item", "secret-value", "group-name")
 	reader := enroll(t, remote, master, fingerprint, "device-name", "group-name")
 	reader.ok("show", "secret-path/item")
 	messages := master.stderr + reader.stderr
-	editor := filepath.Join(bin, "editor")
-	if err := os.WriteFile(editor, []byte("#!/bin/sh\necho extra: more-secret >>\"$1\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-	if private, err := os.MkdirTemp(runtimeDir, "passmesh-test-"); err == nil && runtimeDir != "" {
-		t.Cleanup(func() { _ = os.RemoveAll(private) })
-		t.Setenv("XDG_RUNTIME_DIR", private)
-		t.Setenv("EDITOR", editor)
-		t.Setenv("VISUAL", "")
-		master.ok("edit", "secret-path/item")
-		equal(t, "edited", master.ok("show", "secret-path/item", "extra"), "more-secret\n")
-		if left, err := os.ReadDir(private); err != nil || len(left) > 0 {
-			t.Errorf("the editor file was left behind: %v, %v", left, err)
-		}
-	}
-	messages += master.stderr
 
-	values := []string{"secret-value", "more-secret", masterPass, "reader passphrase"}
-	names := []string{"secret-path", "group-name"}
-	check := func(where, text string, secrets ...string) {
-		for _, secret := range append(secrets, values...) {
-			if strings.Contains(text, secret) {
-				t.Errorf("%s contains %q", where, secret)
-			}
-		}
-	}
-	data, err := os.ReadFile(log)
-	if err != nil || len(data) == 0 {
+	values := []string{"secret-value", masterPass, "reader passphrase"}
+	all := append([]string{"secret-path", "group-name"}, values...)
+	calls, err := os.ReadFile(log)
+	if err != nil || len(calls) == 0 {
 		t.Fatalf("no git calls recorded: %v", err)
 	}
-	check("the log of git calls", string(data), names...)
-	check("messages", messages) // which do name the entries that a device gains
-	check("Git history", gitRun(t, "-C", remote, "log", "--all", "-p", "--text", "--format=fuller"), names...)
+	lacks(t, "the log of git calls", string(calls), all)
+	lacks(t, "messages", messages, values) // which do name the entries that a device gains
+	lacks(t, "Git history", gitRun(t, "-C", remote, "log", "--all", "-p", "--text", "--format=fuller"), all)
 	equal(t, "commit messages", strings.Join(uniqueLines(gitRun(t, "-C", remote, "log", "--format=%s|%an|%ae|%cn|%ce")), "\n"),
 		"Update vault|passmesh|passmesh@localhost|passmesh|passmesh@localhost")
+	checkPrivateFiles(t, master.home, all)
+	checkPrivateFiles(t, reader.home, all)
+}
 
-	for _, m := range []*machine{master, reader} {
-		err := filepath.WalkDir(m.home, func(path string, entry os.DirEntry, err error) error {
-			if err != nil || !entry.Type().IsRegular() {
-				return err
-			}
-			if info, err := entry.Info(); err != nil || info.Mode().Perm()&0o077 != 0 && !strings.Contains(path, ".git/") {
-				t.Errorf("%s is readable by others: %v, %v", path, info.Mode(), err)
-			}
-			data, err := os.ReadFile(path)
-			check(path, string(data), names...)
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+// Test 13 for "edit", whose temporary file holds the secrets in the clear.
+func TestEditorLeavesNoSecrets(t *testing.T) {
+	log := recordGit(t)
+	private := privateRuntimeDir(t)
+	remote, m, _ := newVault(t)
+	m.insert("secret-path/item", "secret-value")
+	t.Setenv("XDG_RUNTIME_DIR", private)
+	t.Setenv("EDITOR", writeScript(t, "editor", "echo extra: more-secret >>\"$1\""))
+	t.Setenv("VISUAL", "")
+	m.ok("edit", "secret-path/item")
+	messages := m.stderr
+	equal(t, "edited", m.ok("show", "secret-path/item", "extra"), "more-secret\n")
+	if left, err := os.ReadDir(private); err != nil || len(left) > 0 {
+		t.Errorf("the editor file was left behind: %v, %v", left, err)
 	}
+
+	values := []string{"secret-value", "more-secret", masterPass}
+	all := append([]string{"secret-path"}, values...)
+	calls, err := os.ReadFile(log)
+	if err != nil || len(calls) == 0 {
+		t.Fatalf("no git calls recorded: %v", err)
+	}
+	lacks(t, "the log of git calls", string(calls), all)
+	lacks(t, "messages", messages, values)
+	lacks(t, "Git history", gitRun(t, "-C", remote, "log", "--all", "-p", "--text"), all)
+	checkPrivateFiles(t, m.home, all)
+}
+
+// privateRuntimeDir returns a new directory in the user's runtime directory,
+// which "edit" needs because it is held in memory.
+func privateRuntimeDir(t *testing.T) string {
+	t.Helper()
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if runtimeDir == "" {
+		t.Skip("XDG_RUNTIME_DIR is not set")
+	}
+	dir, err := os.MkdirTemp(runtimeDir, "passmesh-test-")
+	if err != nil {
+		t.Skipf("no usable XDG_RUNTIME_DIR: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 func uniqueLines(text string) []string {
