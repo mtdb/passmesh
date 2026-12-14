@@ -85,14 +85,7 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 		return nil
 	}
 	changes := edit.AccessChanges()
-	for _, change := range changes {
-		for _, path := range change.Gains {
-			a.note("%s gains %s", change.Device, path)
-		}
-		for _, path := range change.Loses {
-			a.note("%s loses %s", change.Device, path)
-		}
-	}
+	a.showAccessChanges(changes)
 	if when == askAlways || len(changes) > 0 && when == askAccess {
 		if err := a.require("Publish this change?", false); err != nil {
 			return err
@@ -107,6 +100,17 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 	}
 	a.note("Published generation %d.", edit.Policy().Generation)
 	return nil
+}
+
+func (a *app) showAccessChanges(changes []vault.AccessChange) {
+	for _, change := range changes {
+		for _, path := range change.Gains {
+			a.note("%s gains %s", change.Device, path)
+		}
+		for _, path := range change.Loses {
+			a.note("%s loses %s", change.Device, path)
+		}
+	}
 }
 
 func unless(force bool, ask approval) approval {
@@ -162,27 +166,30 @@ func writeFields(fields []vault.Field) (string, error) {
 	}
 	text := password + "\n" + rest.String()
 	// The format cannot hold every entry, such as a value with line breaks.
-	again, err := readFields(text)
-	if err != nil || len(again) != len(fields) {
+	if again, err := readFields(text); err != nil || !sameFields(fields, again) {
 		return "", errors.New("the entry cannot be shown as \"name: value\" lines; replace it with \"insert --stdin --force\"")
-	}
-	for _, f := range again {
-		if !slices.Contains(fields, f) {
-			return "", errors.New("the entry cannot be shown as \"name: value\" lines; replace it with \"insert --stdin --force\"")
-		}
 	}
 	return text, nil
 }
 
-func (a *app) readInput() ([]vault.Field, error) {
+// readStdin reads standard input up to its limit.
+func (a *app) readStdin() (string, error) {
 	data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxInput {
+		return "", errors.New("the input is too large")
+	}
+	return string(data), nil
+}
+
+func (a *app) readInput() ([]vault.Field, error) {
+	text, err := a.readStdin()
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxInput {
-		return nil, errors.New("the input is too large")
-	}
-	return readFields(string(data))
+	return readFields(text)
 }
 
 // askPassword asks for a new password, twice unless echo is set.
@@ -269,16 +276,36 @@ func randomPassword(length int, alphabet string) (string, error) {
 	return string(password), nil
 }
 
+// passwordLength returns the length given to "generate", or the default.
+func passwordLength(c *call) (int, error) {
+	if len(c.args) < 2 {
+		return defaultLength, nil
+	}
+	length, err := strconv.Atoi(c.args[1])
+	if err != nil || length < 1 || length > maxLength {
+		return 0, fmt.Errorf("%w: the length must be a number from 1 to %d", errUsage, maxLength)
+	}
+	return length, nil
+}
+
+// withPassword sets the password in fields. A new one goes first.
+func withPassword(fields []vault.Field, password string) []vault.Field {
+	field := vault.Field{Name: passwordField, Value: password}
+	if i := fieldIndex(vault.FieldNames(fields), passwordField); i >= 0 {
+		fields[i] = field
+		return fields
+	}
+	return append([]vault.Field{field}, fields...)
+}
+
 func (a *app) generate(c *call) error {
 	path, err := newPath(c.args[0])
 	if err != nil {
 		return err
 	}
-	length := defaultLength
-	if len(c.args) == 2 {
-		if length, err = strconv.Atoi(c.args[1]); err != nil || length < 1 || length > maxLength {
-			return fmt.Errorf("%w: the length must be a number from 1 to %d", errUsage, maxLength)
-		}
+	length, err := passwordLength(c)
+	if err != nil {
+		return err
 	}
 	alphabet := letters + symbols
 	if c.has("no-symbols") {
@@ -289,24 +316,17 @@ func (a *app) generate(c *call) error {
 		return err
 	}
 	err = a.change(showAccess, func(edit *vault.Edit) error {
-		field := vault.Field{Name: passwordField, Value: password}
-		fields := []vault.Field{field}
+		var fields []vault.Field
 		if edit.Policy().FindEntry(path) != nil {
 			if err := a.require("The entry already exists. Replace its password?", c.has("force")); err != nil {
 				return err
 			}
-			old, err := edit.Fields(path)
-			if err != nil {
+			var err error
+			if fields, err = edit.Fields(path); err != nil {
 				return err
 			}
-			if i := fieldIndex(vault.FieldNames(old), passwordField); i >= 0 {
-				old[i] = field
-				fields = old
-			} else {
-				fields = append(fields, old...)
-			}
 		}
-		return edit.SetFields(path, fields)
+		return edit.SetFields(path, withPassword(fields, password))
 	})
 	if err != nil {
 		return err
@@ -362,14 +382,11 @@ func metadataField(name string) (string, error) {
 func (a *app) readValue(stdin bool) (string, error) {
 	var value string
 	if stdin {
-		data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
+		text, err := a.readStdin()
 		if err != nil {
 			return "", err
 		}
-		if len(data) > maxInput {
-			return "", errors.New("the input is too large")
-		}
-		value = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+		value = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
 	} else {
 		var err error
 		if value, err = a.prompt.line("Value: "); err != nil {
@@ -472,30 +489,33 @@ func (a *app) share(c *call) error {
 	})
 }
 
-const changePasswords = "A device that lost access can still open the old versions. Change those passwords at each service."
+// reduceAccess is change for commands that can take access away. It reminds
+// the user of what a device that lost access can still open.
+func (a *app) reduceAccess(c *call, prepare func(*vault.Edit) error) error {
+	lost := false
+	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
+		if err := prepare(edit); err != nil {
+			return err
+		}
+		lost = slices.ContainsFunc(edit.AccessChanges(), func(change vault.AccessChange) bool { return len(change.Loses) > 0 })
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if lost {
+		a.note("A device that lost access can still open the old versions. Change those passwords at each service.")
+	}
+	return nil
+}
 
 func (a *app) unshare(c *call) error {
 	if err := needGroup(c); err != nil {
 		return err
 	}
-	lost := false
-	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
-		err := edit.Unshare(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
-		lost = losesAccess(edit)
-		return err
+	return a.reduceAccess(c, func(edit *vault.Edit) error {
+		return edit.Unshare(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
 	})
-	return a.remindPasswords(lost, err)
-}
-
-func losesAccess(edit *vault.Edit) bool {
-	return slices.ContainsFunc(edit.AccessChanges(), func(c vault.AccessChange) bool { return len(c.Loses) > 0 })
-}
-
-func (a *app) remindPasswords(lost bool, err error) error {
-	if err == nil && lost {
-		a.note(changePasswords)
-	}
-	return err
 }
 
 func (a *app) groupAdd(c *call) error {
@@ -503,13 +523,7 @@ func (a *app) groupAdd(c *call) error {
 }
 
 func (a *app) groupRemove(c *call) error {
-	lost := false
-	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
-		err := edit.RemoveGroup(vault.NormalizePath(c.args[0]))
-		lost = losesAccess(edit)
-		return err
-	})
-	return a.remindPasswords(lost, err)
+	return a.reduceAccess(c, func(edit *vault.Edit) error { return edit.RemoveGroup(vault.NormalizePath(c.args[0])) })
 }
 
 // withPolicy reads the local policy, without using the network.

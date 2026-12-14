@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"passmesh/internal/vault"
 )
 
 func TestEntryCommands(t *testing.T) {
@@ -254,5 +257,19 @@ func TestDefaultDirs(t *testing.T) {
 	want.data = "/home/x/.local/share/passmesh"
 	if d, err := defaultDirs(); err != nil || d != want {
 		t.Errorf("defaultDirs = %v, %v", d, err)
+	}
+}
+
+func TestWithPassword(t *testing.T) {
+	user, old := vault.Field{Name: "user", Value: "u"}, vault.Field{Name: passwordField, Value: "old"}
+	fresh := vault.Field{Name: passwordField, Value: "new"}
+	for _, c := range []struct{ fields, want []vault.Field }{
+		{nil, []vault.Field{fresh}},
+		{[]vault.Field{user}, []vault.Field{fresh, user}},
+		{[]vault.Field{user, old}, []vault.Field{user, fresh}},
+	} {
+		if got := withPassword(c.fields, "new"); !slices.Equal(got, c.want) {
+			t.Errorf("withPassword = %v, want %v", got, c.want)
+		}
 	}
 }

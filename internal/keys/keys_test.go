@@ -85,42 +85,11 @@ func TestKernelKeyring(t *testing.T) {
 // throwaway GNOME Keyring, so the user's own keyring is never touched.
 func TestSecretService(t *testing.T) {
 	if os.Getenv("PASSMESH_TEST_PRIVATE_BUS") == "" {
-		for _, name := range []string{"dbus-run-session", "gnome-keyring-daemon"} {
-			if _, err := exec.LookPath(name); err != nil {
-				t.Skipf("%s is not installed", name)
-			}
-		}
-		home := t.TempDir()
-		cmd := exec.Command("dbus-run-session", "--", os.Args[0], "-test.run=^TestSecretService$", "-test.v")
-		cmd.Env = []string{
-			"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_RUNTIME_DIR=" + home,
-			"XDG_DATA_HOME=" + home, "PASSMESH_TEST_PRIVATE_BUS=1",
-		}
-		out, err := cmd.CombinedOutput()
-		if err != nil || !bytes.Contains(out, []byte("--- PASS: TestSecretService")) {
-			t.Fatalf("%v\n%s", err, out)
-		}
+		runOnPrivateBus(t)
 		return
 	}
-	daemon := exec.Command("gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets")
-	daemon.Stdin = bytes.NewReader([]byte("throwaway"))
-	if err := daemon.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = daemon.Process.Kill(); _ = daemon.Wait() }()
+	startKeyring(t)
 	var service SecretService
-	// Wait without starting a service: the bus would start a second, locked
-	// keyring.
-	err := ErrLocked
-	for range 100 {
-		if _, err = service.Get("missing", false); errors.Is(err, ErrNotStored) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !errors.Is(err, ErrNotStored) {
-		t.Fatalf("missing item: %v", err)
-	}
 	if !service.Available() {
 		t.Error("the service is not available")
 	}
@@ -148,4 +117,47 @@ func TestSecretService(t *testing.T) {
 	if _, err := service.Get("name", false); !errors.Is(err, ErrLocked) {
 		t.Errorf("locked keyring: %v", err)
 	}
+}
+
+// runOnPrivateBus runs the current test again, in a process with its own bus
+// and home directory.
+func runOnPrivateBus(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"dbus-run-session", "gnome-keyring-daemon"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skipf("%s is not installed", name)
+		}
+	}
+	home := t.TempDir()
+	cmd := exec.Command("dbus-run-session", "--", os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_RUNTIME_DIR=" + home,
+		"XDG_DATA_HOME=" + home, "PASSMESH_TEST_PRIVATE_BUS=1",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// startKeyring starts an unlocked keyring on the private bus and waits until
+// it answers.
+func startKeyring(t *testing.T) {
+	t.Helper()
+	daemon := exec.Command("gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets")
+	daemon.Stdin = bytes.NewReader([]byte("throwaway"))
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = daemon.Process.Kill(); _ = daemon.Wait() })
+	// Wait without starting a service: the bus would start a second, locked
+	// keyring.
+	err := ErrLocked
+	for range 100 {
+		if _, err = (SecretService{}).Get("missing", false); errors.Is(err, ErrNotStored) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("missing item: %v", err)
 }

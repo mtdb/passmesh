@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -410,18 +411,7 @@ func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (remove
 		if !e.allCatalogs && old != nil && old.CK == d.CK && reflect.DeepEqual(entries, e.old.readable(old)) {
 			continue
 		}
-		plain, err := encode(Catalog{
-			Schema: schema, Kind: "catalog", DeviceID: d.ID, Generation: e.next.Generation,
-			IssuedAt: time.Now().UTC().Truncate(time.Second), Entries: entries,
-		}, maxIndexSize)
-		if err != nil {
-			return nil, err
-		}
-		ck, err := crypto.ParsePublic(d.CK)
-		if err != nil {
-			return nil, err
-		}
-		sealed, err := crypto.Seal(plain, e.m.sk, []*crypto.PublicKey{ck})
+		sealed, err := e.sealCatalog(d, entries)
 		if err != nil {
 			return nil, err
 		}
@@ -433,6 +423,23 @@ func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (remove
 	return removed, nil
 }
 
+// sealCatalog encrypts a catalog to its device. Only CK, which the master does
+// not have for other devices, can open it.
+func (e *Edit) sealCatalog(d *Device, entries []CatalogEntry) ([]byte, error) {
+	plain, err := encode(Catalog{
+		Schema: schema, Kind: "catalog", DeviceID: d.ID, Generation: e.next.Generation,
+		IssuedAt: time.Now().UTC().Truncate(time.Second), Entries: entries,
+	}, maxIndexSize)
+	if err != nil {
+		return nil, err
+	}
+	ck, err := crypto.ParsePublic(d.CK)
+	if err != nil {
+		return nil, err
+	}
+	return crypto.Seal(plain, e.m.sk, []*crypto.PublicKey{ck})
+}
+
 // checkCommit checks the complete result: exactly the files of the policy,
 // each either as just written or identical to the verified parent.
 func (e *Edit) checkCommit(commit, parent string, write map[string][]byte) error {
@@ -440,7 +447,6 @@ func (e *Edit) checkCommit(commit, parent string, write map[string][]byte) error
 	if err != nil {
 		return err
 	}
-	var written []string
 	if parent != "" {
 		before, err := e.m.listAgainst(parent, e.old)
 		if err != nil {
@@ -452,9 +458,7 @@ func (e *Edit) checkCommit(commit, parent string, write map[string][]byte) error
 			}
 		}
 	}
-	for path := range write {
-		written = append(written, path)
-	}
+	written := slices.Collect(maps.Keys(write))
 	return e.m.repo.ReadAll(commit, written, maxIndexSize+cipherOverhead, func(path string, data []byte) error {
 		if !bytes.Equal(data, write[path]) {
 			return errors.New("the new commit does not contain the expected content")

@@ -115,6 +115,20 @@ func (a *app) cached(name, path, label string) (*crypto.PrivateKey, error) {
 	} else if err := a.kernel.Delete(name); err != nil {
 		return nil, err
 	}
+	key, err := a.unlock(path, label)
+	if err != nil {
+		return nil, err
+	}
+	if timeout > 0 {
+		if err := a.toKernel(name, key, timeout); err != nil {
+			a.note("Warning: the key cannot be cached, so the next use will ask again: %v", err)
+		}
+	}
+	return key, nil
+}
+
+// unlock asks for the passphrase of the key file at path.
+func (a *app) unlock(path, label string) (*crypto.PrivateKey, error) {
 	armored, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -123,22 +137,17 @@ func (a *app) cached(name, path, label string) (*crypto.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := crypto.Unlock(armored, passphrase)
-	clear(passphrase)
+	defer clear(passphrase)
+	return crypto.Unlock(armored, passphrase)
+}
+
+func (a *app) toKernel(name string, key *crypto.PrivateKey, timeout time.Duration) error {
+	raw, err := key.Marshal()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if timeout > 0 {
-		raw, err := key.Marshal()
-		if err == nil {
-			err = a.kernel.Put(name, raw, timeout)
-			clear(raw)
-		}
-		if err != nil {
-			a.note("Warning: the key cannot be cached, so the next use will ask again: %v", err)
-		}
-	}
-	return key, nil
+	defer clear(raw)
+	return a.kernel.Put(name, raw, timeout)
 }
 
 func (a *app) fromKernel(name string) (*crypto.PrivateKey, error) {

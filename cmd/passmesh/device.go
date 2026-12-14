@@ -43,20 +43,26 @@ func (a *app) deviceAdd(c *call) error {
 }
 
 func (a *app) deviceSetGroups(c *call) error {
-	lost := false
-	err := a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
-		err := edit.SetGroups(vault.NormalizePath(c.args[0]), normalized(c.args[1:]))
-		lost = losesAccess(edit)
-		return err
+	return a.reduceAccess(c, func(edit *vault.Edit) error {
+		return edit.SetGroups(vault.NormalizePath(c.args[0]), normalized(c.args[1:]))
 	})
-	return a.remindPasswords(lost, err)
 }
 
 // deviceRevoke has two independent steps, which it reports separately. It
 // succeeds only when both are confirmed, and can be repeated until they are.
 func (a *app) deviceRevoke(c *call) error {
-	var exposed []vault.ExposedEntry
-	err := a.master(func(m *vault.Master) error {
+	exposed, err := a.revokeAccess(c)
+	if err != nil {
+		return err
+	}
+	a.printExposed(exposed)
+	return a.confirmKeyRemoval()
+}
+
+// revokeAccess is step 1: it revokes the device in the vault and returns the
+// entries that the device could read.
+func (a *app) revokeAccess(c *call) (exposed []vault.ExposedEntry, err error) {
+	err = a.master(func(m *vault.Master) error {
 		edit, err := m.Begin()
 		if err != nil {
 			return err
@@ -76,22 +82,29 @@ func (a *app) deviceRevoke(c *call) error {
 		exposed, err = m.Exposed(id)
 		return err
 	})
-	if err != nil {
-		return err
+	return exposed, err
+}
+
+func (a *app) printExposed(exposed []vault.ExposedEntry) {
+	if len(exposed) == 0 {
+		return
 	}
-	if len(exposed) > 0 {
-		a.note("The device could read these entries. Change their passwords at each service:")
-		for _, e := range exposed {
-			suffix := ""
-			if e.Deleted {
-				suffix = " (deleted)"
-			}
-			fmt.Fprintln(a.out, e.Path+suffix)
+	a.note("The device could read these entries. Change their passwords at each service:")
+	for _, e := range exposed {
+		suffix := ""
+		if e.Deleted {
+			suffix = " (deleted)"
 		}
+		fmt.Fprintln(a.out, e.Path+suffix)
 	}
+}
+
+// confirmKeyRemoval is step 2: only the user can remove the deploy key.
+func (a *app) confirmKeyRemoval() error {
 	a.note("Step 2 of 2: remove the device's deploy key at the Git host.")
 	removed := false
 	if !a.noPrompt {
+		var err error
 		if removed, err = a.confirm("Have you removed it?"); err != nil {
 			a.note("No answer: %v", err)
 		}
