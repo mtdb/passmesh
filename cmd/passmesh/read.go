@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"passmesh/internal/crypto"
 	"passmesh/internal/vault"
 )
 
@@ -100,11 +101,8 @@ func (a *app) fields(c *call) error {
 }
 
 func (a *app) show(c *call) error {
-	if c.has("all") && (len(c.args) == 2 || c.has("clip")) {
-		return fmt.Errorf("%w: --all cannot be combined with a field or --clip", errUsage)
-	}
-	if c.has("clip") && c.has("json") {
-		return fmt.Errorf("%w: --clip cannot be combined with --json", errUsage)
+	if err := checkShowFlags(c); err != nil {
+		return err
 	}
 	client, v, err := a.open()
 	if err != nil {
@@ -114,14 +112,9 @@ func (a *app) show(c *call) error {
 	if err != nil {
 		return err
 	}
-	wanted := passwordField
-	if len(c.args) == 2 {
-		wanted = vault.NormalizePath(c.args[1])
-	}
-	// Checked before asking for the passphrase.
-	position := fieldIndex(listed.Fields, wanted)
-	if !c.has("all") && position < 0 {
-		return fmt.Errorf("field %w", vault.ErrNotFound)
+	position, err := showField(c, listed)
+	if err != nil {
+		return err
 	}
 	entry, err := a.decrypt(client, v, listed)
 	if err != nil {
@@ -131,6 +124,33 @@ func (a *app) show(c *call) error {
 		entry.Fields = entry.Fields[position : position+1]
 	}
 	return a.printFields(c, entry)
+}
+
+func checkShowFlags(c *call) error {
+	switch {
+	case c.has("all") && (len(c.args) == 2 || c.has("clip")):
+		return fmt.Errorf("%w: --all cannot be combined with a field or --clip", errUsage)
+	case c.has("clip") && c.has("json"):
+		return fmt.Errorf("%w: --clip cannot be combined with --json", errUsage)
+	}
+	return nil
+}
+
+// showField returns the position of the field to print, or -1 for --all. It
+// runs before decrypting, so a missing field needs no passphrase.
+func showField(c *call, listed *vault.CatalogEntry) (int, error) {
+	if c.has("all") {
+		return -1, nil
+	}
+	wanted := passwordField
+	if len(c.args) == 2 {
+		wanted = vault.NormalizePath(c.args[1])
+	}
+	position := fieldIndex(listed.Fields, wanted)
+	if position < 0 {
+		return -1, fmt.Errorf("field %w", vault.ErrNotFound)
+	}
+	return position, nil
 }
 
 // decrypt reads one entry with SK, and may download it.
@@ -202,31 +222,43 @@ func (a *app) sync(*call) error {
 	}
 	client.SetNetwork(true, a.noPrompt)
 	if client.Identity.Role == vault.RoleReader {
-		v, err := client.Sync(cfg.URL, ck)
-		if err != nil {
-			return err
-		}
-		a.note("Up to date at generation %d, with %d entries.", v.Catalog.Generation, len(v.Catalog.Entries))
-		return nil
+		return a.syncReader(client, cfg.URL, ck)
 	}
-	changed, err := client.CheckRemote(cfg.URL)
+	if err := a.syncMaster(client, cfg.URL, ck); err != nil {
+		return err
+	}
+	return a.reportSynced(client, ck)
+}
+
+func (a *app) syncReader(client *vault.Client, url string, ck *crypto.PrivateKey) error {
+	v, err := client.Sync(url, ck)
 	if err != nil {
 		return err
 	}
-	if changed {
-		sk, err := a.sk(client)
-		if err != nil {
-			return err
-		}
-		defer sk.Wipe()
-		m, err := client.AsMaster(cfg.URL, sk)
-		if err != nil {
-			return err
-		}
-		if err := m.AcceptRemote(ck); err != nil {
-			return err
-		}
+	a.note("Up to date at generation %d, with %d entries.", v.Catalog.Generation, len(v.Catalog.Entries))
+	return nil
+}
+
+// syncMaster accepts the remote version if it differs from the master's.
+func (a *app) syncMaster(client *vault.Client, url string, ck *crypto.PrivateKey) error {
+	changed, err := client.CheckRemote(url)
+	if err != nil || !changed {
+		return err
 	}
+	sk, err := a.sk(client)
+	if err != nil {
+		return err
+	}
+	defer sk.Wipe()
+	m, err := client.AsMaster(url, sk)
+	if err != nil {
+		return err
+	}
+	return m.AcceptRemote(ck)
+}
+
+// reportSynced prints the generation of the accepted version.
+func (a *app) reportSynced(client *vault.Client, ck *crypto.PrivateKey) error {
 	v, err := client.Open(ck)
 	if err != nil {
 		return err
@@ -282,10 +314,22 @@ func (a *app) status(c *call) error {
 	if err != nil {
 		return err
 	}
+	r, err := a.collectStatus(client)
+	if err != nil {
+		return err
+	}
+	if c.has("json") {
+		return a.printJSON(r)
+	}
+	a.printStatus(r)
+	return nil
+}
+
+func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 	isMaster := client.Identity.Role == vault.RoleMaster
 	r := statusReport{
 		Role: client.Identity.Role, Device: client.Identity.Name, Location: client.RepoDir(),
-		Generation: client.State.Accepted.Generation, SecretKey: "locked",
+		Generation: client.State.Accepted.Generation, SecretKey: a.secretKeyState(client),
 		Local: client.State.Local,
 	}
 	if isMaster {
@@ -294,23 +338,22 @@ func (a *app) status(c *call) error {
 	if last := client.State.LastSync; !last.IsZero() {
 		r.LastSync = &last
 	}
-	if _, err := a.kernel.Get(skName(client)); err == nil {
-		r.SecretKey = "unlocked"
-	}
 	a.checkLocalFiles(client, &r)
 	if client.State.Pending != nil {
 		r.Vault += "; a publication is not confirmed, run \"passmesh sync\""
 	}
+	var err error
 	if !isMaster {
-		if r.CacheBytes, err = dirSize(client.CacheDir()); err != nil {
-			return err
-		}
+		r.CacheBytes, err = dirSize(client.CacheDir())
 	}
-	if c.has("json") {
-		return a.printJSON(r)
+	return r, err
+}
+
+func (a *app) secretKeyState(client *vault.Client) string {
+	if _, err := a.kernel.Get(skName(client)); err == nil {
+		return "unlocked"
 	}
-	a.printStatus(r)
-	return nil
+	return "locked"
 }
 
 // checkLocalFiles reports whether the catalog and the names file can be read

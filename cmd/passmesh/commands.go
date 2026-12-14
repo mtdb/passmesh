@@ -149,14 +149,21 @@ func init() {
 // findCommand returns the command that args start with, and the rest of args.
 func findCommand(args []string) (*command, []string) {
 	for words := min(2, len(args)); words > 0; words-- {
-		name := strings.Join(args[:words], " ")
-		for i := range commands {
-			if commands[i].name == name {
-				return &commands[i], args[words:]
-			}
+		if c := commandByName(strings.Join(args[:words], " ")); c != nil {
+			return c, args[words:]
 		}
 	}
 	return nil, args
+}
+
+// commandByName returns the command with exactly this name, or nil.
+func commandByName(name string) *command {
+	for i := range commands {
+		if commands[i].name == name {
+			return &commands[i]
+		}
+	}
+	return nil
 }
 
 // implicitCommand returns the command for args that do not name one: "show",
@@ -168,7 +175,10 @@ func implicitCommand(args []string) *command {
 	}) {
 		return nil
 	}
-	show, _ := findCommand([]string{"show"})
+	show := commandByName("show")
+	if show == nil {
+		return nil
+	}
 	implicit := *show
 	implicit.args = []completer{completeEntries, completeMetadata}
 	return &implicit
@@ -223,26 +233,35 @@ func (c *command) parse(args []string) (*call, error) {
 
 // parseFlag adds the flag at the start of args and returns how many arguments
 // it takes up.
-func (c *command) parseFlag(parsed *call, args []string) (used int, err error) {
-	name, value, hasValue := strings.Cut(args[0], "=")
-	used = 1
-	f := c.findFlag(name)
-	switch {
-	case f == nil:
-		return 0, c.misuse("unknown option")
-	case f.value == "" && hasValue:
-		return 0, c.misuse("--" + f.long + " takes no value")
-	case f.value != "" && !hasValue:
-		if len(args) == 1 {
-			return 0, c.misuse("--" + f.long + " needs a value")
-		}
-		value, used = args[1], 2
+func (c *command) parseFlag(parsed *call, args []string) (int, error) {
+	f, value, used, err := c.matchFlag(args)
+	if err != nil {
+		return 0, err
 	}
-	if f.value != "" && len(parsed.flags[f.key()]) > 0 && !f.repeat {
+	key := f.key()
+	if f.value != "" && len(parsed.flags[key]) > 0 && !f.repeat {
 		return 0, c.misuse("--" + f.long + " was given twice")
 	}
-	parsed.flags[f.key()] = append(parsed.flags[f.key()], value)
+	parsed.flags[key] = append(parsed.flags[key], value)
 	return used, nil
+}
+
+// matchFlag returns the flag at the start of args, its value if it takes one,
+// and how many arguments the flag and its value use.
+func (c *command) matchFlag(args []string) (f *flag, value string, used int, err error) {
+	name, inline, hasInline := strings.Cut(args[0], "=")
+	f = c.findFlag(name)
+	switch {
+	case f == nil:
+		return nil, "", 0, c.misuse("unknown option")
+	case f.value == "" && hasInline:
+		return nil, "", 0, c.misuse("--" + f.long + " takes no value")
+	case f.value == "" || hasInline:
+		return f, inline, 1, nil
+	case len(args) > 1:
+		return f, args[1], 2, nil
+	}
+	return nil, "", 0, c.misuse("--" + f.long + " needs a value")
 }
 
 func (c *command) misuse(problem string) error {
@@ -271,12 +290,9 @@ func (c *command) synopsis() string {
 	return strings.Join(parts, " ")
 }
 
+// dispatch finds the command for args and runs it.
 func (a *app) dispatch(args []string) error {
-	// Global flags may also come before the command.
-	var global []string
-	for len(args) > 0 && args[0] == "--no-prompt" {
-		global, args = append(global, args[0]), args[1:]
-	}
+	global, args := splitGlobal(args)
 	if len(args) == 0 {
 		a.printHelp()
 		return fmt.Errorf("%w: no command", errUsage)
@@ -285,18 +301,39 @@ func (a *app) dispatch(args []string) error {
 		a.printHelp()
 		return nil
 	}
-	c, rest := findCommand(args)
-	if c == nil {
-		c = implicitCommand(args)
-	}
-	if c == nil {
-		return fmt.Errorf("%w: unknown command; see \"passmesh help\"", errUsage)
+	c, rest, err := resolveCommand(args)
+	if err != nil {
+		return err
 	}
 	if wantsHelp(rest) {
 		fmt.Fprintf(a.out, "%s\n\nUsage: passmesh %s\n", c.help, c.synopsis())
 		return nil
 	}
-	parsed, err := c.parse(append(global, rest...))
+	return a.execute(c, append(global, rest...))
+}
+
+// splitGlobal separates the global flags that may come before the command.
+func splitGlobal(args []string) (global, rest []string) {
+	for len(args) > 0 && args[0] == "--no-prompt" {
+		global, args = append(global, args[0]), args[1:]
+	}
+	return global, args
+}
+
+// resolveCommand returns the command that args name, and its arguments.
+func resolveCommand(args []string) (*command, []string, error) {
+	if c, rest := findCommand(args); c != nil {
+		return c, rest, nil
+	}
+	if c := implicitCommand(args); c != nil {
+		return c, args, nil
+	}
+	return nil, nil, fmt.Errorf("%w: unknown command; see \"passmesh help\"", errUsage)
+}
+
+// execute parses the arguments of a command and runs it.
+func (a *app) execute(c *command, args []string) error {
+	parsed, err := c.parse(args)
 	if err != nil {
 		return err
 	}
