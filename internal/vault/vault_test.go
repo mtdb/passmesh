@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/git"
 )
 
@@ -76,7 +78,7 @@ func (v *testVault) change(prepare func(*Edit) error) {
 func (v *testVault) insert(path string, groups ...string) {
 	v.t.Helper()
 	v.change(func(e *Edit) error {
-		return errors.Join(e.SetFields(path, []Field{{"password", "value of " + path}}), e.Share(path, groups))
+		return errors.Join(e.SetFields(path, []format.Field{{Name: "password", Value: "value of " + path}}), e.Share(path, groups))
 	})
 }
 
@@ -84,7 +86,7 @@ func (v *testVault) enroll(name string, groups ...string) *testReader {
 	v.t.Helper()
 	r := &testReader{ck: must[*crypto.PrivateKey](v.t)(crypto.Generate()), sk: must[*crypto.PrivateKey](v.t)(crypto.Generate())}
 	dirs := testDirs(v.t)
-	request := must[*Request](v.t)(ParseRequest(must[[]byte](v.t)(NewReader(dirs, name, CKRef{}, r.ck, r.sk))))
+	request := must[*format.Request](v.t)(format.ParseRequest(must[[]byte](v.t)(NewReader(dirs, name, CKRef{}, r.ck, r.sk))))
 	v.change(func(e *Edit) error { return e.AddDevice(request, groups) })
 	r.Client = must[*Client](v.t)(Load(dirs))
 	r.SetNetwork(true, true)
@@ -98,7 +100,7 @@ func (v *testVault) files() map[string][]byte {
 	commit := v.master.State.Accepted.Commit
 	out := map[string][]byte{}
 	for _, f := range must[[]git.File](v.t)(v.master.repo.List(commit)) {
-		out[f.Path] = must[[]byte](v.t)(v.master.repo.Read(commit, f.Path, maxIndexSize))
+		out[f.Path] = must[[]byte](v.t)(v.master.repo.Read(commit, f.Path, format.MaxIndexSize))
 	}
 	return out
 }
@@ -124,7 +126,7 @@ func runGit(t *testing.T, args ...string) {
 
 func sealFor(t *testing.T, v any, signer *crypto.PrivateKey, to ...*crypto.PrivateKey) []byte {
 	t.Helper()
-	plain := must[[]byte](t)(encode(v, maxIndexSize))
+	plain := must[[]byte](t)(format.Encode(v, format.MaxIndexSize))
 	return sealRaw(t, plain, signer, to...)
 }
 
@@ -166,7 +168,7 @@ func (v *testVault) openable(key *crypto.PrivateKey) []string {
 	master := must[*crypto.PublicKey](v.t)(v.sk.Public())
 	var paths []string
 	for path, data := range v.files() {
-		if _, err := crypto.Open(data, key, master, maxIndexSize); err == nil {
+		if _, err := crypto.Open(data, key, master, format.MaxIndexSize); err == nil {
 			paths = append(paths, path)
 		}
 	}
@@ -178,22 +180,22 @@ func (v *testVault) openable(key *crypto.PrivateKey) []string {
 // device's groups allow, and CK opens only the device's own catalog.
 func TestKeysOpenOnlyTheirFiles(t *testing.T) {
 	v, readers := newAccessVault(t)
-	policy := must[*Policy](t)(v.master.Policy())
+	policy := must[*format.Policy](t)(v.master.Policy())
 	for name, r := range readers {
 		var entries []string
 		for _, path := range r.want {
-			entries = append(entries, entryFile(policy.FindEntry(path).ID))
+			entries = append(entries, format.EntryFile(policy.FindEntry(path).ID))
 		}
 		slices.Sort(entries)
 		if got := v.openable(r.sk); !slices.Equal(got, entries) {
 			t.Errorf("the SK of %s opens %v, want %v", name, got, entries)
 		}
-		if got, want := v.openable(r.ck), []string{catalogFile(r.Identity.DeviceID)}; !slices.Equal(got, want) {
+		if got, want := v.openable(r.ck), []string{format.CatalogFile(r.Identity.DeviceID)}; !slices.Equal(got, want) {
 			t.Errorf("the CK of %s opens %v, want %v", name, got, want)
 		}
 	}
 	// The master's CK must not open its policy either.
-	if got, want := v.openable(v.ck), []string{catalogFile(policy.MasterID)}; !slices.Equal(got, want) {
+	if got, want := v.openable(v.ck), []string{format.CatalogFile(policy.MasterID)}; !slices.Equal(got, want) {
 		t.Errorf("the master's CK opens %v, want %v", got, want)
 	}
 }
@@ -206,7 +208,7 @@ func TestReaderSeesItsEntries(t *testing.T) {
 		var listed []string
 		for _, e := range view.Catalog.Entries {
 			listed = append(listed, e.Path)
-			entry := must[*Entry](t)(view.Entry(&e, r.sk))
+			entry := must[*format.Entry](t)(view.Entry(&e, r.sk))
 			if entry.Fields[0].Value != "value of "+e.Path {
 				t.Errorf("%s reads %q", name, entry.Fields[0].Value)
 			}
@@ -224,12 +226,12 @@ func TestForgedCatalogs(t *testing.T) {
 	v.insert("a", "work")
 	r, other := v.enroll("r", "work"), v.enroll("other", "work")
 	stranger := must[*crypto.PrivateKey](t)(crypto.Generate())
-	path := catalogFile(r.Identity.DeviceID)
+	path := format.CatalogFile(r.Identity.DeviceID)
 	genuine := v.files()[path]
 	current := must[*Vault](t)(r.Sync(v.remote, r.ck)).Catalog
 	next := *current
 	next.Generation += 10
-	changed := func(change func(*Catalog)) Catalog {
+	changed := func(change func(*format.Catalog)) format.Catalog {
 		c := next
 		change(&c)
 		return c
@@ -238,31 +240,33 @@ func TestForgedCatalogs(t *testing.T) {
 	altered[len(altered)-30] ^= 1
 	armored := func(k *crypto.PrivateKey) string { return must[string](t)(armorPublic(k)) }
 	cases := map[string]map[string][]byte{
-		"signed by its own CK":   {path: sealFor(t, next, r.ck, r.ck)},
-		"signed by its own SK":   {path: sealFor(t, next, r.sk, r.ck)},
-		"signed by another":      {path: sealFor(t, next, stranger, r.ck)},
-		"not encrypted":          {path: must[[]byte](t)(encode(next, maxIndexSize))},
-		"altered":                {path: altered},
-		"truncated":              {path: genuine[:len(genuine)-1]},
-		"empty":                  {path: {}},
-		"swapped":                {path: v.files()[catalogFile(other.Identity.DeviceID)]},
-		"another device's":       {path: sealFor(t, changed(func(c *Catalog) { c.DeviceID = other.Identity.DeviceID }), v.sk, r.ck)},
-		"another kind":           {path: sealFor(t, changed(func(c *Catalog) { c.Kind = "names" }), v.sk, r.ck)},
-		"older":                  {path: sealFor(t, changed(func(c *Catalog) { c.Generation = current.Generation - 1 }), v.sk, r.ck)},
-		"same generation":        {path: sealFor(t, changed(func(c *Catalog) { c.Generation = current.Generation }), v.sk, r.ck)},
-		"unsafe path":            {path: sealFor(t, changed(func(c *Catalog) { c.Entries = []CatalogEntry{{newID(), "../x", sum, []string{"a"}}} }), v.sk, r.ck)},
+		"signed by its own CK": {path: sealFor(t, next, r.ck, r.ck)},
+		"signed by its own SK": {path: sealFor(t, next, r.sk, r.ck)},
+		"signed by another":    {path: sealFor(t, next, stranger, r.ck)},
+		"not encrypted":        {path: must[[]byte](t)(format.Encode(next, format.MaxIndexSize))},
+		"altered":              {path: altered},
+		"truncated":            {path: genuine[:len(genuine)-1]},
+		"empty":                {path: {}},
+		"swapped":              {path: v.files()[format.CatalogFile(other.Identity.DeviceID)]},
+		"another device's":     {path: sealFor(t, changed(func(c *format.Catalog) { c.DeviceID = other.Identity.DeviceID }), v.sk, r.ck)},
+		"another kind":         {path: sealFor(t, changed(func(c *format.Catalog) { c.Kind = "names" }), v.sk, r.ck)},
+		"older":                {path: sealFor(t, changed(func(c *format.Catalog) { c.Generation = current.Generation - 1 }), v.sk, r.ck)},
+		"same generation":      {path: sealFor(t, changed(func(c *format.Catalog) { c.Generation = current.Generation }), v.sk, r.ck)},
+		"unsafe path": {path: sealFor(t, changed(func(c *format.Catalog) {
+			c.Entries = []format.CatalogEntry{{ID: format.NewID(), Path: "../x", SHA256: strings.Repeat("a", 64), Fields: []string{"a"}}}
+		}), v.sk, r.ck)},
 		"malformed":              {path: sealRaw(t, []byte(`{"schema":1,"schema":1}`), v.sk, r.ck)},
-		"another master":         {vaultFile: must[[]byte](t)(encode(VaultInfo{1, armored(stranger)}, maxVaultSize)), path: sealFor(t, next, stranger, r.ck)},
-		"own key as master":      {vaultFile: must[[]byte](t)(encode(VaultInfo{1, armored(r.ck)}, maxVaultSize)), path: sealFor(t, next, r.ck, r.ck)},
-		"malformed vault.json":   {vaultFile: []byte(`{`)},
+		"another master":         {format.VaultFile: must[[]byte](t)(format.Encode(format.VaultInfo{Schema: 1, MasterPublicKey: armored(stranger)}, format.MaxVaultSize)), path: sealFor(t, next, stranger, r.ck)},
+		"own key as master":      {format.VaultFile: must[[]byte](t)(format.Encode(format.VaultInfo{Schema: 1, MasterPublicKey: armored(r.ck)}, format.MaxVaultSize)), path: sealFor(t, next, r.ck, r.ck)},
+		"malformed vault.json":   {format.VaultFile: []byte(`{`)},
 		"unexpected file":        {"README.md": []byte("hello")},
-		"unknown schema in json": {vaultFile: must[[]byte](t)(encode(VaultInfo{2, armored(v.sk)}, maxVaultSize))},
+		"unknown schema in json": {format.VaultFile: must[[]byte](t)(format.Encode(format.VaultInfo{Schema: 2, MasterPublicKey: armored(v.sk)}, format.MaxVaultSize))},
 	}
 	for name, files := range cases {
 		v.forge(files)
 		before := r.State
 		_, err := r.Sync(v.remote, r.ck)
-		if !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
+		if !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, format.ErrFormat) {
 			t.Errorf("%s: Sync = %v, want a rejection", name, err)
 		}
 		if r.State != before {
@@ -277,7 +281,7 @@ func TestForgedCatalogs(t *testing.T) {
 	must[*Vault](t)(r.Sync(v.remote, r.ck))
 }
 
-// Test 3 for entries: the catalog's hash, the signature and the identity of
+// Test 3 for entries: the catalog's format.Hash, the signature and the identity of
 // the entry are each enough to reject a file.
 func TestForgedEntries(t *testing.T) {
 	v := newTestVault(t)
@@ -286,7 +290,7 @@ func TestForgedEntries(t *testing.T) {
 	r := v.enroll("r", "work")
 	view := must[*Vault](t)(r.Sync(v.remote, r.ck))
 	a, b := view.Catalog.Entries[0], view.Catalog.Entries[1]
-	genuine := must[*Entry](t)(view.Entry(&a, r.sk))
+	genuine := must[*format.Entry](t)(view.Entry(&a, r.sk))
 	renamed := *genuine
 	renamed.Path = "b"
 	otherID := *genuine
@@ -294,23 +298,23 @@ func TestForgedEntries(t *testing.T) {
 	noFields := *genuine
 	noFields.Fields = nil
 	otherFields := *genuine
-	otherFields.Fields = []Field{{"username", "x"}}
+	otherFields.Fields = []format.Field{{Name: "username", Value: "x"}}
 	files := v.files()
 	generation := view.Catalog.Generation
 	for name, c := range map[string]struct {
 		data []byte
-		list bool // whether the catalog lists the hash of the forged file
+		list bool // whether the catalog lists the format.Hash of the forged file
 	}{
 		"wrong hash":           {sealFor(t, genuine, v.sk, r.sk), false},
-		"swapped":              {files[entryFile(b.ID)], false},
-		"swapped and listed":   {files[entryFile(b.ID)], true},
+		"swapped":              {files[format.EntryFile(b.ID)], false},
+		"swapped and listed":   {files[format.EntryFile(b.ID)], true},
 		"signed by its own SK": {sealFor(t, genuine, r.sk, r.sk), true},
 		"signed by its own CK": {sealFor(t, genuine, r.ck, r.sk), true},
 		"another path":         {sealFor(t, renamed, v.sk, r.sk), true},
 		"another ID":           {sealFor(t, otherID, v.sk, r.sk), true},
 		"other fields":         {sealFor(t, otherFields, v.sk, r.sk), true},
 		"no fields":            {sealFor(t, noFields, v.sk, r.sk), true},
-		"too large":            {sealRaw(t, make([]byte, maxEntrySize+1), v.sk, r.sk), true},
+		"too large":            {sealRaw(t, make([]byte, format.MaxEntrySize+1), v.sk, r.sk), true},
 		"for another device":   {sealFor(t, genuine, v.sk, v.sk), true},
 	} {
 		generation++
@@ -318,15 +322,15 @@ func TestForgedEntries(t *testing.T) {
 		catalog.Generation = generation
 		catalog.Entries = slices.Clone(catalog.Entries)
 		if c.list {
-			catalog.Entries[0].SHA256 = hash(c.data)
+			catalog.Entries[0].SHA256 = format.Hash(c.data)
 		}
 		v.forge(map[string][]byte{
-			entryFile(a.ID):                  c.data,
-			catalogFile(r.Identity.DeviceID): sealFor(t, catalog, v.sk, r.ck),
+			format.EntryFile(a.ID):                  c.data,
+			format.CatalogFile(r.Identity.DeviceID): sealFor(t, catalog, v.sk, r.ck),
 		})
 		forged := must[*Vault](t)(r.Sync(v.remote, r.ck))
 		entry, err := forged.Entry(&forged.Catalog.Entries[0], r.sk)
-		if entry != nil || !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
+		if entry != nil || !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, format.ErrFormat) {
 			t.Errorf("%s: Entry = %v, %v", name, entry, err)
 		}
 	}
@@ -351,19 +355,19 @@ func TestMinimalPublish(t *testing.T) {
 		slices.Sort(changed)
 		return changed
 	}
-	policy := must[*Policy](t)(v.master.Policy())
-	entry := func(path string) string { return entryFile(policy.FindEntry(path).ID) }
-	masterCatalog := catalogFile(policy.MasterID)
-	wCatalog, hCatalog := catalogFile(w.Identity.DeviceID), catalogFile(h.Identity.DeviceID)
+	policy := must[*format.Policy](t)(v.master.Policy())
+	entry := func(path string) string { return format.EntryFile(policy.FindEntry(path).ID) }
+	masterCatalog := format.CatalogFile(policy.MasterID)
+	wCatalog, hCatalog := format.CatalogFile(w.Identity.DeviceID), format.CatalogFile(h.Identity.DeviceID)
 	for name, c := range map[string]struct {
 		change func(*Edit) error
 		want   []string
 	}{
-		"group add": {func(e *Edit) error { return e.AddGroup("new") }, []string{policyFile}},
+		"group add": {func(e *Edit) error { return e.AddGroup("new") }, []string{format.PolicyFile}},
 		"rename": {func(e *Edit) error { return e.Rename("w", "w2") },
-			[]string{entry("w"), wCatalog, masterCatalog, policyFile}},
+			[]string{entry("w"), wCatalog, masterCatalog, format.PolicyFile}},
 		"share": {func(e *Edit) error { return e.Share("h", []string{"work"}) },
-			[]string{entry("h"), wCatalog, hCatalog, masterCatalog, policyFile}},
+			[]string{entry("h"), wCatalog, hCatalog, masterCatalog, format.PolicyFile}},
 	} {
 		slices.Sort(c.want)
 		if got := changedFiles(c.change); !slices.Equal(got, c.want) {
@@ -371,7 +375,7 @@ func TestMinimalPublish(t *testing.T) {
 		}
 	}
 	// Sharing with a group that adds no recipient changes only the policy.
-	if got := changedFiles(func(e *Edit) error { return e.Share("h", []string{"new"}) }); !slices.Equal(got, []string{policyFile}) {
+	if got := changedFiles(func(e *Edit) error { return e.Share("h", []string{"new"}) }); !slices.Equal(got, []string{format.PolicyFile}) {
 		t.Errorf("sharing with an empty group changed %v", got)
 	}
 	// Doing nothing publishes nothing.
@@ -386,10 +390,10 @@ func TestNamesFile(t *testing.T) {
 	v := newTestVault(t)
 	v.insert("a", "work")
 	v.enroll("r", "work")
-	names := must[*Names](t)(v.master.ReadNames(v.ck))
-	want := &Names{Schema: schema, Kind: "names", Generation: v.master.State.Accepted.PolicyGeneration,
+	names := must[*format.Names](t)(v.master.ReadNames(v.ck))
+	want := &format.Names{Schema: format.Schema, Kind: "names", Generation: v.master.State.Accepted.PolicyGeneration,
 		Groups: []string{"home", "work"}, Devices: []string{"r"},
-		Entries: []NamedEntry{{Path: "a", Groups: []string{"work"}}}}
+		Entries: []format.NamedEntry{{Path: "a", Groups: []string{"work"}}}}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("names = %+v, want %+v", names, want)
 	}
@@ -397,7 +401,7 @@ func TestNamesFile(t *testing.T) {
 	genuine := must[[]byte](t)(os.ReadFile(path))
 	old := *names
 	old.Generation--
-	catalog := v.files()[catalogFile(v.master.Identity.DeviceID)]
+	catalog := v.files()[format.CatalogFile(v.master.Identity.DeviceID)]
 	altered := slices.Clone(genuine)
 	altered[len(altered)-30] ^= 1
 	for name, data := range map[string][]byte{
@@ -409,7 +413,7 @@ func TestNamesFile(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 		check(t, v.master.EnsureNames(v.ck))
-		must[*Names](t)(v.master.ReadNames(v.ck))
+		must[*format.Names](t)(v.master.ReadNames(v.ck))
 	}
 }
 
@@ -462,8 +466,8 @@ func TestOpenIsFast(t *testing.T) {
 	v := newTestVault(t)
 	v.change(func(e *Edit) error {
 		for i := range 1000 {
-			path := "folder" + string(rune('a'+i%26)) + "/" + newID()
-			if err := e.SetFields(path, []Field{{"password", "x"}}); err != nil {
+			path := "folder" + string(rune('a'+i%26)) + "/" + format.NewID()
+			if err := e.SetFields(path, []format.Field{{Name: "password", Value: "x"}}); err != nil {
 				return err
 			}
 		}

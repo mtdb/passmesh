@@ -1,4 +1,4 @@
-package vault
+package format
 
 import (
 	"maps"
@@ -9,9 +9,9 @@ import (
 )
 
 // IsActive reports whether the device has not been revoked.
-func (d *Device) IsActive() bool { return d.Status == statusActive }
+func (d *Device) IsActive() bool { return d.Status == StatusActive }
 
-func (p *Policy) device(id string) *Device {
+func (p *Policy) DeviceByID(id string) *Device {
 	i := slices.IndexFunc(p.Devices, func(d Device) bool { return d.ID == id })
 	if i < 0 {
 		return nil
@@ -22,7 +22,7 @@ func (p *Policy) device(id string) *Device {
 // FindDevice finds a device by ID or by name. An active device wins over a
 // revoked one with the same name.
 func (p *Policy) FindDevice(name string) *Device {
-	if d := p.device(name); d != nil {
+	if d := p.DeviceByID(name); d != nil {
 		return d
 	}
 	var found *Device
@@ -43,7 +43,7 @@ func (p *Policy) FindEntry(path string) *PolicyEntry {
 	return &p.Entries[i]
 }
 
-func (p *Policy) findGroup(name string) (id string, found bool) {
+func (p *Policy) FindGroup(name string) (id string, found bool) {
 	for _, g := range p.Groups {
 		if g.Name == name {
 			return g.ID, true
@@ -74,8 +74,8 @@ func (p *Policy) CanRead(d *Device, e *PolicyEntry) bool {
 		slices.ContainsFunc(d.Groups, func(id string) bool { return slices.Contains(e.Groups, id) })
 }
 
-// recipients returns the SK of every device that can read e.
-func (p *Policy) recipients(e *PolicyEntry) []string {
+// Recipients returns the SK of every device that can read e.
+func (p *Policy) Recipients(e *PolicyEntry) []string {
 	var keys []string
 	for i := range p.Devices {
 		if d := &p.Devices[i]; p.CanRead(d, e) {
@@ -86,8 +86,8 @@ func (p *Policy) recipients(e *PolicyEntry) []string {
 	return keys
 }
 
-// readable returns the catalog entries of a device, sorted by path.
-func (p *Policy) readable(d *Device) []CatalogEntry {
+// Readable returns the catalog entries of a device, sorted by path.
+func (p *Policy) Readable(d *Device) []CatalogEntry {
 	entries := []PolicyEntry{}
 	for i := range p.Entries {
 		if p.CanRead(d, &p.Entries[i]) {
@@ -95,10 +95,10 @@ func (p *Policy) readable(d *Device) []CatalogEntry {
 		}
 	}
 	slices.SortFunc(entries, func(a, b PolicyEntry) int { return strings.Compare(a.Path, b.Path) })
-	return catalogEntries(entries)
+	return CatalogEntries(entries)
 }
 
-func (p *Policy) clone() *Policy {
+func (p *Policy) Clone() *Policy {
 	c := *p
 	c.Groups = slices.Clone(p.Groups)
 	c.Devices = slices.Clone(p.Devices)
@@ -120,12 +120,12 @@ type AccessChange struct {
 	Loses  []string
 }
 
-// accessChanges compares two policies for every device except the master.
-func accessChanges(old, next *Policy) []AccessChange {
+// AccessChanges compares two policies for every device except the master.
+func AccessChanges(old, next *Policy) []AccessChange {
 	paths := func(p *Policy, id string) map[string]string {
 		out := map[string]string{}
-		if d := p.device(id); d != nil {
-			for _, e := range p.readable(d) {
+		if d := p.DeviceByID(id); d != nil {
+			for _, e := range p.Readable(d) {
 				out[e.ID] = e.Path
 			}
 		}
@@ -155,9 +155,9 @@ func accessChanges(old, next *Policy) []AccessChange {
 	return changes
 }
 
-// names builds the content of the local names file.
-func (p *Policy) names() *Names {
-	n := &Names{Schema: schema, Kind: "names", Generation: p.Generation}
+// Names builds the content of the local Names file.
+func (p *Policy) Names() *Names {
+	n := &Names{Schema: Schema, Kind: "names", Generation: p.Generation}
 	groups := map[string]string{}
 	for _, g := range p.Groups {
 		groups[g.ID] = g.Name
@@ -175,7 +175,7 @@ func (p *Policy) names() *Names {
 	return n
 }
 
-func parseKeys(armored []string) ([]*crypto.PublicKey, error) {
+func ParseKeys(armored []string) ([]*crypto.PublicKey, error) {
 	keys := make([]*crypto.PublicKey, len(armored))
 	for i, text := range armored {
 		key, err := crypto.ParsePublic(text)
@@ -185,4 +185,18 @@ func parseKeys(armored []string) ([]*crypto.PublicKey, error) {
 		keys[i] = key
 	}
 	return keys, nil
+}
+
+// Files returns the path of every file that a repository with this policy has.
+func (p *Policy) Files() map[string]bool {
+	files := map[string]bool{VaultFile: true, PolicyFile: true}
+	for _, d := range p.Devices {
+		if d.IsActive() {
+			files[CatalogFile(d.ID)] = true
+		}
+	}
+	for _, e := range p.Entries {
+		files[EntryFile(e.ID)] = true
+	}
+	return files
 }

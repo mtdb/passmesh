@@ -196,7 +196,8 @@ The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change the
 | Package | Responsibility |
 | --- | --- |
 | `cmd/passmesh` | Commands, prompts and output |
-| `internal/vault` | Format, validation, access rules, reading and publishing |
+| `internal/format` | Format, validation, access rules and the checks before content is released; shared with the Android app |
+| `internal/vault` | Device state, reading from Git and publishing |
 | `internal/crypto` | The only package that uses GopenPGP |
 | `internal/git` | Runs `git` and `ssh` |
 | `internal/keys` | Secret Service, kernel keyring and key files |

@@ -1,4 +1,4 @@
-package vault
+package format
 
 import (
 	"errors"
@@ -15,13 +15,13 @@ func parseExample(kind string, data []byte) error {
 		return parseCatalog(string(data))
 	case "entry":
 		var e Entry
-		return errors.Join(decode(data, maxEntrySize, &e), e.check())
+		return errors.Join(Decode(data, MaxEntrySize, &e), e.Check())
 	case "policy":
 		var p Policy
-		if err := decode(data, maxIndexSize, &p); err != nil {
+		if err := Decode(data, MaxIndexSize, &p); err != nil {
 			return err
 		}
-		return p.check()
+		return p.Check()
 	case "request":
 		_, err := ParseRequest(data)
 		return err
@@ -42,5 +42,15 @@ func TestFormatExamples(t *testing.T) {
 				t.Errorf("%s/%s: %v", dir, filepath.Base(file), err)
 			}
 		}
+	}
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
 	}
 }

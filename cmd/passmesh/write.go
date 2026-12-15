@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"passmesh/internal/format"
 	"passmesh/internal/vault"
 )
 
@@ -102,7 +103,7 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 	return nil
 }
 
-func (a *app) showAccessChanges(changes []vault.AccessChange) {
+func (a *app) showAccessChanges(changes []format.AccessChange) {
 	for _, change := range changes {
 		for _, path := range change.Gains {
 			a.note("%s gains %s", change.Device, path)
@@ -123,29 +124,29 @@ func unless(force bool, ask approval) approval {
 // readFields parses the format of "edit" and "--stdin": the password on the
 // first line, then one "name: value" per line. An empty first line means that
 // there is no password.
-func readFields(text string) ([]vault.Field, error) {
-	var fields []vault.Field
+func readFields(text string) ([]format.Field, error) {
+	var fields []format.Field
 	for i, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		switch {
 		case line == "":
 			continue
 		case i == 0:
-			fields = append(fields, vault.Field{Name: passwordField, Value: line})
+			fields = append(fields, format.Field{Name: passwordField, Value: line})
 			continue
 		}
 		name, value, found := strings.Cut(line, ": ")
 		if !found {
 			name, found = strings.CutSuffix(line, ":")
 		}
-		name = vault.NormalizePath(strings.TrimSpace(name))
-		if !found || vault.CheckName(name) != nil {
+		name = format.NormalizePath(strings.TrimSpace(name))
+		if !found || format.CheckName(name) != nil {
 			return nil, fmt.Errorf("line %d is not in the form \"name: value\"", i+1)
 		}
-		if slices.ContainsFunc(fields, func(f vault.Field) bool { return f.Name == name }) {
+		if slices.ContainsFunc(fields, func(f format.Field) bool { return f.Name == name }) {
 			return nil, fmt.Errorf("line %d repeats a field name", i+1)
 		}
-		fields = append(fields, vault.Field{Name: name, Value: value})
+		fields = append(fields, format.Field{Name: name, Value: value})
 	}
 	if len(fields) == 0 {
 		return nil, errors.New("the entry would be empty")
@@ -154,7 +155,7 @@ func readFields(text string) ([]vault.Field, error) {
 }
 
 // writeFields is the reverse of readFields.
-func writeFields(fields []vault.Field) (string, error) {
+func writeFields(fields []format.Field) (string, error) {
 	var password string
 	var rest strings.Builder
 	for _, f := range fields {
@@ -184,7 +185,7 @@ func (a *app) readStdin() (string, error) {
 	return string(data), nil
 }
 
-func (a *app) readInput() ([]vault.Field, error) {
+func (a *app) readInput() ([]format.Field, error) {
 	text, err := a.readStdin()
 	if err != nil {
 		return nil, err
@@ -193,7 +194,7 @@ func (a *app) readInput() ([]vault.Field, error) {
 }
 
 // askPassword asks for a new password, twice unless echo is set.
-func (a *app) askPassword(echo bool) ([]vault.Field, error) {
+func (a *app) askPassword(echo bool) ([]format.Field, error) {
 	var password string
 	if echo {
 		text, err := a.prompt.line("Password: ")
@@ -218,13 +219,13 @@ func (a *app) askPassword(echo bool) ([]vault.Field, error) {
 	if password == "" {
 		return nil, errors.New("the password must not be empty")
 	}
-	return []vault.Field{{Name: passwordField, Value: password}}, nil
+	return []format.Field{{Name: passwordField, Value: password}}, nil
 }
 
 // newPath normalizes and checks a path given for a new entry.
 func newPath(path string) (string, error) {
-	path = vault.NormalizePath(path)
-	if err := vault.CheckPath(path); err != nil {
+	path = format.NormalizePath(path)
+	if err := format.CheckPath(path); err != nil {
 		return "", fmt.Errorf("%w: %v", errUsage, err)
 	}
 	return path, nil
@@ -241,7 +242,7 @@ func (a *app) insert(c *call) error {
 				return err
 			}
 		}
-		read := func() ([]vault.Field, error) { return a.askPassword(c.has("echo")) }
+		read := func() ([]format.Field, error) { return a.askPassword(c.has("echo")) }
 		if c.has("stdin") {
 			read = a.readInput
 		}
@@ -259,7 +260,7 @@ func (a *app) insert(c *call) error {
 func normalized(names []string) []string {
 	out := make([]string, len(names))
 	for i, name := range names {
-		out[i] = vault.NormalizePath(name)
+		out[i] = format.NormalizePath(name)
 	}
 	return out
 }
@@ -289,19 +290,19 @@ func passwordLength(c *call) (int, error) {
 }
 
 // withPassword sets the password in fields. A new one goes first.
-func withPassword(fields []vault.Field, password string) []vault.Field {
-	field := vault.Field{Name: passwordField, Value: password}
-	if i := fieldIndex(vault.FieldNames(fields), passwordField); i >= 0 {
+func withPassword(fields []format.Field, password string) []format.Field {
+	field := format.Field{Name: passwordField, Value: password}
+	if i := fieldIndex(format.FieldNames(fields), passwordField); i >= 0 {
 		fields[i] = field
 		return fields
 	}
-	return append([]vault.Field{field}, fields...)
+	return append([]format.Field{field}, fields...)
 }
 
 // setPassword creates an entry, or asks before it replaces the password of an
 // existing one and keeps its other fields.
 func (a *app) setPassword(edit *vault.Edit, path, password string, force bool) error {
-	var fields []vault.Field
+	var fields []format.Field
 	if edit.Policy().FindEntry(path) != nil {
 		if err := a.require("The entry already exists. Replace its password?", force); err != nil {
 			return err
@@ -345,13 +346,13 @@ func (a *app) generate(c *call) error {
 }
 
 func (a *app) edit(c *call) error {
-	path := vault.NormalizePath(c.args[0])
+	path := format.NormalizePath(c.args[0])
 	return a.change(showAccess, func(edit *vault.Edit) error {
 		old, err := edit.Fields(path)
 		if err != nil {
 			return err
 		}
-		var fields []vault.Field
+		var fields []format.Field
 		if c.has("stdin") {
 			fields, err = a.readInput()
 		} else {
@@ -374,9 +375,9 @@ func (a *app) edit(c *call) error {
 // metadataField returns the name of a field that "append" may write. It must
 // also fit the format of "edit".
 func metadataField(name string) (string, error) {
-	name = vault.NormalizePath(strings.TrimSpace(name))
+	name = format.NormalizePath(strings.TrimSpace(name))
 	switch {
-	case vault.CheckName(name) != nil || strings.Contains(name, ": "):
+	case format.CheckName(name) != nil || strings.Contains(name, ": "):
 		return "", fmt.Errorf("%w: the field name is not valid", errUsage)
 	case name == passwordField:
 		return "", fmt.Errorf("%w: change the password with \"edit\" or \"generate\"", errUsage)
@@ -406,7 +407,7 @@ func (a *app) readValue(stdin bool) (string, error) {
 }
 
 func (a *app) appendField(c *call) error {
-	path := vault.NormalizePath(c.args[0])
+	path := format.NormalizePath(c.args[0])
 	name, err := metadataField(c.args[1])
 	if err != nil {
 		return err
@@ -416,7 +417,7 @@ func (a *app) appendField(c *call) error {
 		if err != nil {
 			return err
 		}
-		position := fieldIndex(vault.FieldNames(fields), name)
+		position := fieldIndex(format.FieldNames(fields), name)
 		if position >= 0 {
 			if err := a.require("The field already exists. Replace its value?", c.has("force")); err != nil {
 				return err
@@ -426,7 +427,7 @@ func (a *app) appendField(c *call) error {
 		if err != nil {
 			return err
 		}
-		field := vault.Field{Name: name, Value: value}
+		field := format.Field{Name: name, Value: value}
 		switch {
 		case position < 0:
 			fields = append(fields, field)
@@ -441,12 +442,12 @@ func (a *app) appendField(c *call) error {
 
 // sameFields ignores the position of the password, which the edit format
 // always puts first.
-func sameFields(a, b []vault.Field) bool {
+func sameFields(a, b []format.Field) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	rest := func(fields []vault.Field) []vault.Field {
-		i := fieldIndex(vault.FieldNames(fields), passwordField)
+	rest := func(fields []format.Field) []format.Field {
+		i := fieldIndex(format.FieldNames(fields), passwordField)
 		if i < 0 {
 			return fields
 		}
@@ -456,7 +457,7 @@ func sameFields(a, b []vault.Field) bool {
 }
 
 func (a *app) move(c *call) error {
-	from, to := vault.NormalizePath(c.args[0]), c.args[1]
+	from, to := format.NormalizePath(c.args[0]), c.args[1]
 	if strings.HasSuffix(to, "/") {
 		// A folder: keep the entry's own name.
 		to += from[strings.LastIndex(from, "/")+1:]
@@ -469,7 +470,7 @@ func (a *app) move(c *call) error {
 }
 
 func (a *app) remove(c *call) error {
-	path := vault.NormalizePath(c.args[0])
+	path := format.NormalizePath(c.args[0])
 	return a.change(unless(c.has("force"), askAlways), func(edit *vault.Edit) error {
 		if err := edit.Remove(path); err != nil {
 			return err
@@ -491,7 +492,7 @@ func (a *app) share(c *call) error {
 		return err
 	}
 	return a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
-		return edit.Share(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
+		return edit.Share(format.NormalizePath(c.args[0]), normalized(c.flags["group"]))
 	})
 }
 
@@ -503,7 +504,7 @@ func (a *app) reduceAccess(c *call, prepare func(*vault.Edit) error) error {
 		if err := prepare(edit); err != nil {
 			return err
 		}
-		lost = slices.ContainsFunc(edit.AccessChanges(), func(change vault.AccessChange) bool { return len(change.Loses) > 0 })
+		lost = slices.ContainsFunc(edit.AccessChanges(), func(change format.AccessChange) bool { return len(change.Loses) > 0 })
 		return nil
 	})
 	if err != nil {
@@ -520,20 +521,20 @@ func (a *app) unshare(c *call) error {
 		return err
 	}
 	return a.reduceAccess(c, func(edit *vault.Edit) error {
-		return edit.Unshare(vault.NormalizePath(c.args[0]), normalized(c.flags["group"]))
+		return edit.Unshare(format.NormalizePath(c.args[0]), normalized(c.flags["group"]))
 	})
 }
 
 func (a *app) groupAdd(c *call) error {
-	return a.change(showAccess, func(edit *vault.Edit) error { return edit.AddGroup(vault.NormalizePath(c.args[0])) })
+	return a.change(showAccess, func(edit *vault.Edit) error { return edit.AddGroup(format.NormalizePath(c.args[0])) })
 }
 
 func (a *app) groupRemove(c *call) error {
-	return a.reduceAccess(c, func(edit *vault.Edit) error { return edit.RemoveGroup(vault.NormalizePath(c.args[0])) })
+	return a.reduceAccess(c, func(edit *vault.Edit) error { return edit.RemoveGroup(format.NormalizePath(c.args[0])) })
 }
 
 // withPolicy reads the local policy, without using the network.
-func (a *app) withPolicy(use func(*vault.Policy) error) error {
+func (a *app) withPolicy(use func(*format.Policy) error) error {
 	client, err := vault.Load(a.dirs.vault())
 	if err != nil {
 		return err
@@ -556,7 +557,7 @@ func (a *app) withPolicy(use func(*vault.Policy) error) error {
 }
 
 func (a *app) groupList(c *call) error {
-	return a.withPolicy(func(policy *vault.Policy) error {
+	return a.withPolicy(func(policy *format.Policy) error {
 		names := []string{}
 		for _, g := range policy.Groups {
 			names = append(names, g.Name)

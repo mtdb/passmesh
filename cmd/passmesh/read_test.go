@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"passmesh/internal/format"
 	"passmesh/internal/vault"
 )
 
@@ -99,7 +100,7 @@ func TestPrintStatus(t *testing.T) {
 func TestPrintFields(t *testing.T) {
 	out := new(bytes.Buffer)
 	a := &app{out: out}
-	entry := &vault.Entry{Path: "dev/github", Fields: []vault.Field{
+	entry := &format.Entry{Path: "dev/github", Fields: []format.Field{
 		{Name: passwordField, Value: "hunter2"},
 		{Name: "username", Value: "someone"},
 	}}
@@ -115,7 +116,7 @@ func TestPrintFields(t *testing.T) {
 	equal(t, "all fields", out.String(), "hunter2\nusername: someone\n")
 
 	out.Reset()
-	meta := &vault.Entry{Path: "dev/github", Fields: []vault.Field{{Name: "url", Value: "https://example.org"}}}
+	meta := &format.Entry{Path: "dev/github", Fields: []format.Field{{Name: "url", Value: "https://example.org"}}}
 	if err := a.printFields(newCall(nil, "all"), meta); err != nil {
 		t.Fatal(err)
 	}

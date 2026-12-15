@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/keys"
 )
@@ -29,7 +30,7 @@ var (
 // whether the vault has a remote.
 var errURLMismatch = errors.New("the repository URL in config.json does not match the state of the vault; run \"passmesh remote add <url>\"")
 
-// Names of the files in a backup directory.
+// format.Names of the files in a backup directory.
 const (
 	BackupKey  = "master-key.asc"
 	BackupRepo = "vault.git"
@@ -62,7 +63,7 @@ func (c *Client) AsMaster(url string, sk *crypto.PrivateKey) (*Master, error) {
 func newMaster(dirs Dirs, url, deviceID, name string, ckRef CKRef, sk *crypto.PrivateKey, noPrompt bool) (*Master, error) {
 	c := &Client{
 		Dirs: dirs,
-		Identity: Identity{Schema: schema, Role: RoleMaster, DeviceID: deviceID, Name: name,
+		Identity: Identity{Schema: format.Schema, Role: RoleMaster, DeviceID: deviceID, Name: name,
 			CK: ckRef, MasterFingerprint: sk.Fingerprint()},
 		State: State{Setup: true},
 		repo:  &git.Repo{Dir: dirs.masterRepo()},
@@ -74,7 +75,7 @@ func newMaster(dirs Dirs, url, deviceID, name string, ckRef CKRef, sk *crypto.Pr
 // CreateVault builds a new vault locally. Finish publishes it. Without a url
 // the vault has no remote until Attach.
 func CreateVault(dirs Dirs, url, name string, ckRef CKRef, ck, sk *crypto.PrivateKey, noPrompt bool) (*Master, error) {
-	id := newID()
+	id := format.NewID()
 	m, err := newMaster(dirs, url, id, name, ckRef, sk, noPrompt)
 	if err != nil {
 		return nil, err
@@ -91,11 +92,11 @@ func CreateVault(dirs Dirs, url, name string, ckRef CKRef, ck, sk *crypto.Privat
 			return nil, m.discardRepo(err)
 		}
 	}
-	old := &Policy{Schema: schema, Kind: "policy", MasterID: id,
-		Groups: []Group{}, Devices: []Device{}, Entries: []PolicyEntry{}}
-	next := old.clone()
+	old := &format.Policy{Schema: format.Schema, Kind: "policy", MasterID: id,
+		Groups: []format.Group{}, Devices: []format.Device{}, Entries: []format.PolicyEntry{}}
+	next := old.Clone()
 	next.Devices = append(next.Devices, *device)
-	e := &Edit{m: m, old: old, next: next, contents: map[string]*Entry{}}
+	e := &Edit{m: m, old: old, next: next, contents: map[string]*format.Entry{}}
 	position, err := e.commit()
 	if err != nil {
 		return nil, m.discardRepo(err)
@@ -182,13 +183,13 @@ func RestoreVault(dirs Dirs, url, backupRepo string, ckRef CKRef, ck, sk *crypto
 	}
 	m.State.Accepted = position
 	m.Identity.DeviceID = policy.MasterID
-	next := policy.clone()
-	device := next.device(policy.MasterID)
+	next := policy.Clone()
+	device := next.DeviceByID(policy.MasterID)
 	m.Identity.Name = device.Name
 	if device.CK, err = armorPublic(ck); err != nil {
 		return nil, m.discardRepo(err)
 	}
-	e := &Edit{m: m, old: policy, next: next, contents: map[string]*Entry{},
+	e := &Edit{m: m, old: policy, next: next, contents: map[string]*format.Entry{},
 		minGeneration: minGeneration, allCatalogs: true}
 	if position, err = e.commit(); err != nil {
 		return nil, m.discardRepo(err)
@@ -199,7 +200,7 @@ func RestoreVault(dirs Dirs, url, backupRepo string, ckRef CKRef, ck, sk *crypto
 
 // restoreBase verifies the backup and returns the newest version available
 // from it and the remote.
-func (m *Master) restoreBase(backupRepo string) (*Policy, Position, error) {
+func (m *Master) restoreBase(backupRepo string) (*format.Policy, Position, error) {
 	backup, err := m.repo.FetchFrom(backupRepo)
 	if err != nil {
 		return nil, Position{}, err
@@ -462,7 +463,7 @@ func (m *Master) checkContinues(tip string) error {
 
 // verifySuccessor checks that commit is a complete and newer version of the
 // vault, including this device's catalog, and returns its full position.
-func (m *Master) verifySuccessor(commit string, ck *crypto.PrivateKey) (*Policy, Position, error) {
+func (m *Master) verifySuccessor(commit string, ck *crypto.PrivateKey) (*format.Policy, Position, error) {
 	policy, position, err := m.verifyAll(commit)
 	if err != nil {
 		return nil, Position{}, err
@@ -481,8 +482,8 @@ func (m *Master) verifySuccessor(commit string, ck *crypto.PrivateKey) (*Policy,
 	return policy, position, nil
 }
 
-// Policy returns the accepted policy.
-func (m *Master) Policy() (*Policy, error) {
+// format.Policy returns the accepted policy.
+func (m *Master) Policy() (*format.Policy, error) {
 	if err := m.Ready(); err != nil {
 		return nil, err
 	}
@@ -496,70 +497,56 @@ func (m *Master) Policy() (*Policy, error) {
 	return policy, nil
 }
 
-func (m *Master) openPolicy(commit string) (*Policy, string, error) {
+func (m *Master) openPolicy(commit string) (*format.Policy, string, error) {
 	if _, err := readMaster(m.repo, commit, m.Identity.MasterFingerprint); err != nil {
 		return nil, "", err
 	}
-	data, err := m.repo.Read(commit, policyFile, maxIndexSize+cipherOverhead)
+	data, err := m.repo.Read(commit, format.PolicyFile, format.MaxIndexSize+format.CipherOverhead)
 	if err != nil {
 		return nil, "", err
 	}
 	policy, err := m.decodePolicy(data)
-	return policy, hash(data), err
+	return policy, format.Hash(data), err
 }
 
-func (m *Master) decodePolicy(data []byte) (*Policy, error) {
-	plain, err := crypto.Open(data, m.sk, m.pub, maxIndexSize)
+func (m *Master) decodePolicy(data []byte) (*format.Policy, error) {
+	plain, err := crypto.Open(data, m.sk, m.pub, format.MaxIndexSize)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}
-	var policy Policy
-	if err := decode(plain, maxIndexSize, &policy); err != nil {
+	var policy format.Policy
+	if err := format.Decode(plain, format.MaxIndexSize, &policy); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}
-	if err := policy.check(); err != nil {
+	if err := policy.Check(); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}
 	return &policy, nil
 }
 
-// files returns the path of every file that a repository with this policy has.
-func (p *Policy) files() map[string]bool {
-	files := map[string]bool{vaultFile: true, policyFile: true}
-	for _, d := range p.Devices {
-		if d.IsActive() {
-			files[catalogFile(d.ID)] = true
-		}
-	}
-	for _, e := range p.Entries {
-		files[entryFile(e.ID)] = true
-	}
-	return files
-}
-
 // listAgainst lists commit and checks that it has exactly the files of policy.
-func (m *Master) listAgainst(commit string, policy *Policy) (map[string]string, error) {
+func (m *Master) listAgainst(commit string, policy *format.Policy) (map[string]string, error) {
 	listed, err := m.repo.List(commit)
 	if err != nil {
-		return nil, invalid("%v", err)
+		return nil, format.Invalid("%v", err)
 	}
-	want := policy.files()
+	want := policy.Files()
 	oids := map[string]string{}
 	for _, file := range listed {
 		if !want[file.Path] {
-			return nil, invalid("the repository contains an unexpected file")
+			return nil, format.Invalid("the repository contains an unexpected file")
 		}
 		oids[file.Path] = file.OID
 	}
 	if len(oids) != len(want) {
-		return nil, invalid("the repository is missing files")
+		return nil, format.Invalid("the repository is missing files")
 	}
 	return oids, nil
 }
 
 // verifyAll checks that commit holds exactly what its policy describes. The
 // position lacks the catalog, which only CK can open.
-func (m *Master) verifyAll(commit string) (*Policy, Position, error) {
+func (m *Master) verifyAll(commit string) (*format.Policy, Position, error) {
 	policy, sum, err := m.openPolicy(commit)
 	if err != nil {
 		return nil, Position{}, err
@@ -570,11 +557,11 @@ func (m *Master) verifyAll(commit string) (*Policy, Position, error) {
 	var paths []string
 	want := map[string]string{}
 	for _, e := range policy.Entries {
-		paths = append(paths, entryFile(e.ID))
-		want[entryFile(e.ID)] = e.SHA256
+		paths = append(paths, format.EntryFile(e.ID))
+		want[format.EntryFile(e.ID)] = e.SHA256
 	}
-	err = m.repo.ReadAll(commit, paths, maxEntrySize+cipherOverhead, func(path string, data []byte) error {
-		if hash(data) != want[path] {
+	err = m.repo.ReadAll(commit, paths, format.MaxEntrySize+format.CipherOverhead, func(path string, data []byte) error {
+		if format.Hash(data) != want[path] {
 			return fmt.Errorf("%w: an entry file is not the one in the policy", crypto.ErrVerify)
 		}
 		return nil
@@ -583,12 +570,12 @@ func (m *Master) verifyAll(commit string) (*Policy, Position, error) {
 }
 
 // writeNames replaces the local names file used for shell completion.
-func (m *Master) writeNames(policy *Policy) error {
-	data, err := encode(policy.names(), maxIndexSize)
+func (m *Master) writeNames(policy *format.Policy) error {
+	data, err := format.Encode(policy.Names(), format.MaxIndexSize)
 	if err != nil {
 		return err
 	}
-	ck, err := crypto.ParsePublic(policy.device(policy.MasterID).CK)
+	ck, err := crypto.ParsePublic(policy.DeviceByID(policy.MasterID).CK)
 	if err != nil {
 		return err
 	}
@@ -630,8 +617,8 @@ type exposure struct {
 
 // add records one version of the policy. The current one lists the entries
 // that still exist.
-func (x *exposure) add(policy *Policy, current bool) {
-	device := policy.device(x.deviceID)
+func (x *exposure) add(policy *format.Policy, current bool) {
+	device := policy.DeviceByID(x.deviceID)
 	for i := range policy.Entries {
 		e := &policy.Entries[i]
 		if _, known := x.latest[e.ID]; !known {
@@ -662,7 +649,7 @@ func (m *Master) Exposed(deviceID string) ([]ExposedEntry, error) {
 	}
 	found := &exposure{deviceID: deviceID, latest: map[string]ExposedEntry{}, readable: map[string]bool{}}
 	current := true
-	err = m.repo.ReadFromCommits(commits, policyFile, maxIndexSize+cipherOverhead, func(data []byte) error {
+	err = m.repo.ReadFromCommits(commits, format.PolicyFile, format.MaxIndexSize+format.CipherOverhead, func(data []byte) error {
 		policy, err := m.decodePolicy(data)
 		if err != nil {
 			return err

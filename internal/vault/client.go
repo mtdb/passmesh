@@ -1,3 +1,5 @@
+// Package vault keeps a device's local state, reads the vault from its Git
+// repository, and publishes it from the master. See docs/core.md.
 package vault
 
 import (
@@ -7,10 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/keys"
 )
@@ -145,7 +147,7 @@ func readIdentity(dirs Dirs) (*Identity, error) {
 		}
 		return nil, err
 	}
-	if identity.Schema != schema || (identity.Role != RoleMaster && identity.Role != RoleReader) {
+	if identity.Schema != format.Schema || (identity.Role != RoleMaster && identity.Role != RoleReader) {
 		return nil, errors.New("device.json is not valid")
 	}
 	return &identity, nil
@@ -191,23 +193,23 @@ func (c *Client) saveIdentity() error { return writeJSON(c.Dirs.identity(), c.Id
 // NewReader sets up a reader device and returns its request file.
 func NewReader(dirs Dirs, name string, ckRef CKRef, ck, sk *crypto.PrivateKey) (request []byte, err error) {
 	c := &Client{Dirs: dirs, Identity: Identity{
-		Schema: schema, Role: RoleReader, DeviceID: newID(), Name: name, CK: ckRef,
+		Schema: format.Schema, Role: RoleReader, DeviceID: format.NewID(), Name: name, CK: ckRef,
 	}}
 	device, err := newDevice(c.Identity.DeviceID, name, ck, sk)
 	if err != nil {
 		return nil, err
 	}
-	request, err = encode(Request{
-		Schema: schema, Kind: "request", DeviceID: device.ID, Name: name, CK: device.CK, SK: device.SK,
-	}, maxRequestSize)
+	request, err = format.Encode(format.Request{
+		Schema: format.Schema, Kind: "request", DeviceID: device.ID, Name: name, CK: device.CK, SK: device.SK,
+	}, format.MaxRequestSize)
 	if err != nil {
 		return nil, err
 	}
 	return append(request, '\n'), c.saveIdentity()
 }
 
-func newDevice(id, name string, ck, sk *crypto.PrivateKey) (*Device, error) {
-	if err := CheckName(name); err != nil {
+func newDevice(id, name string, ck, sk *crypto.PrivateKey) (*format.Device, error) {
+	if err := format.CheckName(name); err != nil {
 		return nil, err
 	}
 	ckText, err := armorPublic(ck)
@@ -218,7 +220,7 @@ func newDevice(id, name string, ck, sk *crypto.PrivateKey) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Device{ID: id, Name: name, Status: statusActive, CK: ckText, SK: skText, Groups: []string{}}, nil
+	return &format.Device{ID: id, Name: name, Status: format.StatusActive, CK: ckText, SK: skText, Groups: []string{}}, nil
 }
 
 func armorPublic(key *crypto.PrivateKey) (string, error) {
@@ -231,7 +233,7 @@ func armorPublic(key *crypto.PrivateKey) (string, error) {
 
 // Vault is a verified view of one commit.
 type Vault struct {
-	Catalog *Catalog
+	Catalog *format.Catalog
 	client  *Client
 	commit  string
 	master  *crypto.PublicKey
@@ -240,44 +242,11 @@ type Vault struct {
 // readMaster reads the master's public key and checks it against the pinned
 // fingerprint.
 func readMaster(repo *git.Repo, commit, pinned string) (*crypto.PublicKey, error) {
-	data, err := repo.Read(commit, vaultFile, maxVaultSize)
+	data, err := repo.Read(commit, format.VaultFile, format.MaxVaultSize)
 	if err != nil {
 		return nil, err
 	}
-	var info VaultInfo
-	if err := decode(data, maxVaultSize, &info); err != nil {
-		return nil, err
-	}
-	if info.Schema != schema {
-		return nil, invalid("unsupported schema")
-	}
-	key, err := crypto.ParsePublic(info.MasterPublicKey)
-	if err != nil {
-		return nil, invalid("the master key: %v", err)
-	}
-	if pinned == "" || key.Fingerprint() != pinned {
-		return nil, fmt.Errorf("%w: the vault belongs to a different master", crypto.ErrVerify)
-	}
-	return key, nil
-}
-
-// openVerified decrypts and verifies one vault file with key, then decodes it
-// and checks it with check. No content is returned unless every check passes.
-func openVerified[T any](data []byte, key *crypto.PrivateKey, master *crypto.PublicKey, limit int,
-	check func(*T) error,
-) (*T, error) {
-	plain, err := crypto.Open(data, key, master, limit)
-	if err != nil {
-		return nil, err
-	}
-	var v T
-	if err := decode(plain, limit, &v); err != nil {
-		return nil, err
-	}
-	if err := check(&v); err != nil {
-		return nil, err
-	}
-	return &v, nil
+	return format.OpenVaultInfo(data, pinned)
 }
 
 // readCatalog reads, verifies and checks this device's catalog in commit.
@@ -290,17 +259,17 @@ func (c *Client) readCatalog(commit, pinned string, ck *crypto.PrivateKey) (*Vau
 	if err != nil {
 		return nil, Position{}, err
 	}
-	catalog, err := openCatalog(data, ck, master, c.Identity.DeviceID)
+	catalog, err := format.OpenCatalog(data, ck, master, c.Identity.DeviceID)
 	if err != nil {
 		return nil, Position{}, err
 	}
 	return &Vault{Catalog: catalog, client: c, commit: commit, master: master},
-		Position{Commit: commit, Generation: catalog.Generation, CatalogSHA256: hash(data)}, nil
+		Position{Commit: commit, Generation: catalog.Generation, CatalogSHA256: format.Hash(data)}, nil
 }
 
 // readCatalogFile reads this device's encrypted catalog from commit.
 func (c *Client) readCatalogFile(commit string) ([]byte, error) {
-	data, err := c.repo.Read(commit, catalogFile(c.Identity.DeviceID), maxIndexSize+cipherOverhead)
+	data, err := c.repo.Read(commit, format.CatalogFile(c.Identity.DeviceID), format.MaxIndexSize+format.CipherOverhead)
 	if errors.Is(err, git.ErrMissing) && !c.repo.Offline {
 		return nil, fmt.Errorf(
 			"%w: the vault has no catalog for this device, which is not approved yet or was revoked", crypto.ErrVerify)
@@ -308,31 +277,14 @@ func (c *Client) readCatalogFile(commit string) ([]byte, error) {
 	return data, err
 }
 
-// openCatalog decrypts, verifies and checks the catalog of one device.
-func openCatalog(data []byte, ck *crypto.PrivateKey, master *crypto.PublicKey, deviceID string) (*Catalog, error) {
-	catalog, err := openVerified(data, ck, master, maxIndexSize, func(c *Catalog) error {
-		if err := c.check(); err != nil {
-			return err
-		}
-		if c.DeviceID != deviceID {
-			return fmt.Errorf("%w: it belongs to another device", crypto.ErrVerify)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("catalog: %w", err)
-	}
-	return catalog, nil
+// checkRollback rejects a catalog older than the accepted one, or a different
+// one with the same generation.
+func checkRollback(accepted, next Position) error {
+	return format.CheckRollback(accepted.catalogVersion(), next.catalogVersion())
 }
 
-// checkRollback rejects an older catalog, or a different one with the same
-// generation.
-func checkRollback(accepted, next Position) error {
-	if next.Generation < accepted.Generation ||
-		next.Generation == accepted.Generation && next.CatalogSHA256 != accepted.CatalogSHA256 {
-		return fmt.Errorf("%w: the server returned an older or conflicting version of the vault", crypto.ErrVerify)
-	}
-	return nil
+func (p Position) catalogVersion() format.CatalogVersion {
+	return format.CatalogVersion{Generation: p.Generation, SHA256: p.CatalogSHA256}
 }
 
 // Open returns the version of the vault accepted by the last sync.
@@ -434,10 +386,10 @@ func (c *Client) prepareCache(url string) error {
 func (c *Client) checkCommitLayout(commit string) error {
 	files, err := c.repo.List(commit)
 	if err != nil {
-		return invalid("%v", err)
+		return format.Invalid("%v", err)
 	}
 	for _, file := range files {
-		if err := checkLayout(file.Path); err != nil {
+		if err := format.CheckLayout(file.Path); err != nil {
 			return err
 		}
 	}
@@ -445,7 +397,7 @@ func (c *Client) checkCommitLayout(commit string) error {
 }
 
 // Find returns the catalog entry with the given path, or ErrNotFound.
-func (v *Vault) Find(path string) (*CatalogEntry, error) {
+func (v *Vault) Find(path string) (*format.CatalogEntry, error) {
 	for i := range v.Catalog.Entries {
 		if v.Catalog.Entries[i].Path == path {
 			return &v.Catalog.Entries[i], nil
@@ -454,53 +406,25 @@ func (v *Vault) Find(path string) (*CatalogEntry, error) {
 	return nil, fmt.Errorf("entry %w", ErrNotFound)
 }
 
-// Entry reads, verifies and decrypts one entry.
-func (v *Vault) Entry(listed *CatalogEntry, sk *crypto.PrivateKey) (*Entry, error) {
+// format.Entry reads, verifies and decrypts one entry.
+func (v *Vault) Entry(listed *format.CatalogEntry, sk *crypto.PrivateKey) (*format.Entry, error) {
 	return readEntry(v.client.repo, v.commit, *listed, sk, v.master)
 }
 
-func readEntry(repo *git.Repo, commit string, listed CatalogEntry, sk *crypto.PrivateKey, master *crypto.PublicKey) (*Entry, error) {
-	data, err := readEntryFile(repo, commit, listed)
-	if err != nil {
-		return nil, err
-	}
-	entry, err := openEntry(data, sk, master)
-	if err != nil {
-		return nil, err
-	}
-	if entry.ID != listed.ID || entry.Path != listed.Path || !slices.Equal(FieldNames(entry.Fields), listed.Fields) {
-		return nil, fmt.Errorf("entry: %w: it is not the listed entry", crypto.ErrVerify)
-	}
-	return entry, nil
-}
-
-// readEntryFile reads the encrypted entry and checks it against the catalog.
-func readEntryFile(repo *git.Repo, commit string, listed CatalogEntry) ([]byte, error) {
-	data, err := repo.Read(commit, entryFile(listed.ID), maxEntrySize+cipherOverhead)
+func readEntry(repo *git.Repo, commit string, listed format.CatalogEntry, sk *crypto.PrivateKey, master *crypto.PublicKey) (*format.Entry, error) {
+	data, err := repo.Read(commit, format.EntryFile(listed.ID), format.MaxEntrySize+format.CipherOverhead)
 	if errors.Is(err, git.ErrMissing) {
 		return nil, fmt.Errorf("%w: the repository does not contain the entry", crypto.ErrVerify)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if hash(data) != listed.SHA256 {
-		return nil, fmt.Errorf("%w: the entry file is not the listed one", crypto.ErrVerify)
-	}
-	return data, nil
-}
-
-// openEntry decrypts, verifies and checks the content of an entry.
-func openEntry(data []byte, sk *crypto.PrivateKey, master *crypto.PublicKey) (*Entry, error) {
-	entry, err := openVerified(data, sk, master, maxEntrySize, (*Entry).check)
-	if err != nil {
-		return nil, fmt.Errorf("entry: %w", err)
-	}
-	return entry, nil
+	return format.OpenEntry(data, listed, sk, master)
 }
 
 // ReadNames verifies and returns the master's names file. It fails if the
 // file belongs to another generation.
-func (c *Client) ReadNames(ck *crypto.PrivateKey) (*Names, error) {
+func (c *Client) ReadNames(ck *crypto.PrivateKey) (*format.Names, error) {
 	data, err := os.ReadFile(c.Dirs.names())
 	if err != nil {
 		return nil, err
@@ -509,8 +433,8 @@ func (c *Client) ReadNames(ck *crypto.PrivateKey) (*Names, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, err := openVerified(data, ck, master, maxIndexSize, func(n *Names) error {
-		if err := n.check(); err != nil {
+	names, err := format.Open(data, ck, master, format.MaxIndexSize, func(n *format.Names) error {
+		if err := n.Check(); err != nil {
 			return err
 		}
 		if n.Generation != c.State.Accepted.PolicyGeneration {

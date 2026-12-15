@@ -1,4 +1,4 @@
-package vault
+package format
 
 import (
 	"errors"
@@ -26,10 +26,10 @@ func catalogJSON(entries ...string) string {
 
 func parseCatalog(text string) error {
 	var c Catalog
-	if err := decode([]byte(text), maxIndexSize, &c); err != nil {
+	if err := Decode([]byte(text), MaxIndexSize, &c); err != nil {
 		return err
 	}
-	return c.check()
+	return c.Check()
 }
 
 // Test 4: malformed JSON, unsafe paths and oversized files are rejected.
@@ -46,7 +46,7 @@ func TestCatalogValidation(t *testing.T) {
 	}
 	var many []string
 	for i := range maxEntries + 1 {
-		many = append(many, entryJSON(newID(), fmt.Sprint(i)))
+		many = append(many, entryJSON(NewID(), fmt.Sprint(i)))
 	}
 	var fields []string
 	for i := range maxFields + 1 {
@@ -75,7 +75,7 @@ func TestCatalogValidation(t *testing.T) {
 		"duplicate field":  replace(`["password"]`, `["a","a"]`),
 		"too many fields":  replace(`["password"]`, `[`+strings.Join(fields, ",")+`]`),
 		"too many entries": catalogJSON(many...),
-		"too large":        valid + strings.Repeat(" ", maxIndexSize),
+		"too large":        valid + strings.Repeat(" ", MaxIndexSize),
 	} {
 		if err := parseCatalog(text); !errors.Is(err, ErrFormat) {
 			t.Errorf("%s: got %v, want ErrFormat", name, err)
@@ -101,7 +101,7 @@ func TestCheckPath(t *testing.T) {
 }
 
 func TestCheckID(t *testing.T) {
-	if err := checkID(newID()); err != nil {
+	if err := checkID(NewID()); err != nil {
 		t.Error(err)
 	}
 	for _, id := range []string{"", strings.ToUpper("aaaaaaaa-1111-4111-8111-111111111111"), "{" + idA + "}",
@@ -114,13 +114,13 @@ func TestCheckID(t *testing.T) {
 
 func TestCheckLayout(t *testing.T) {
 	for _, path := range []string{"vault.json", "policy.pgp", "catalogs/" + idA + ".pgp", "entries/" + idB + ".pgp"} {
-		if err := checkLayout(path); err != nil {
+		if err := CheckLayout(path); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
 	for _, path := range []string{"README.md", "entries/x.pgp", "entries/" + idA, "other/" + idA + ".pgp",
 		"entries/a/" + idA + ".pgp"} {
-		if checkLayout(path) == nil {
+		if CheckLayout(path) == nil {
 			t.Errorf("%s was accepted", path)
 		}
 	}
@@ -128,14 +128,14 @@ func TestCheckLayout(t *testing.T) {
 
 func TestAccessRule(t *testing.T) {
 	p := &Policy{MasterID: "m", Devices: []Device{
-		{ID: "m", Status: statusActive, SK: "m"},
-		{ID: "a", Status: statusActive, SK: "a", Groups: []string{"1", "2"}},
-		{ID: "b", Status: statusActive, SK: "b", Groups: []string{"2"}},
-		{ID: "r", Status: statusRevoked, SK: "r", Groups: []string{"1", "2"}},
-		{ID: "n", Status: statusActive, SK: "n"},
+		{ID: "m", Status: StatusActive, SK: "m"},
+		{ID: "a", Status: StatusActive, SK: "a", Groups: []string{"1", "2"}},
+		{ID: "b", Status: StatusActive, SK: "b", Groups: []string{"2"}},
+		{ID: "r", Status: StatusRevoked, SK: "r", Groups: []string{"1", "2"}},
+		{ID: "n", Status: StatusActive, SK: "n"},
 	}}
 	for groups, want := range map[string][]string{"": {"m"}, "1": {"a", "m"}, "2": {"a", "b", "m"}, "1 2": {"a", "b", "m"}, "3": {"m"}} {
-		if got := p.recipients(&PolicyEntry{Groups: strings.Fields(groups)}); !slices.Equal(got, want) {
+		if got := p.Recipients(&PolicyEntry{Groups: strings.Fields(groups)}); !slices.Equal(got, want) {
 			t.Errorf("recipients of %q = %v, want %v", groups, got, want)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/otp"
 	"passmesh/internal/vault"
 )
@@ -44,7 +45,7 @@ func (a *app) printEntries(entries []listedEntry, asJSON bool) error {
 }
 
 // matching lists the entries that keep returns true for.
-func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(vault.CatalogEntry) bool) error {
+func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(format.CatalogEntry) bool) error {
 	_, v, err := a.open()
 	if err != nil {
 		return err
@@ -63,17 +64,17 @@ func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(vault.CatalogEntr
 
 func (a *app) list(c *call) error {
 	if len(c.args) == 0 || c.args[0] == "" {
-		return a.matching(c.has("json"), true, func(vault.CatalogEntry) bool { return true })
+		return a.matching(c.has("json"), true, func(format.CatalogEntry) bool { return true })
 	}
-	folder := strings.TrimSuffix(vault.NormalizePath(c.args[0]), "/")
-	return a.matching(c.has("json"), false, func(e vault.CatalogEntry) bool {
+	folder := strings.TrimSuffix(format.NormalizePath(c.args[0]), "/")
+	return a.matching(c.has("json"), false, func(e format.CatalogEntry) bool {
 		return e.Path == folder || strings.HasPrefix(e.Path, folder+"/")
 	})
 }
 
 func (a *app) find(c *call) error {
-	text := strings.ToLower(vault.NormalizePath(c.args[0]))
-	return a.matching(c.has("json"), false, func(e vault.CatalogEntry) bool {
+	text := strings.ToLower(format.NormalizePath(c.args[0]))
+	return a.matching(c.has("json"), false, func(e format.CatalogEntry) bool {
 		for _, name := range append([]string{e.Path}, e.Fields...) {
 			if strings.Contains(strings.ToLower(name), text) {
 				return true
@@ -88,7 +89,7 @@ func (a *app) fields(c *call) error {
 	if err != nil {
 		return err
 	}
-	entry, err := v.Find(vault.NormalizePath(c.args[0]))
+	entry, err := v.Find(format.NormalizePath(c.args[0]))
 	if err != nil {
 		return err
 	}
@@ -109,7 +110,7 @@ func (a *app) show(c *call) error {
 	if err != nil {
 		return err
 	}
-	listed, err := v.Find(vault.NormalizePath(c.args[0]))
+	listed, err := v.Find(format.NormalizePath(c.args[0]))
 	if err != nil {
 		return err
 	}
@@ -132,7 +133,7 @@ func (a *app) show(c *call) error {
 
 // showCode replaces the seed of an otp field with its current code. --all
 // keeps the seed, because it prints the format that edit reads.
-func (a *app) showCode(field *vault.Field) error {
+func (a *app) showCode(field *format.Field) error {
 	if field.Name != otp.Field {
 		return nil
 	}
@@ -153,13 +154,13 @@ func checkShowFlags(c *call) error {
 
 // showField returns the position of the field to print, or -1 for --all. It
 // runs before decrypting, so a missing field needs no passphrase.
-func showField(c *call, listed *vault.CatalogEntry) (int, error) {
+func showField(c *call, listed *format.CatalogEntry) (int, error) {
 	if c.has("all") {
 		return -1, nil
 	}
 	wanted := passwordField
 	if len(c.args) == 2 {
-		wanted = vault.NormalizePath(c.args[1])
+		wanted = format.NormalizePath(c.args[1])
 	}
 	position := fieldIndex(listed.Fields, wanted)
 	if position < 0 {
@@ -169,7 +170,7 @@ func showField(c *call, listed *vault.CatalogEntry) (int, error) {
 }
 
 // decrypt reads one entry with SK, and may download it.
-func (a *app) decrypt(client *vault.Client, v *vault.Vault, listed *vault.CatalogEntry) (*vault.Entry, error) {
+func (a *app) decrypt(client *vault.Client, v *vault.Vault, listed *format.CatalogEntry) (*format.Entry, error) {
 	sk, err := a.sk(client)
 	if err != nil {
 		return nil, err
@@ -185,12 +186,12 @@ func (a *app) decrypt(client *vault.Client, v *vault.Vault, listed *vault.Catalo
 	return entry, nil
 }
 
-func (a *app) printFields(c *call, entry *vault.Entry) error {
+func (a *app) printFields(c *call, entry *format.Entry) error {
 	switch {
 	case c.has("json"):
 		return a.printJSON(struct {
-			Path   string        `json:"path"`
-			Fields []vault.Field `json:"fields"`
+			Path   string         `json:"path"`
+			Fields []format.Field `json:"fields"`
 		}{entry.Path, entry.Fields})
 	case c.has("clip"):
 		return a.copyToClipboard(entry.Fields[0].Value)

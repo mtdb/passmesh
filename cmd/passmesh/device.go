@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"passmesh/internal/format"
 	"passmesh/internal/vault"
 )
 
@@ -13,12 +14,12 @@ func (a *app) deviceAdd(c *call) error {
 	if err != nil {
 		return err
 	}
-	request, err := vault.ParseRequest(data)
+	request, err := format.ParseRequest(data)
 	if err != nil {
 		return err
 	}
 	a.note("Device:       %s", request.Name)
-	a.note("Request code: %s", vault.RequestCode(data))
+	a.note("Request code: %s", format.RequestCode(data))
 	if err := a.require("Does the new device show the same request code?", c.has("force")); err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func (a *app) deviceAdd(c *call) error {
 
 func (a *app) deviceSetGroups(c *call) error {
 	return a.reduceAccess(c, func(edit *vault.Edit) error {
-		return edit.SetGroups(vault.NormalizePath(c.args[0]), normalized(c.args[1:]))
+		return edit.SetGroups(format.NormalizePath(c.args[0]), normalized(c.args[1:]))
 	})
 }
 
@@ -67,7 +68,7 @@ func (a *app) revokeAccess(c *call) (exposed []vault.ExposedEntry, err error) {
 		if err != nil {
 			return err
 		}
-		device, err := edit.Revoke(vault.NormalizePath(c.args[0]))
+		device, err := edit.Revoke(format.NormalizePath(c.args[0]))
 		if err != nil {
 			return err
 		}
@@ -126,7 +127,7 @@ type listedDevice struct {
 }
 
 func (a *app) deviceList(c *call) error {
-	return a.withPolicy(func(policy *vault.Policy) error {
+	return a.withPolicy(func(policy *format.Policy) error {
 		devices := []listedDevice{}
 		for _, d := range policy.Devices {
 			devices = append(devices, listedDevice{

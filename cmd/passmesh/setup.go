@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/keys"
 	"passmesh/internal/vault"
@@ -118,8 +119,8 @@ func deviceName(c *call) (string, error) {
 			return "", err
 		}
 	}
-	name = vault.NormalizePath(name)
-	if err := vault.CheckName(name); err != nil {
+	name = format.NormalizePath(name)
+	if err := format.CheckName(name); err != nil {
 		return "", fmt.Errorf("%w: the device name is not valid; use --name", errUsage)
 	}
 	return name, nil
@@ -254,7 +255,7 @@ func (a *app) initReader(url, name string) error {
 	}
 	a.note("The request was written to request.json. Approve it on the master:")
 	a.note("  passmesh device add request.json --group <name>")
-	a.note("Request code: %s", vault.RequestCode(request))
+	a.note("Request code: %s", format.RequestCode(request))
 	a.note("Then run \"passmesh join <master-fingerprint>\" here.")
 	return nil
 }

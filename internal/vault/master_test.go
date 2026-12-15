@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 )
 
 // sealedPolicy returns the accepted policy with its generation raised by raise.
 func (v *testVault) sealedPolicy(raise int64, signer *crypto.PrivateKey) []byte {
 	v.t.Helper()
-	policy := *must[*Policy](v.t)(v.master.Policy())
+	policy := *must[*format.Policy](v.t)(v.master.Policy())
 	policy.Generation += raise
 	return sealFor(v.t, policy, signer, v.sk)
 }
@@ -23,9 +24,9 @@ func (v *testVault) sealedPolicy(raise int64, signer *crypto.PrivateKey) []byte 
 func TestAcceptRemote(t *testing.T) {
 	v := newTestVault(t)
 	v.insert("a", "work")
-	policy := must[*Policy](t)(v.master.Policy())
-	entry := entryFile(policy.Entries[0].ID)
-	path := catalogFile(v.master.Identity.DeviceID)
+	policy := must[*format.Policy](t)(v.master.Policy())
+	entry := format.EntryFile(policy.Entries[0].ID)
+	path := format.CatalogFile(v.master.Identity.DeviceID)
 	newer := v.sealedPolicy(1, v.sk)
 	catalog := *must[*Vault](t)(v.master.Open(v.ck)).Catalog
 	older := catalog
@@ -34,13 +35,13 @@ func TestAcceptRemote(t *testing.T) {
 	altered[len(altered)-30] ^= 1
 
 	for name, files := range map[string]map[string][]byte{
-		"policy not newer":           {policyFile: v.sealedPolicy(0, v.sk)},
-		"policy signed by CK":        {policyFile: v.sealedPolicy(1, v.ck)},
-		"unexpected file":            {policyFile: newer, "README.md": []byte("hello")},
-		"altered entry":              {policyFile: newer, entry: altered},
-		"catalog signed by CK":       {policyFile: newer, path: sealFor(t, catalog, v.ck, v.ck)},
-		"older catalog":              {policyFile: newer, path: sealFor(t, older, v.sk, v.ck)},
-		"catalog of same generation": {policyFile: newer, path: sealFor(t, catalog, v.sk, v.ck)},
+		"policy not newer":           {format.PolicyFile: v.sealedPolicy(0, v.sk)},
+		"policy signed by CK":        {format.PolicyFile: v.sealedPolicy(1, v.ck)},
+		"unexpected file":            {format.PolicyFile: newer, "README.md": []byte("hello")},
+		"altered entry":              {format.PolicyFile: newer, entry: altered},
+		"catalog signed by CK":       {format.PolicyFile: newer, path: sealFor(t, catalog, v.ck, v.ck)},
+		"older catalog":              {format.PolicyFile: newer, path: sealFor(t, older, v.sk, v.ck)},
+		"catalog of same generation": {format.PolicyFile: newer, path: sealFor(t, catalog, v.sk, v.ck)},
 	} {
 		v.forge(files)
 		v.rejectsRemote(name)
@@ -50,9 +51,9 @@ func TestAcceptRemote(t *testing.T) {
 	runGit(t, "-C", v.remote, "update-ref", "-d", "refs/heads/main")
 	v.rejectsRemote("no branch")
 
-	v.forge(map[string][]byte{policyFile: newer})
+	v.forge(map[string][]byte{format.PolicyFile: newer})
 	check(t, v.master.AcceptRemote(v.ck))
-	if got := must[*Policy](t)(v.master.Policy()).Generation; got != policy.Generation+1 {
+	if got := must[*format.Policy](t)(v.master.Policy()).Generation; got != policy.Generation+1 {
 		t.Errorf("accepted generation %d, want %d", got, policy.Generation+1)
 	}
 }
@@ -61,7 +62,7 @@ func (v *testVault) rejectsRemote(name string) {
 	v.t.Helper()
 	before := v.master.State
 	err := v.master.AcceptRemote(v.ck)
-	if !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
+	if !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, format.ErrFormat) {
 		v.t.Errorf("%s: AcceptRemote = %v, want a rejection", name, err)
 	}
 	if v.master.State != before {
@@ -87,9 +88,9 @@ func TestRestoreRejectsRemote(t *testing.T) {
 		commit string
 		want   error
 	}{
-		"diverged":         {commit(beforeBackup, map[string][]byte{policyFile: v.sealedPolicy(1, v.sk)}), ErrConflict},
-		"policy not newer": {commit(accepted, map[string][]byte{policyFile: v.sealedPolicy(0, v.sk)}), crypto.ErrVerify},
-		"signed by CK":     {commit(accepted, map[string][]byte{policyFile: v.sealedPolicy(1, v.ck)}), crypto.ErrVerify},
+		"diverged":         {commit(beforeBackup, map[string][]byte{format.PolicyFile: v.sealedPolicy(1, v.sk)}), ErrConflict},
+		"policy not newer": {commit(accepted, map[string][]byte{format.PolicyFile: v.sealedPolicy(0, v.sk)}), crypto.ErrVerify},
+		"signed by CK":     {commit(accepted, map[string][]byte{format.PolicyFile: v.sealedPolicy(1, v.ck)}), crypto.ErrVerify},
 	} {
 		v.offer(c.commit)
 		dirs := testDirs(t)

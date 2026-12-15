@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 )
 
 // The sample has private keys, which must not be committed, so it is created
@@ -22,9 +23,9 @@ const samplePassphrase = "passmesh-test"
 
 // sampleInfo is sample.json: what a client must find in the sample vault.
 type sampleInfo struct {
-	MasterFingerprint string   `json:"master_fingerprint"`
-	ReaderID          string   `json:"reader_id"`
-	Entries           []*Entry `json:"entries"`
+	MasterFingerprint string          `json:"master_fingerprint"`
+	ReaderID          string          `json:"reader_id"`
+	Entries           []*format.Entry `json:"entries"`
 	// Rejected maps each directory in rejected/ to the check that must fail.
 	// The files in that directory replace those of repository/.
 	Rejected map[string]rejectedCase `json:"rejected"`
@@ -48,13 +49,13 @@ type rejection struct {
 
 func sealSigned(t *testing.T, v any, signers []*crypto.PrivateKey, to *crypto.PrivateKey) []byte {
 	t.Helper()
-	plain := must[[]byte](t)(encode(v, maxIndexSize))
+	plain := must[[]byte](t)(format.Encode(v, format.MaxIndexSize))
 	recipient := must[*crypto.PublicKey](t)(to.Public())
 	return must[[]byte](t)(crypto.SealSignedBy(plain, signers, []*crypto.PublicKey{recipient}))
 }
 
-func catalogRejections(t *testing.T, v *testVault, r *testReader, catalog Catalog) map[string]rejection {
-	path := catalogFile(r.Identity.DeviceID)
+func catalogRejections(t *testing.T, v *testVault, r *testReader, catalog format.Catalog) map[string]rejection {
+	path := format.CatalogFile(r.Identity.DeviceID)
 	stage := func(stage, reason string, data []byte) rejection {
 		return rejection{rejectedCase{Reason: reason, Stage: stage}, map[string][]byte{path: data}}
 	}
@@ -77,22 +78,22 @@ func catalogRejections(t *testing.T, v *testVault, r *testReader, catalog Catalo
 	}
 }
 
-func entryRejections(t *testing.T, v *testVault, r *testReader, catalog Catalog, entry *Entry) map[string]rejection {
-	file := entryFile(entry.ID)
-	// listed replaces the entry with data and lists its hash in a newer catalog.
+func entryRejections(t *testing.T, v *testVault, r *testReader, catalog format.Catalog, entry *format.Entry) map[string]rejection {
+	file := format.EntryFile(entry.ID)
+	// listed replaces the entry with data and lists its format.Hash in a newer catalog.
 	listed := func(reason string, data []byte) rejection {
 		c := catalog
 		c.Generation++
 		c.Entries = slices.Clone(c.Entries)
 		for i := range c.Entries {
 			if c.Entries[i].ID == entry.ID {
-				c.Entries[i].SHA256 = hash(data)
+				c.Entries[i].SHA256 = format.Hash(data)
 			}
 		}
 		return rejection{rejectedCase{reason, "entry", entry.Path},
-			map[string][]byte{file: data, catalogFile(r.Identity.DeviceID): sealFor(t, c, v.sk, r.ck)}}
+			map[string][]byte{file: data, format.CatalogFile(r.Identity.DeviceID): sealFor(t, c, v.sk, r.ck)}}
 	}
-	changed := func(change func(*Entry)) Entry {
+	changed := func(change func(*format.Entry)) format.Entry {
 		e := *entry
 		change(&e)
 		return e
@@ -103,9 +104,9 @@ func entryRejections(t *testing.T, v *testVault, r *testReader, catalog Catalog,
 		"entry-signed-by-sk":   listed("signed by the device's own SK", sealFor(t, entry, r.sk, r.sk)),
 		"entry-signed-by-ck":   listed("signed by the device's own CK", sealFor(t, entry, r.ck, r.sk)),
 		"entry-two-signatures": listed("signed by the master and by the device's own SK", sealSigned(t, entry, []*crypto.PrivateKey{v.sk, r.sk}, r.sk)),
-		"entry-another-path":   listed("another path than in the catalog", sealFor(t, changed(func(e *Entry) { e.Path += "-other" }), v.sk, r.sk)),
-		"entry-another-id":     listed("another ID than in the catalog", sealFor(t, changed(func(e *Entry) { e.ID = newID() }), v.sk, r.sk)),
-		"entry-other-fields":   listed("other fields than in the catalog", sealFor(t, changed(func(e *Entry) { e.Fields = []Field{{"username", "x"}} }), v.sk, r.sk)),
+		"entry-another-path":   listed("another path than in the catalog", sealFor(t, changed(func(e *format.Entry) { e.Path += "-other" }), v.sk, r.sk)),
+		"entry-another-id":     listed("another ID than in the catalog", sealFor(t, changed(func(e *format.Entry) { e.ID = format.NewID() }), v.sk, r.sk)),
+		"entry-other-fields":   listed("other fields than in the catalog", sealFor(t, changed(func(e *format.Entry) { e.Fields = []format.Field{{Name: "username", Value: "x"}} }), v.sk, r.sk)),
 	}
 }
 
@@ -128,7 +129,7 @@ func writeSample(t *testing.T, sampleDir string) {
 	view := must[*Vault](t)(r.Sync(v.remote, r.ck))
 	info := sampleInfo{MasterFingerprint: v.sk.Fingerprint(), ReaderID: r.Identity.DeviceID, Rejected: map[string]rejectedCase{}}
 	for _, e := range view.Catalog.Entries {
-		info.Entries = append(info.Entries, must[*Entry](t)(view.Entry(&e, r.sk)))
+		info.Entries = append(info.Entries, must[*format.Entry](t)(view.Entry(&e, r.sk)))
 	}
 	cases := catalogRejections(t, v, r, *view.Catalog)
 	maps.Copy(cases, entryRejections(t, v, r, *view.Catalog, info.Entries[0]))
@@ -168,7 +169,7 @@ type sampleReader struct {
 
 func (s *sampleReader) join(files map[string][]byte) (*Client, *Vault, error) {
 	s.v.forge(files)
-	r := &Client{Dirs: testDirs(s.t), Identity: Identity{Schema: schema, Role: RoleReader, DeviceID: s.info.ReaderID}}
+	r := &Client{Dirs: testDirs(s.t), Identity: Identity{Schema: format.Schema, Role: RoleReader, DeviceID: s.info.ReaderID}}
 	check(s.t, r.saveIdentity())
 	r = must[*Client](s.t)(Load(r.Dirs))
 	r.SetNetwork(true, true)
@@ -225,7 +226,7 @@ func TestSampleVault(t *testing.T) {
 		c := s.info.Rejected[name]
 		files := maps.Clone(s.genuine)
 		maps.Copy(files, readTree(t, filepath.Join(sampleDir, "rejected", name)))
-		if err := s.check(c, files); !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
+		if err := s.check(c, files); !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, format.ErrFormat) {
 			t.Errorf("%s (%s): %v", name, c.Reason, err)
 		}
 	}
@@ -235,7 +236,7 @@ func TestSampleVault(t *testing.T) {
 		t.Fatalf("the catalog has %d entries, want %d", len(view.Catalog.Entries), len(s.info.Entries))
 	}
 	for i := range view.Catalog.Entries {
-		got := must[*Entry](t)(view.Entry(&view.Catalog.Entries[i], s.sk))
+		got := must[*format.Entry](t)(view.Entry(&view.Catalog.Entries[i], s.sk))
 		if got.Path != s.info.Entries[i].Path || !slices.Equal(got.Fields, s.info.Entries[i].Fields) {
 			t.Errorf("entry %d = %+v, want %+v", i, got, s.info.Entries[i])
 		}

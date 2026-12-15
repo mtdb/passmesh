@@ -1,6 +1,7 @@
-// Package vault implements the vault format, its access rules, and reading and
-// publishing a vault. See docs/core.md.
-package vault
+// Package format defines the vault files, their validation and access rule,
+// and the checks that release a file's content only after it is verified. It
+// reads no repository and is shared by every Go client. See docs/core.md.
+package format
 
 import (
 	"crypto/sha256"
@@ -22,15 +23,15 @@ import (
 )
 
 const (
-	schema = 1
+	Schema = 1
 
-	maxEntrySize   = 1 << 20
-	maxIndexSize   = 10 << 20 // catalogs, policies and names files
-	maxVaultSize   = 64 << 10
-	maxRequestSize = 64 << 10
-	// cipherOverhead bounds what encryption adds: about 100 bytes for each
+	MaxEntrySize   = 1 << 20
+	MaxIndexSize   = 10 << 20 // catalogs, policies and names files
+	MaxVaultSize   = 64 << 10
+	MaxRequestSize = 64 << 10
+	// CipherOverhead bounds what encryption adds: about 100 bytes for each
 	// recipient, the signature and the packet headers.
-	cipherOverhead = 256 << 10
+	CipherOverhead = 256 << 10
 
 	maxEntries   = 10_000
 	maxFields    = 256
@@ -39,17 +40,17 @@ const (
 	// maxGeneration is the largest integer that every JSON reader keeps exact.
 	maxGeneration = 1<<53 - 1
 
-	vaultFile  = "vault.json"
-	policyFile = "policy.pgp"
+	VaultFile  = "vault.json"
+	PolicyFile = "policy.pgp"
 
-	statusActive  = "active"
-	statusRevoked = "revoked"
+	StatusActive  = "active"
+	StatusRevoked = "revoked"
 )
 
 // ErrFormat reports content that does not follow the vault format.
 var ErrFormat = errors.New("invalid vault data")
 
-func invalid(format string, args ...any) error {
+func Invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrFormat, fmt.Sprintf(format, args...))
 }
 
@@ -154,20 +155,20 @@ type Names struct {
 	Entries    []NamedEntry `json:"entries"`
 }
 
-// decode parses JSON strictly: the v2 decoder rejects invalid UTF-8, duplicate
+// Decode parses JSON strictly: the v2 decoder rejects invalid UTF-8, duplicate
 // keys and trailing data, and matches keys exactly.
-func decode(data []byte, limit int, out any) error {
+func Decode(data []byte, limit int, out any) error {
 	if len(data) > limit {
-		return invalid("the file is too large")
+		return Invalid("the file is too large")
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		// The error text may quote the content, so it is not passed on.
-		return invalid("malformed JSON")
+		return Invalid("malformed JSON")
 	}
 	return nil
 }
 
-func encode(v any, limit int) ([]byte, error) {
+func Encode(v any, limit int) ([]byte, error) {
 	data, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return nil, errors.New("cannot encode vault data")
@@ -179,18 +180,18 @@ func encode(v any, limit int) ([]byte, error) {
 }
 
 func checkHeader(gotSchema int, kind, want string) error {
-	if gotSchema != schema {
-		return invalid("unsupported schema")
+	if gotSchema != Schema {
+		return Invalid("unsupported schema")
 	}
 	if kind != want {
-		return invalid("wrong kind of file")
+		return Invalid("wrong kind of file")
 	}
 	return nil
 }
 
 func checkGeneration(generation int64) error {
 	if generation < 1 || generation > maxGeneration {
-		return invalid("generation out of range")
+		return Invalid("generation out of range")
 	}
 	return nil
 }
@@ -204,15 +205,15 @@ func NormalizePath(path string) string { return norm.NFC.String(path) }
 func CheckPath(path string) error {
 	switch {
 	case !utf8.ValidString(path) || !norm.NFC.IsNormalString(path):
-		return invalid("a path is not normalized UTF-8")
+		return Invalid("a path is not normalized UTF-8")
 	case len(path) > maxPathBytes:
-		return invalid("a path is longer than %d bytes", maxPathBytes)
+		return Invalid("a path is longer than %d bytes", maxPathBytes)
 	case hasControl(path):
-		return invalid("a path contains control characters")
+		return Invalid("a path contains control characters")
 	}
 	for segment := range strings.SplitSeq(path, "/") {
 		if segment == "" || segment == "." || segment == ".." {
-			return invalid("a path has an empty, \".\" or \"..\" segment")
+			return Invalid("a path has an empty, \".\" or \"..\" segment")
 		}
 	}
 	return nil
@@ -221,7 +222,7 @@ func CheckPath(path string) error {
 // CheckName reports whether name is valid for a field, group or device.
 func CheckName(name string) error {
 	if !validName(name) {
-		return invalid("a name is empty, too long or contains invalid characters")
+		return Invalid("a name is empty, too long or contains invalid characters")
 	}
 	return nil
 }
@@ -234,23 +235,23 @@ func validName(name string) bool {
 func checkID(id string) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || id[14] != '4' || !strings.ContainsRune("89ab", rune(id[19])) {
-		return invalid("an ID is not a lowercase UUIDv4")
+		return Invalid("an ID is not a lowercase UUIDv4")
 	}
 	return nil
 }
 
-func newID() string { return uuid.NewV4().String() }
+func NewID() string { return uuid.NewV4().String() }
 
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func hash(data []byte) string {
+func Hash(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-func checkFieldNames(names []string) error {
+func CheckFieldNames(names []string) error {
 	if len(names) == 0 || len(names) > maxFields {
-		return invalid("an entry must have between 1 and %d fields", maxFields)
+		return Invalid("an entry must have between 1 and %d fields", maxFields)
 	}
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -258,7 +259,7 @@ func checkFieldNames(names []string) error {
 			return err
 		}
 		if seen[name] {
-			return invalid("an entry has two fields with the same name")
+			return Invalid("an entry has two fields with the same name")
 		}
 		seen[name] = true
 	}
@@ -274,9 +275,9 @@ func FieldNames(fields []Field) []string {
 	return names
 }
 
-func (e *Entry) check() error {
+func (e *Entry) Check() error {
 	return errors.Join(checkHeader(e.Schema, e.Kind, "entry"), checkID(e.ID), CheckPath(e.Path),
-		checkFieldNames(FieldNames(e.Fields)))
+		CheckFieldNames(FieldNames(e.Fields)))
 }
 
 // unique fails when the same value is added twice.
@@ -284,7 +285,7 @@ type unique map[string]bool
 
 func (u unique) add(value, what string) error {
 	if u[value] {
-		return invalid("duplicate %s", what)
+		return Invalid("duplicate %s", what)
 	}
 	u[value] = true
 	return nil
@@ -292,27 +293,27 @@ func (u unique) add(value, what string) error {
 
 func checkEntries(entries []CatalogEntry) error {
 	if len(entries) > maxEntries {
-		return invalid("more than %d entries", maxEntries)
+		return Invalid("more than %d entries", maxEntries)
 	}
 	ids, paths := unique{}, unique{}
 	for _, e := range entries {
-		if err := errors.Join(checkID(e.ID), CheckPath(e.Path), checkFieldNames(e.Fields),
+		if err := errors.Join(checkID(e.ID), CheckPath(e.Path), CheckFieldNames(e.Fields),
 			ids.add(e.ID, "entry ID"), paths.add(e.Path, "entry path")); err != nil {
 			return err
 		}
 		if !hashPattern.MatchString(e.SHA256) {
-			return invalid("an entry has no valid SHA-256")
+			return Invalid("an entry has no valid SHA-256")
 		}
 	}
 	return nil
 }
 
-func (c *Catalog) check() error {
+func (c *Catalog) Check() error {
 	return errors.Join(checkHeader(c.Schema, c.Kind, "catalog"), checkID(c.DeviceID),
 		checkGeneration(c.Generation), checkEntries(c.Entries))
 }
 
-func (p *Policy) check() error {
+func (p *Policy) Check() error {
 	if err := errors.Join(checkHeader(p.Schema, p.Kind, "policy"), checkGeneration(p.Generation)); err != nil {
 		return err
 	}
@@ -323,7 +324,7 @@ func (p *Policy) check() error {
 	if err := p.checkDevices(groups); err != nil {
 		return err
 	}
-	if err := checkEntries(catalogEntries(p.Entries)); err != nil {
+	if err := checkEntries(CatalogEntries(p.Entries)); err != nil {
 		return err
 	}
 	for _, e := range p.Entries {
@@ -351,7 +352,7 @@ func checkMembership(groups unique, ids []string) error {
 	seen := unique{}
 	for _, id := range ids {
 		if !groups[id] {
-			return invalid("unknown group")
+			return Invalid("unknown group")
 		}
 		if err := seen.add(id, "group"); err != nil {
 			return err
@@ -367,8 +368,8 @@ func (p *Policy) checkDevices(groups unique) error {
 			return err
 		}
 	}
-	if master := p.device(p.MasterID); master == nil || !master.IsActive() {
-		return invalid("the master device is missing")
+	if master := p.DeviceByID(p.MasterID); master == nil || !master.IsActive() {
+		return Invalid("the master device is missing")
 	}
 	return nil
 }
@@ -379,12 +380,12 @@ func checkDevice(d Device, groups, ids, names, keys unique) error {
 		return err
 	}
 	switch d.Status {
-	case statusActive:
+	case StatusActive:
 		return names.add(d.Name, "device name")
-	case statusRevoked:
+	case StatusRevoked:
 		return nil
 	default:
-		return invalid("unknown device status")
+		return Invalid("unknown device status")
 	}
 }
 
@@ -393,7 +394,7 @@ func (u unique) addKeys(armored ...string) error {
 	for _, text := range armored {
 		key, err := crypto.ParsePublic(text)
 		if err != nil {
-			return invalid("a device key: %v", err)
+			return Invalid("a device key: %v", err)
 		}
 		if err := u.add(key.Fingerprint(), "device key"); err != nil {
 			return err
@@ -402,11 +403,11 @@ func (u unique) addKeys(armored ...string) error {
 	return nil
 }
 
-func (n *Names) check() error {
+func (n *Names) Check() error {
 	return errors.Join(checkHeader(n.Schema, n.Kind, "names"), checkGeneration(n.Generation))
 }
 
-func catalogEntries(entries []PolicyEntry) []CatalogEntry {
+func CatalogEntries(entries []PolicyEntry) []CatalogEntry {
 	out := make([]CatalogEntry, len(entries))
 	for i, e := range entries {
 		out[i] = CatalogEntry{ID: e.ID, Path: e.Path, SHA256: e.SHA256, Fields: e.Fields}
@@ -417,7 +418,7 @@ func catalogEntries(entries []PolicyEntry) []CatalogEntry {
 // ParseRequest reads and checks a request file.
 func ParseRequest(data []byte) (*Request, error) {
 	var r Request
-	if err := decode(data, maxRequestSize, &r); err != nil {
+	if err := Decode(data, MaxRequestSize, &r); err != nil {
 		return nil, err
 	}
 	if err := errors.Join(checkHeader(r.Schema, r.Kind, "request"), checkID(r.DeviceID), CheckName(r.Name)); err != nil {
@@ -425,7 +426,7 @@ func ParseRequest(data []byte) (*Request, error) {
 	}
 	for _, key := range []string{r.CK, r.SK} {
 		if _, err := crypto.ParsePublic(key); err != nil {
-			return nil, invalid("the request: %v", err)
+			return nil, Invalid("the request: %v", err)
 		}
 	}
 	return &r, nil
@@ -435,18 +436,18 @@ func ParseRequest(data []byte) (*Request, error) {
 // are easy to compare.
 func RequestCode(data []byte) string {
 	var groups []string
-	for group := range slices.Chunk([]byte(hash(data)[:32]), 4) {
+	for group := range slices.Chunk([]byte(Hash(data)[:32]), 4) {
 		groups = append(groups, string(group))
 	}
 	return strings.Join(groups, " ")
 }
 
-func catalogFile(deviceID string) string { return "catalogs/" + deviceID + ".pgp" }
-func entryFile(entryID string) string    { return "entries/" + entryID + ".pgp" }
+func CatalogFile(deviceID string) string { return "catalogs/" + deviceID + ".pgp" }
+func EntryFile(entryID string) string    { return "entries/" + entryID + ".pgp" }
 
-// checkLayout rejects a file that does not belong in a vault repository.
-func checkLayout(path string) error {
-	if path == vaultFile || path == policyFile {
+// CheckLayout rejects a file that does not belong in a vault repository.
+func CheckLayout(path string) error {
+	if path == VaultFile || path == PolicyFile {
 		return nil
 	}
 	dir, name, _ := strings.Cut(path, "/")
@@ -454,5 +455,5 @@ func checkLayout(path string) error {
 	if (dir == "catalogs" || dir == "entries") && isPGP && checkID(id) == nil {
 		return nil
 	}
-	return invalid("the repository contains an unexpected file")
+	return Invalid("the repository contains an unexpected file")
 }

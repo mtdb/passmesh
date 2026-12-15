@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/vault"
 )
 
@@ -50,7 +51,7 @@ func (c *completion) load() bool {
 	return true
 }
 
-func (c *completion) catalog() []vault.CatalogEntry {
+func (c *completion) catalog() []format.CatalogEntry {
 	if !c.load() {
 		return nil
 	}
@@ -61,13 +62,13 @@ func (c *completion) catalog() []vault.CatalogEntry {
 	return v.Catalog.Entries
 }
 
-func (c *completion) names() *vault.Names {
+func (c *completion) names() *format.Names {
 	if !c.load() {
-		return &vault.Names{}
+		return &format.Names{}
 	}
 	names, err := c.client.ReadNames(c.ck)
 	if err != nil {
-		return &vault.Names{}
+		return &format.Names{}
 	}
 	return names
 }
@@ -97,7 +98,7 @@ func (c *completion) paths(entries, folders bool) []string {
 }
 
 // steps returns the folders, and the entries if wanted, that follow the word.
-func (c *completion) steps(listed []vault.CatalogEntry, entries bool) []string {
+func (c *completion) steps(listed []format.CatalogEntry, entries bool) []string {
 	var found []string
 	for _, e := range listed {
 		if step, isEntry, ok := nextStep(e.Path, c.word); ok && (entries || !isEntry) {
@@ -108,7 +109,7 @@ func (c *completion) steps(listed []vault.CatalogEntry, entries bool) []string {
 }
 
 // allPaths returns the paths of the entries, of their folders, or both.
-func allPaths(listed []vault.CatalogEntry, entries, folders bool) []string {
+func allPaths(listed []format.CatalogEntry, entries, folders bool) []string {
 	var paths []string
 	for _, e := range listed {
 		if entries {
@@ -157,7 +158,7 @@ func parents(path string) []string {
 }
 
 func completeFields(c *completion) []string {
-	path := vault.NormalizePath(c.call.args[0])
+	path := format.NormalizePath(c.call.args[0])
 	for _, e := range c.catalog() {
 		if e.Path == path {
 			return e.Fields
@@ -183,11 +184,11 @@ func (c *completion) without(groups []string) []string {
 }
 
 // typedEntry returns the entry that was typed as the first argument, or nil.
-func (c *completion) typedEntry() *vault.NamedEntry {
+func (c *completion) typedEntry() *format.NamedEntry {
 	if len(c.call.args) == 0 {
 		return nil
 	}
-	path := vault.NormalizePath(c.call.args[0])
+	path := format.NormalizePath(c.call.args[0])
 	entries := c.names().Entries
 	for i := range entries {
 		if entries[i].Path == path {

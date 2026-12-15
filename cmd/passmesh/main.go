@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/keys"
 	"passmesh/internal/vault"
@@ -93,7 +94,7 @@ func exitCode(err error) int {
 		{crypto.ErrPassphrase, exitLocked},
 		{vault.ErrNotFound, exitNotFound},
 		{crypto.ErrVerify, exitVerify},
-		{vault.ErrFormat, exitVerify},
+		{format.ErrFormat, exitVerify},
 		{git.ErrTooLarge, exitVerify},
 		{git.ErrMissing, exitVerify},
 		{git.ErrRemote, exitNetwork},

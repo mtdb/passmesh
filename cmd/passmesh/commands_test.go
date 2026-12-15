@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"passmesh/internal/vault"
+	"passmesh/internal/format"
 )
 
 func TestEntryCommands(t *testing.T) {
@@ -261,12 +261,12 @@ func TestDefaultDirs(t *testing.T) {
 }
 
 func TestWithPassword(t *testing.T) {
-	user, old := vault.Field{Name: "user", Value: "u"}, vault.Field{Name: passwordField, Value: "old"}
-	fresh := vault.Field{Name: passwordField, Value: "new"}
-	for _, c := range []struct{ fields, want []vault.Field }{
-		{nil, []vault.Field{fresh}},
-		{[]vault.Field{user}, []vault.Field{fresh, user}},
-		{[]vault.Field{user, old}, []vault.Field{user, fresh}},
+	user, old := format.Field{Name: "user", Value: "u"}, format.Field{Name: passwordField, Value: "old"}
+	fresh := format.Field{Name: passwordField, Value: "new"}
+	for _, c := range []struct{ fields, want []format.Field }{
+		{nil, []format.Field{fresh}},
+		{[]format.Field{user}, []format.Field{fresh, user}},
+		{[]format.Field{user, old}, []format.Field{user, fresh}},
 	} {
 		if got := withPassword(c.fields, "new"); !slices.Equal(got, c.want) {
 			t.Errorf("withPassword = %v, want %v", got, c.want)
