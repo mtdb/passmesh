@@ -17,8 +17,6 @@ import (
 	"passmesh/internal/vault"
 )
 
-const passwordField = "password"
-
 func (a *app) printJSON(v any) error {
 	data, err := json.Marshal(v, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
@@ -158,7 +156,7 @@ func showField(c *call, listed *format.CatalogEntry) (int, error) {
 	if c.has("all") {
 		return -1, nil
 	}
-	wanted := passwordField
+	wanted := format.PasswordField
 	if len(c.args) == 2 {
 		wanted = format.NormalizePath(c.args[1])
 	}
@@ -197,7 +195,7 @@ func (a *app) printFields(c *call, entry *format.Entry) error {
 		return a.copyToClipboard(entry.Fields[0].Value)
 	case c.has("all"):
 		for i, field := range entry.Fields {
-			if i == 0 && field.Name == passwordField {
+			if i == 0 && field.Name == format.PasswordField {
 				fmt.Fprintln(a.out, field.Value)
 			} else {
 				fmt.Fprintf(a.out, "%s: %s\n", field.Name, field.Value)

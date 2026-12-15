@@ -101,7 +101,7 @@ func TestPrintFields(t *testing.T) {
 	out := new(bytes.Buffer)
 	a := &app{out: out}
 	entry := &format.Entry{Path: "dev/github", Fields: []format.Field{
-		{Name: passwordField, Value: "hunter2"},
+		{Name: format.PasswordField, Value: "hunter2"},
 		{Name: "username", Value: "someone"},
 	}}
 	if err := a.printFields(newCall(nil), entry); err != nil {

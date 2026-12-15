@@ -121,58 +121,6 @@ func unless(force bool, ask approval) approval {
 	return ask
 }
 
-// readFields parses the format of "edit" and "--stdin": the password on the
-// first line, then one "name: value" per line. An empty first line means that
-// there is no password.
-func readFields(text string) ([]format.Field, error) {
-	var fields []format.Field
-	for i, line := range strings.Split(text, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		switch {
-		case line == "":
-			continue
-		case i == 0:
-			fields = append(fields, format.Field{Name: passwordField, Value: line})
-			continue
-		}
-		name, value, found := strings.Cut(line, ": ")
-		if !found {
-			name, found = strings.CutSuffix(line, ":")
-		}
-		name = format.NormalizePath(strings.TrimSpace(name))
-		if !found || format.CheckName(name) != nil {
-			return nil, fmt.Errorf("line %d is not in the form \"name: value\"", i+1)
-		}
-		if slices.ContainsFunc(fields, func(f format.Field) bool { return f.Name == name }) {
-			return nil, fmt.Errorf("line %d repeats a field name", i+1)
-		}
-		fields = append(fields, format.Field{Name: name, Value: value})
-	}
-	if len(fields) == 0 {
-		return nil, errors.New("the entry would be empty")
-	}
-	return fields, nil
-}
-
-// writeFields is the reverse of readFields.
-func writeFields(fields []format.Field) (string, error) {
-	var password string
-	var rest strings.Builder
-	for _, f := range fields {
-		if f.Name == passwordField && f.Value != "" {
-			password = f.Value
-			continue
-		}
-		fmt.Fprintf(&rest, "%s: %s\n", f.Name, f.Value)
-	}
-	text := password + "\n" + rest.String()
-	// The format cannot hold every entry, such as a value with line breaks.
-	if again, err := readFields(text); err != nil || !sameFields(fields, again) {
-		return "", errors.New("the entry cannot be shown as \"name: value\" lines; replace it with \"insert --stdin --force\"")
-	}
-	return text, nil
-}
-
 // readStdin reads standard input up to its limit.
 func (a *app) readStdin() (string, error) {
 	data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
@@ -190,7 +138,7 @@ func (a *app) readInput() ([]format.Field, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readFields(text)
+	return format.ParseStoredText(text)
 }
 
 // askPassword asks for a new password, twice unless echo is set.
@@ -219,7 +167,7 @@ func (a *app) askPassword(echo bool) ([]format.Field, error) {
 	if password == "" {
 		return nil, errors.New("the password must not be empty")
 	}
-	return []format.Field{{Name: passwordField, Value: password}}, nil
+	return []format.Field{{Name: format.PasswordField, Value: password}}, nil
 }
 
 // newPath normalizes and checks a path given for a new entry.
@@ -291,8 +239,8 @@ func passwordLength(c *call) (int, error) {
 
 // withPassword sets the password in fields. A new one goes first.
 func withPassword(fields []format.Field, password string) []format.Field {
-	field := format.Field{Name: passwordField, Value: password}
-	if i := fieldIndex(format.FieldNames(fields), passwordField); i >= 0 {
+	field := format.Field{Name: format.PasswordField, Value: password}
+	if i := fieldIndex(format.FieldNames(fields), format.PasswordField); i >= 0 {
 		fields[i] = field
 		return fields
 	}
@@ -357,15 +305,15 @@ func (a *app) edit(c *call) error {
 			fields, err = a.readInput()
 		} else {
 			var text string
-			if text, err = writeFields(old); err != nil {
+			if text, err = storedText(old); err != nil {
 				return err
 			}
 			if text, err = a.editText(text); err != nil {
 				return err
 			}
-			fields, err = readFields(text)
+			fields, err = format.ParseStoredText(text)
 		}
-		if err != nil || sameFields(old, fields) {
+		if err != nil || format.SameFields(old, fields) {
 			return err
 		}
 		return edit.SetFields(path, fields)
@@ -379,7 +327,7 @@ func metadataField(name string) (string, error) {
 	switch {
 	case format.CheckName(name) != nil || strings.Contains(name, ": "):
 		return "", fmt.Errorf("%w: the field name is not valid", errUsage)
-	case name == passwordField:
+	case name == format.PasswordField:
 		return "", fmt.Errorf("%w: change the password with \"edit\" or \"generate\"", errUsage)
 	}
 	return name, nil
@@ -438,22 +386,6 @@ func (a *app) appendField(c *call) error {
 		}
 		return edit.SetFields(path, fields)
 	})
-}
-
-// sameFields ignores the position of the password, which the edit format
-// always puts first.
-func sameFields(a, b []format.Field) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	rest := func(fields []format.Field) []format.Field {
-		i := fieldIndex(format.FieldNames(fields), passwordField)
-		if i < 0 {
-			return fields
-		}
-		return slices.Concat(fields[i:i+1], fields[:i], fields[i+1:])
-	}
-	return slices.Equal(rest(a), rest(b))
 }
 
 func (a *app) move(c *call) error {
@@ -571,4 +503,13 @@ func (a *app) groupList(c *call) error {
 		}
 		return nil
 	})
+}
+
+// storedText returns the entry as the text that "edit" shows.
+func storedText(fields []format.Field) (string, error) {
+	text, err := format.StoredText(fields)
+	if errors.Is(err, format.ErrNotText) {
+		return "", fmt.Errorf("%w; replace it with \"insert --stdin --force\"", err)
+	}
+	return text, err
 }

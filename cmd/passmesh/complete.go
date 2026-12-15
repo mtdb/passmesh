@@ -169,7 +169,7 @@ func completeFields(c *completion) []string {
 
 // completeMetadata offers the fields of the typed entry except its password.
 func completeMetadata(c *completion) []string {
-	return slices.DeleteFunc(slices.Clone(completeFields(c)), func(name string) bool { return name == passwordField })
+	return slices.DeleteFunc(slices.Clone(completeFields(c)), func(name string) bool { return name == format.PasswordField })
 }
 
 func completeDevices(c *completion) []string { return c.names().Devices }

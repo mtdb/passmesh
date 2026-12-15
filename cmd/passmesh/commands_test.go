@@ -144,29 +144,6 @@ func TestArguments(t *testing.T) {
 	contains(t, "command help", m.ok("insert", "--help"), "--group <name>")
 }
 
-func TestFieldsFormat(t *testing.T) {
-	for _, text := range []string{"pw\n", "pw\na: b\n", "\na: b\n", "\na: \n", "pw\na: x: y\nb: \n"} {
-		fields, err := readFields(text)
-		if err != nil {
-			t.Errorf("readFields(%q): %v", text, err)
-			continue
-		}
-		again, err := writeFields(fields)
-		if err != nil || again != text {
-			t.Errorf("round trip of %q gave %q, %v", text, again, err)
-		}
-	}
-	for _, text := range []string{"", "\n\n", "pw\nno colon", "pw\n: value", "pw\na: 1\na: 2", "pw\npassword: x"} {
-		if _, err := readFields(text); err == nil {
-			t.Errorf("readFields(%q) succeeded", text)
-		}
-	}
-	// "x:y" must not silently lose its form.
-	if _, err := readFields("pw\notpauth://totp/x"); err == nil {
-		t.Error("a line without \": \" was accepted")
-	}
-}
-
 func TestSKTimeout(t *testing.T) {
 	_, m, _ := newVault(t)
 	m.passphrase = ""
@@ -261,8 +238,8 @@ func TestDefaultDirs(t *testing.T) {
 }
 
 func TestWithPassword(t *testing.T) {
-	user, old := format.Field{Name: "user", Value: "u"}, format.Field{Name: passwordField, Value: "old"}
-	fresh := format.Field{Name: passwordField, Value: "new"}
+	user, old := format.Field{Name: "user", Value: "u"}, format.Field{Name: format.PasswordField, Value: "old"}
+	fresh := format.Field{Name: format.PasswordField, Value: "new"}
 	for _, c := range []struct{ fields, want []format.Field }{
 		{nil, []format.Field{fresh}},
 		{[]format.Field{user}, []format.Field{fresh, user}},
