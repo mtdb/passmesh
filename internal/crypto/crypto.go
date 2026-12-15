@@ -167,29 +167,34 @@ func Seal(plaintext []byte, signer *PrivateKey, recipients []*PublicKey) ([]byte
 	return SealSignedBy(plaintext, []*PrivateKey{signer}, recipients)
 }
 
-// SealSignedBy is Seal with one signature by each signer. Vault files have
-// exactly one; tests use more to create files that readers must reject.
-func SealSignedBy(plaintext []byte, signers []*PrivateKey, recipients []*PublicKey) ([]byte, error) {
-	if len(recipients) == 0 || len(signers) == 0 {
-		return nil, errors.New("no recipients or signers")
+// keyRing returns a key ring with the key of each item, of which there must be
+// at least one.
+func keyRing[T any](items []T, key func(T) *pgp.Key) (*pgp.KeyRing, error) {
+	if len(items) == 0 {
+		return nil, errors.New("no keys")
 	}
 	ring, err := pgp.NewKeyRing(nil)
 	if err != nil {
 		return nil, err
 	}
-	for _, recipient := range recipients {
-		if err := ring.AddKey(recipient.key); err != nil {
-			return nil, fmt.Errorf("add recipient: %w", err)
+	for _, item := range items {
+		if err := ring.AddKey(key(item)); err != nil {
+			return nil, fmt.Errorf("add key: %w", err)
 		}
 	}
-	signing, err := pgp.NewKeyRing(nil)
+	return ring, nil
+}
+
+// SealSignedBy is Seal with one signature by each signer. Vault files have
+// exactly one; tests use more to create files that readers must reject.
+func SealSignedBy(plaintext []byte, signers []*PrivateKey, recipients []*PublicKey) ([]byte, error) {
+	ring, err := keyRing(recipients, func(k *PublicKey) *pgp.Key { return k.key })
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("recipients: %w", err)
 	}
-	for _, signer := range signers {
-		if err := signing.AddKey(signer.key); err != nil {
-			return nil, fmt.Errorf("add signer: %w", err)
-		}
+	signing, err := keyRing(signers, func(k *PrivateKey) *pgp.Key { return k.key })
+	if err != nil {
+		return nil, fmt.Errorf("signers: %w", err)
 	}
 	handle, err := pgp.PGP().Encryption().
 		Recipients(ring).
