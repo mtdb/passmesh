@@ -11,11 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"passmesh/internal/format"
 )
 
 const (
@@ -55,19 +56,12 @@ type File struct {
 	OID string
 }
 
-// scpAddress matches addresses such as git@github.com:OWNER/vault.git. The
-// host cannot start with "-", and "::" and "://" name other transports.
-var scpAddress = regexp.MustCompile(`^[^-/: ][^/: ]*:(?:[^:/]|/[^/])`)
-
 // CheckURL accepts SSH URLs, scp-style addresses and absolute local paths.
 func CheckURL(url string) error {
-	if strings.ContainsFunc(url, unicode.IsControl) {
-		return errors.New("the repository URL contains control characters")
-	}
-	if strings.HasPrefix(url, "ssh://") || IsLocal(url) || scpAddress.MatchString(url) {
+	if IsLocal(url) && !strings.ContainsFunc(url, unicode.IsControl) {
 		return nil
 	}
-	return errors.New("the repository must be an SSH URL, such as git@github.com:OWNER/vault.git")
+	return format.CheckSSHURL(url)
 }
 
 // IsLocal reports whether url is an absolute path, which needs no SSH key.

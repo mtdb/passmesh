@@ -25,6 +25,9 @@ func parseExample(kind string, data []byte) error {
 	case "request":
 		_, err := ParseRequest(data)
 		return err
+	case "join":
+		_, err := ParseJoin(data)
+		return err
 	}
 	return errors.New("unknown kind of example")
 }

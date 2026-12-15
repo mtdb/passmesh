@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "kind": "join",
+  "url": "git@github.com:OWNER/vault.git",
+  "master": "e4d964f919c3a3ff9460a0792dc238c424032f4d",
+  "host_keys": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHIHB4Kf/0lCGBz5INyXLkl59D2sbcf5eQelzlZ4NGxd github.com"
+  ]
+}

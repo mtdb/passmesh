@@ -137,6 +137,9 @@ type Request struct {
 	Name     string `json:"name"`
 	CK       string `json:"ck"`
 	SK       string `json:"sk"`
+	// SSHKey is the device's SSH public key, to register as a read-only
+	// deploy key. It is optional.
+	SSHKey string `json:"ssh_key,omitzero"`
 }
 
 // NamedEntry is an entry path with the names of its groups.
@@ -427,6 +430,11 @@ func ParseRequest(data []byte) (*Request, error) {
 	for _, key := range []string{r.CK, r.SK} {
 		if _, err := crypto.ParsePublic(key); err != nil {
 			return nil, Invalid("the request: %v", err)
+		}
+	}
+	if r.SSHKey != "" {
+		if _, err := ParseSSHKey(r.SSHKey); err != nil {
+			return nil, err
 		}
 	}
 	return &r, nil

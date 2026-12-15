@@ -280,7 +280,7 @@ No approval file is needed. The catalog is already signed by the master, encrypt
 }
 ```
 
-`host_keys` are the public keys that the master trusts for the SSH host of `url`. A device MUST pin `master` only after the user confirms the scan. If it has already pinned a fingerprint, a join code with a different one MUST be rejected; one with the same fingerprint may update `url` and `host_keys`.
+`url` is an SSH URL or scp-style address, `master` the fingerprint in 40 lowercase hexadecimal characters, and `host_keys` the public keys that the master trusts for the SSH host of `url`: 1 to 16 lines of a type and a key, without a comment. As text, for copying and in the QR code, a join code is `passmesh-join:` followed by the file in unpadded base64url, like a request. A device MUST pin `master` only after the user confirms the scan. If it has already pinned a fingerprint, a join code with a different one MUST be rejected; one with the same fingerprint may update `url` and `host_keys`.
 
 A device that loses its keys or its saved generation enrolls again as a new device, and the old one is revoked. Its new ID has no older catalog, so rollback protection is not reset.
 
