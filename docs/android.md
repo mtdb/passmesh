@@ -17,18 +17,17 @@ Use only synthetic data until the CLI's M4 milestone and the Android release mil
 - Kotlin, Jetpack Compose and Material 3. Keep the interface simple, responsive and accessible, including dark and light themes, system text sizes and screen readers.
 - Git over SSH with a per-device read-only credential. Do not rely on Google Play Services.
 - Minimum Android version 13 (API 33). There is no support for older versions: every feature in this document is available there without compatibility code, including per-use biometric keys, sensitive clipboard content and backup exclusion rules.
-- Prefer the Android platform and AndroidX (Compose, Material 3, Biometric, CameraX). Add another library only where the platform has nothing, such as OpenPGP, Git over SSH and QR scanning. It must be free software that F-Droid can build, widely used and actively maintained. Ask before adding any dependency.
-- The OpenPGP, Git/SSH and QR scanning libraries and the exact build setup remain to be chosen in milestone 1 (section 8). Prove compatibility and the security requirements below before adopting them; do not implement cryptography.
-- Keep the Android project under `android/`, with one app module whose packages separate responsibilities:
+- Prefer the Android platform and AndroidX (Compose, Material 3, Biometric, CameraX). Add another library only where the platform has nothing. It must be free software that F-Droid can build, widely used and actively maintained. Ask before adding any dependency.
+- The reader core is the CLI's Go code, bound for Kotlin with `gomobile`: the same format, verification, rollback and one-time code code serves both clients, and is tested once. Kotlin keeps the interface, the Keystore and biometric unlock. The libraries chosen in milestone 1 (section 8) are GopenPGP (through `internal/crypto`), go-git v5 for Git over SSH, and ZXing's core library with CameraX for QR codes.
+- Keep the Android project under `android/`, with one app module. The Go core is built by `scripts/build-android-core.sh`, which the Gradle build runs, with the `gomobile` and `gobind` versions pinned as tools in `go.mod`. The application ID is `io.github.mtdb.passmesh`.
 
-| Package | Responsibility |
+| Part | Responsibility |
 | --- | --- |
-| `ui` | Screens, navigation and clipboard |
-| `vault` | Format, validation, verification order, rollback state and the catalog |
-| `crypto` | The only package that uses the OpenPGP library |
-| `repository` | The only package that uses the Git and SSH libraries. It fetches and never pushes. |
-| `keys` | Keystore, biometric unlock and key files |
-| `otp` | One-time codes |
+| `mobile` (Go) | The API bound for Kotlin: enrollment keys, request, join code, sync, verification, rollback state, cached reads and one-time codes. It uses `internal/format`, `internal/crypto`, `internal/otp` and `internal/git/fetch`, never `internal/vault`, `internal/git` or `internal/keys`, so the app contains no publishing code. |
+| `internal/git/fetch` (Go) | The only code of the app that uses go-git and SSH. It fetches and never pushes. |
+| `core` (Kotlin) | The only package that calls the Go core |
+| `ui` (Kotlin) | Screens, navigation, QR scanning and clipboard |
+| `keys` (Kotlin) | Keystore, biometric unlock and key files |
 
 ## 3. Enrollment
 
@@ -88,7 +87,7 @@ Copying marks the clip as sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`), so A
 
 ### Downloaded entries
 
-Entries are downloaded only when opened, and then kept, so the phone holds only the entries in use. This needs lazy retrieval through the chosen Git library, which milestone 1 must confirm. If it is not possible, bring the choice back for a decision before choosing a fallback.
+Entries are downloaded only when opened, and then kept, so the phone holds only the entries in use. This uses lazy retrieval with go-git, measured in milestone 1 (section 8).
 
 - Each entry shows a small icon: local when its encrypted file matching the current catalog is cached, or cloud when it needs to be fetched. Opening an entry follows the same flow in either case; fetch it as needed when online. If it is not cached and the device is offline, explain that a connection is needed. The icon does not indicate that an entry has been verified or decrypted; all reading checks still apply.
 - Offline, the last accepted catalog and the downloaded entries are available.
@@ -96,24 +95,26 @@ Entries are downloaded only when opened, and then kept, so the phone holds only 
 
 ### Verification
 
-Follow Core sections 4–6 in full; they are the checklist. Fix one commit per sync; verify the catalog before releasing its contents; reject rollback and equal-generation substitution; and verify each entry before releasing any content. Downloaded and cached files receive the same checks. Check 3 of Core section 4 must be explicit for the chosen library: exactly one signature, made by the key with the pinned master fingerprint. A signature by the app's own CK or SK must be rejected.
+Follow Core sections 4–6 in full; they are the checklist. Fix one commit per sync; verify the catalog before releasing its contents; reject rollback and equal-generation substitution; and verify each entry before releasing any content. Downloaded and cached files receive the same checks. Check 3 of Core section 4 is the CLI's: exactly one signature, made by the key with the pinned master fingerprint. A signature by the app's own CK or SK must be rejected.
 
 ## 6. Quality
 
-`scripts/quality.sh` runs the Android unit tests and Android Lint once `android/gradlew` exists:
+`scripts/quality.sh` runs the Go tests, then ktfmt, the Android unit tests and Android Lint once `android/gradlew` exists:
 
 ```sh
-android/gradlew --project-dir android testDebugUnitTest lintDebug \
+android/gradlew --project-dir android ktfmtCheck testDebugUnitTest lintDebug \
   -Ppassmesh.testdata=<repository>/testdata -Ppassmesh.sample=<sample vault>
 ```
 
 It creates the sample vault with the Go tests first (`testdata/README.md`). The build must:
 
+- format Kotlin with ktfmt in its Kotlin style (`ktfmtFormat` applies it);
 - treat Android Lint warnings as errors, with any exception documented in the lint configuration;
-- run the tests for verification, format, rollback state and one-time codes as JVM unit tests, reading `passmesh.testdata` and `passmesh.sample` and failing if either is missing;
-- keep the boundaries of section 2: only `crypto` uses the OpenPGP library, only `repository` uses the Git and SSH libraries, and nothing calls push.
+- run the tests for verification, format, rollback state and one-time codes as Go tests of `mobile` and the packages it uses, reading `testdata/` and the sample vault;
+- run the JVM unit tests with `passmesh.testdata` and `passmesh.sample`, failing if either is missing;
+- keep the boundaries of section 2, checked by a Go test of `mobile`'s imports and a JUnit test of the Kotlin imports.
 
-A Kotlin formatter and a check of the package boundaries are chosen with the build setup in milestone 1, as dependencies to approve. Instrumented tests, which need a device or emulator, run separately and are listed in each milestone.
+Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone.
 
 ### Tests
 
@@ -138,7 +139,7 @@ Develop these milestones alongside, not after, the Linux CLI:
 
 | Milestone | Delivers | Done when |
 | --- | --- | --- |
-| 1 Feasibility | OpenPGP, Git/SSH and QR scanning libraries; build setup | The libraries are approved, the sample vault's catalog and entry are read with the CLI's profile, `two-signatures` and the device's own signatures are rejected, lazy retrieval is measured, and the quality gate runs |
+| 1 Feasibility (done) | OpenPGP, Git/SSH and QR scanning libraries; build setup | The libraries are approved, the sample vault's catalog and entry are read with the CLI's profile, `two-signatures` and the device's own signatures are rejected, lazy retrieval is measured, and the quality gate runs |
 | 2 Reader core | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
 | 3 Enrollment and sync | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
 | 4 App experience | Navigation, search, unlocking, biometric unlock, fields, clipboard, status | Tests A8–A12 pass |
@@ -146,14 +147,15 @@ Develop these milestones alongside, not after, the Linux CLI:
 
 Do not treat this list as approval to add a dependency.
 
-## 8. Open questions
+## 8. Library choices
 
-**Which libraries?** Milestone 1 compares these candidates and asks for approval. They are listed in order of preference, judged by fewer new third parties, less code, and how well established and maintained they are:
+Milestone 1 compared the candidates and the choices were approved on 15 December 2026:
 
-| Need | Candidates |
-| --- | --- |
-| OpenPGP | 1. GopenPGP, already used by the CLI, built into an Android library with `gomobile` (part of the Go project). The app would reuse the CLI's verification, format and rollback code instead of writing it again in Kotlin; Kotlin would keep only the interface, Keystore and Git. Cost: the Go toolchain in the Android build and a larger APK. 2. Bouncy Castle (`bcpg`), called directly. |
-| Git over SSH | JGit with Apache MINA SSHD, both maintained by the Eclipse and Apache foundations. With option 1 above, go-git with `golang.org/x/crypto/ssh` is the alternative. For each, measure whether lazy retrieval works (section 5). |
-| QR scanning | CameraX with ZXing's core library, which is stable but in maintenance mode, or zxing-cpp, which is actively maintained. |
+| Need | Choice | Measured |
+| --- | --- | --- |
+| OpenPGP | GopenPGP v3, through the shared Go code and `gomobile` (part of the Go project) | On the Android 13 emulator, the sample vault's catalog and entry open with the CLI's profile, and the catalogs and entries signed by the device's own CK or SK, or by the master and the device, are rejected. The Go core adds about 5 MB to each ABI; a release APK is about 7 MB per ABI. |
+| Git over SSH | go-git v5 with `golang.org/x/crypto/ssh` | A shallow fetch with the `blob:none` filter downloads no file content; one file is then fetched by its object ID through go-git's upload-pack plumbing, because go-git cannot fetch withheld objects by itself. This needs a server that allows wanting reachable objects: GitHub advertises `allow-reachable-sha1-in-want` and `filter`. Over SSH with a deploy key it remains Core's open question. |
+| QR scanning | CameraX with ZXing's core library | Pure Java, so F-Droid builds it without native code. |
+| Kotlin formatting | ktfmt, run from its library by a Gradle task | |
 
-Every library must also be compatible with the project's license, Apache-2.0. F-Droid accepts it.
+Bouncy Castle, JGit with Apache MINA SSHD, go-git v6 (beta, with protocol v2) and zxing-cpp were the alternatives. Every library is compatible with the project's license, Apache-2.0.

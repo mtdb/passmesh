@@ -23,7 +23,8 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 
 ## Architecture
 
-- Only `internal/crypto` may use GopenPGP, and only `internal/git` may run `git` or `ssh`.
+- Only `internal/crypto` may use GopenPGP, and only `internal/git` may run `git` or `ssh`. Only `internal/git/fetch` may use go-git; it fetches and never pushes.
+- `mobile` is the Go core of the Android app. It must not import `internal/vault`, `internal/git` or `internal/keys`, so the app contains no publishing code.
 - Only the master writes to the vault. Reader code must not contain a way to publish.
 - Put format examples shared between clients in `testdata/`.
 

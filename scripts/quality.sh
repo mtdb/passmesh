@@ -17,8 +17,8 @@ usage() {
 Usage: scripts/quality.sh [--fast|--full] [--base REF]
 
   --fast   Score policy tests, gofmt, go vet and go test (default).
-           Go checks are skipped until go.mod exists. Android unit tests
-           and Android Lint run once android/gradlew exists.
+           Go checks are skipped until go.mod exists. The ktfmt check,
+           Android unit tests and Android Lint run once android/gradlew exists.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
            and the Go file score policy against REF...HEAD, plus an
            informational change-risk score.
@@ -178,7 +178,7 @@ check_android() {
   local tmp status
   tmp=$(mktemp -d) || return 1
   go test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample" &&
-    android/gradlew --project-dir android --quiet testDebugUnitTest lintDebug \
+    android/gradlew --project-dir android --quiet ktfmtCheck testDebugUnitTest lintDebug \
       -Ppassmesh.testdata="$ROOT/testdata" -Ppassmesh.sample="$tmp/sample"
   status=$?
   rm -rf "$tmp"

@@ -48,6 +48,20 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+func TestPeriod(t *testing.T) {
+	for value, want := range map[string]int64{
+		"JBSWY3DPEHPK3PXP": 30,
+		"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=60": 60,
+	} {
+		if got, err := Period(value); got != want || err != nil {
+			t.Errorf("Period(%q) = %d, %v, want %d", value, got, err, want)
+		}
+	}
+	if _, err := Period("not base32!"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Period of an invalid value: %v", err)
+	}
+}
+
 func TestRejected(t *testing.T) {
 	for _, value := range readVectors(t).Rejected {
 		code, err := Code(value, time.Unix(59, 0))

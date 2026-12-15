@@ -76,7 +76,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | --- | --- |
 | Go clients | GopenPGP v3, default profile |
 | Browser clients that decrypt locally | OpenPGP.js v6 |
-| Android | To be selected and tested for interoperability; see [Android app](android.md) |
+| Android | GopenPGP v3, default profile, in the Go code shared with the CLI; see [Android app](android.md) |
 | Keys | OpenPGP v4, Ed25519 for signing and X25519 for encryption |
 | Messages | AES-256 with integrity protection (SEIPDv1), no compression |
 

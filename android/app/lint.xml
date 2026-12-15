@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Warnings are errors. Every exception here gives its reason. -->
+<lint>
+    <!-- Versions are updated deliberately, and these results change with
+         time and network access, which would make the build unrepeatable. -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+</lint>

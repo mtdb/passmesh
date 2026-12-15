@@ -54,6 +54,12 @@ func Code(value string, now time.Time) (string, error) {
 	return fmt.Sprintf("%0*d", p.digits, number%modulus), nil
 }
 
+// Period returns how many seconds each code of value is valid.
+func Period(value string) (int64, error) {
+	p, err := parse(value)
+	return p.period, err
+}
+
 func parse(value string) (params, error) {
 	p := params{hash: sha1.New, digits: 6, period: 30}
 	seed := value
