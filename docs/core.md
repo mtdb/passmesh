@@ -8,9 +8,9 @@ This document defines what every client shares: the security model, keys, file f
 
 | Document | Status |
 | --- | --- |
-| [Linux CLI](linux-cli.md) | First release |
+| [Linux CLI](linux-cli.md) | First release; developed in parallel with Android |
+| [Android app](android.md) | Reader; developed in parallel with the Linux CLI |
 | [Browser extension](browser-extension.md) | Later, direction agreed |
-| [Web view](web-view.md) | Later, notes only |
 
 MUST marks a requirement. Everything here is decided unless it is listed under [Open questions](#9-open-questions).
 
@@ -24,7 +24,7 @@ MUST marks a requirement. Everything here is decided unless it is listed under [
 
 ### Not in scope
 
-Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, hardware keys and a native Android client.
+Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, and hardware keys.
 
 Other clients may be allowed to write in a future design. This release has exactly one writer; adding writers requires a separate security and publishing design.
 
@@ -33,7 +33,7 @@ Other clients may be allowed to write in a future design. This release has exact
 | Key | Who has it | Purpose | Unlock |
 | --- | --- | --- | --- |
 | CK, catalog key | Every device | Decrypt its own catalog: entry and field names | Automatic, with the user's system session |
-| SK, secret key | Every device | Decrypt the entries shared with it | Passphrase, for a short time |
+| SK, secret key | Every device | Decrypt the entries shared with it | Passphrase, or an optional device-protected unlock where specified by the client, for a short time |
 | Repository credential | Every device | Reach the Git repository. Read-only for readers, read/write for the master | Automatic |
 
 **The master's SK is also the signing key.** It is one OpenPGP key with a signing primary key and an encryption subkey. Its fingerprint is the identity of the vault, and every reader pins it. There is no separate admin key or recovery key.
@@ -76,6 +76,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | --- | --- |
 | Go clients | GopenPGP v3, default profile |
 | Browser clients that decrypt locally | OpenPGP.js v6 |
+| Android | To be selected and tested for interoperability; see [Android app](android.md) |
 | Keys | OpenPGP v4, Ed25519 for signing and X25519 for encryption |
 | Messages | AES-256 with integrity protection (SEIPDv1), no compression |
 
@@ -274,4 +275,3 @@ The user MUST confirm the latest generation shown by any reader. If the restored
 | --- | --- |
 | Does GitHub serve lazy blob fetches reliably through a read-only deploy key? It works with Git over SSH on a local server. Measure it with `scripts/check-lazy-fetch.sh`. | Linux CLI |
 | Are entry names enough to match websites, or is an `origins` list needed in the policy and catalog? | Browser extension |
-| How should CK unlock automatically in a browser without an installed app? | Web view |

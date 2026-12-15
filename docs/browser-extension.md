@@ -1,6 +1,6 @@
 # passmesh Browser Extension
 
-**Status:** direction agreed, not fully designed. Follows the [Linux CLI](linux-cli.md).
+**Status:** direction agreed, not fully designed. Later; the [Linux CLI](linux-cli.md) and [Android app](android.md) are being developed in parallel.
 
 ## Goal
 

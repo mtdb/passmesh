@@ -1,6 +1,6 @@
 # passmesh Linux CLI
 
-**Status:** 13 December 2026. First release, implemented except for the items in [section 8](#8-milestones).
+**Status:** 13 December 2026. First release, implemented except for the items in [section 8](#8-milestones). The CLI and the [Android app](android.md) are developed in parallel; the remaining CLI milestones do not block Android development.
 
 The CLI is both the master client and a reader client. It implements the rules in [passmesh Core](core.md), which is required reading.
 
