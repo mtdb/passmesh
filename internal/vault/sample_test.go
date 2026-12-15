@@ -25,9 +25,88 @@ type sampleInfo struct {
 	MasterFingerprint string   `json:"master_fingerprint"`
 	ReaderID          string   `json:"reader_id"`
 	Entries           []*Entry `json:"entries"`
-	// Rejected maps each file in rejected/ to the reason. The reader must not
-	// accept any of them as its catalog.
-	Rejected map[string]string `json:"rejected"`
+	// Rejected maps each directory in rejected/ to the check that must fail.
+	// The files in that directory replace those of repository/.
+	Rejected map[string]rejectedCase `json:"rejected"`
+}
+
+// rejectedCase says when a reader must reject a changed repository. Stage is
+// "join": joining it fails; "sync": after joining the genuine repository,
+// syncing to the changed one fails; or "entry": that sync succeeds, but
+// opening the entry at Path fails.
+type rejectedCase struct {
+	Reason string `json:"reason"`
+	Stage  string `json:"stage"`
+	Path   string `json:"path,omitempty"`
+}
+
+// rejection is a rejected case and the files it replaces.
+type rejection struct {
+	rejectedCase
+	files map[string][]byte
+}
+
+func sealSigned(t *testing.T, v any, signers []*crypto.PrivateKey, to *crypto.PrivateKey) []byte {
+	t.Helper()
+	plain := must[[]byte](t)(encode(v, maxIndexSize))
+	recipient := must[*crypto.PublicKey](t)(to.Public())
+	return must[[]byte](t)(crypto.SealSignedBy(plain, signers, []*crypto.PublicKey{recipient}))
+}
+
+func catalogRejections(t *testing.T, v *testVault, r *testReader, catalog Catalog) map[string]rejection {
+	path := catalogFile(r.Identity.DeviceID)
+	stage := func(stage, reason string, data []byte) rejection {
+		return rejection{rejectedCase{Reason: reason, Stage: stage}, map[string][]byte{path: data}}
+	}
+	other, older := catalog, catalog
+	other.DeviceID = v.master.Identity.DeviceID
+	older.Generation--
+	altered := slices.Clone(v.files()[path])
+	altered[len(altered)-30] ^= 1
+	duplicate := `{"schema":1,"schema":1,"kind":"catalog","device_id":"` + r.Identity.DeviceID +
+		`","generation":99,"issued_at":"` + time.Now().UTC().Format(time.RFC3339) + `","entries":[]}`
+	return map[string]rejection{
+		"signed-by-ck":    stage("join", "signed by the device's own CK", sealFor(t, catalog, r.ck, r.ck)),
+		"signed-by-sk":    stage("join", "signed by the device's own SK", sealFor(t, catalog, r.sk, r.ck)),
+		"two-signatures":  stage("join", "signed by the master and by the device's own SK", sealSigned(t, catalog, []*crypto.PrivateKey{v.sk, r.sk}, r.ck)),
+		"other-device":    stage("join", "the catalog of another device", sealFor(t, other, v.sk, r.ck)),
+		"duplicate-key":   stage("join", "JSON with a duplicate key", sealRaw(t, []byte(duplicate), v.sk, r.ck)),
+		"altered":         stage("join", "one bit was changed", altered),
+		"older":           stage("sync", "a lower generation than the accepted one", sealFor(t, older, v.sk, r.ck)),
+		"same-generation": stage("sync", "the accepted generation in a different file", sealFor(t, catalog, v.sk, r.ck)),
+	}
+}
+
+func entryRejections(t *testing.T, v *testVault, r *testReader, catalog Catalog, entry *Entry) map[string]rejection {
+	file := entryFile(entry.ID)
+	// listed replaces the entry with data and lists its hash in a newer catalog.
+	listed := func(reason string, data []byte) rejection {
+		c := catalog
+		c.Generation++
+		c.Entries = slices.Clone(c.Entries)
+		for i := range c.Entries {
+			if c.Entries[i].ID == entry.ID {
+				c.Entries[i].SHA256 = hash(data)
+			}
+		}
+		return rejection{rejectedCase{reason, "entry", entry.Path},
+			map[string][]byte{file: data, catalogFile(r.Identity.DeviceID): sealFor(t, c, v.sk, r.ck)}}
+	}
+	changed := func(change func(*Entry)) Entry {
+		e := *entry
+		change(&e)
+		return e
+	}
+	return map[string]rejection{
+		"entry-wrong-hash": {rejectedCase{"signed by the master, but not the hash in the catalog", "entry", entry.Path},
+			map[string][]byte{file: sealFor(t, entry, v.sk, r.sk)}},
+		"entry-signed-by-sk":   listed("signed by the device's own SK", sealFor(t, entry, r.sk, r.sk)),
+		"entry-signed-by-ck":   listed("signed by the device's own CK", sealFor(t, entry, r.ck, r.sk)),
+		"entry-two-signatures": listed("signed by the master and by the device's own SK", sealSigned(t, entry, []*crypto.PrivateKey{v.sk, r.sk}, r.sk)),
+		"entry-another-path":   listed("another path than in the catalog", sealFor(t, changed(func(e *Entry) { e.Path += "-other" }), v.sk, r.sk)),
+		"entry-another-id":     listed("another ID than in the catalog", sealFor(t, changed(func(e *Entry) { e.ID = newID() }), v.sk, r.sk)),
+		"entry-other-fields":   listed("other fields than in the catalog", sealFor(t, changed(func(e *Entry) { e.Fields = []Field{{"username", "x"}} }), v.sk, r.sk)),
+	}
 }
 
 func writeSample(t *testing.T, sampleDir string) {
@@ -47,25 +126,77 @@ func writeSample(t *testing.T, sampleDir string) {
 		write("keys/"+name+".asc", must[[]byte](t)(key.Lock([]byte(samplePassphrase))))
 	}
 	view := must[*Vault](t)(r.Sync(v.remote, r.ck))
-	info := sampleInfo{MasterFingerprint: v.sk.Fingerprint(), ReaderID: r.Identity.DeviceID, Rejected: map[string]string{}}
+	info := sampleInfo{MasterFingerprint: v.sk.Fingerprint(), ReaderID: r.Identity.DeviceID, Rejected: map[string]rejectedCase{}}
 	for _, e := range view.Catalog.Entries {
 		info.Entries = append(info.Entries, must[*Entry](t)(view.Entry(&e, r.sk)))
 	}
-	catalog := *view.Catalog
-	reject := func(name, reason string, data []byte) {
-		write("rejected/"+name+".pgp", data)
-		info.Rejected[name+".pgp"] = reason
+	cases := catalogRejections(t, v, r, *view.Catalog)
+	maps.Copy(cases, entryRejections(t, v, r, *view.Catalog, info.Entries[0]))
+	for name, c := range cases {
+		for path, data := range c.files {
+			write("rejected/"+name+"/"+path, data)
+		}
+		info.Rejected[name] = c.rejectedCase
 	}
-	reject("signed-by-ck", "signed by the device's own CK", sealFor(t, catalog, r.ck, r.ck))
-	reject("signed-by-sk", "signed by the device's own SK", sealFor(t, catalog, r.sk, r.ck))
-	reject("other-device", "the catalog of another device", sealFor(t, Catalog{Schema: 1, Kind: "catalog", DeviceID: v.master.Identity.DeviceID,
-		Generation: catalog.Generation, IssuedAt: catalog.IssuedAt, Entries: catalog.Entries}, v.sk, r.ck))
-	reject("duplicate-key", "JSON with a duplicate key", sealRaw(t, []byte(`{"schema":1,"schema":1,"kind":"catalog","device_id":"`+
-		r.Identity.DeviceID+`","generation":99,"issued_at":"`+time.Now().UTC().Format(time.RFC3339)+`","entries":[]}`), v.sk, r.ck))
-	altered := slices.Clone(v.files()[catalogFile(r.Identity.DeviceID)])
-	altered[len(altered)-30] ^= 1
-	reject("altered", "one bit was changed", altered)
 	write("sample.json", append(must[[]byte](t)(json.Marshal(info, json.Deterministic(true))), '\n'))
+}
+
+// readTree returns the files below dir by their slash-separated path.
+func readTree(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	check(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		name, err := filepath.Rel(dir, path)
+		files[filepath.ToSlash(name)] = must[[]byte](t)(os.ReadFile(path))
+		return err
+	}))
+	return files
+}
+
+// sampleReader reads the sample vault through a real remote, as a new reader
+// each time.
+type sampleReader struct {
+	t       *testing.T
+	v       *testVault
+	info    sampleInfo
+	genuine map[string][]byte
+	ck, sk  *crypto.PrivateKey
+}
+
+func (s *sampleReader) join(files map[string][]byte) (*Client, *Vault, error) {
+	s.v.forge(files)
+	r := &Client{Dirs: testDirs(s.t), Identity: Identity{Schema: schema, Role: RoleReader, DeviceID: s.info.ReaderID}}
+	check(s.t, r.saveIdentity())
+	r = must[*Client](s.t)(Load(r.Dirs))
+	r.SetNetwork(true, true)
+	view, err := r.Join(s.v.remote, s.info.MasterFingerprint, s.ck)
+	return r, view, err
+}
+
+// check returns the error of the stage of c at which files must be rejected.
+func (s *sampleReader) check(c rejectedCase, files map[string][]byte) error {
+	if c.Stage == "join" {
+		_, _, err := s.join(files)
+		return err
+	}
+	r, _, err := s.join(s.genuine)
+	check(s.t, err)
+	s.v.forge(files)
+	view, err := r.Sync(s.v.remote, s.ck)
+	if c.Stage == "sync" || err != nil {
+		return err
+	}
+	for i := range view.Catalog.Entries {
+		if view.Catalog.Entries[i].Path == c.Path {
+			_, err := view.Entry(&view.Catalog.Entries[i], s.sk)
+			return err
+		}
+	}
+	s.t.Fatalf("stage %q of %q has no entry to open", c.Stage, c.Reason)
+	return nil
 }
 
 // TestSampleVault creates the vault that other clients can test with, and
@@ -80,44 +211,33 @@ func TestSampleVault(t *testing.T) {
 	}
 	writeSample(t, sampleDir)
 	read := func(name string) []byte { return must[[]byte](t)(os.ReadFile(filepath.Join(sampleDir, name))) }
-	var info sampleInfo
-	check(t, json.Unmarshal(read("sample.json"), &info))
+	s := &sampleReader{t: t, v: newTestVault(t), genuine: readTree(t, filepath.Join(sampleDir, "repository"))}
+	check(t, json.Unmarshal(read("sample.json"), &s.info))
 	key := func(name string) *crypto.PrivateKey {
 		return must[*crypto.PrivateKey](t)(crypto.Unlock(read("keys/"+name+".asc"), []byte(samplePassphrase)))
 	}
+	s.ck, s.sk = key("reader-ck"), key("reader-sk")
 
-	// Offer the files, and then each rejected catalog, through a real remote.
-	v := newTestVault(t)
-	files := map[string][]byte{}
-	check(t, filepath.WalkDir(filepath.Join(sampleDir, "repository"), func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		name, err := filepath.Rel(filepath.Join(sampleDir, "repository"), path)
-		files[name] = must[[]byte](t)(os.ReadFile(path))
-		return err
-	}))
-	r := &Client{Dirs: testDirs(t), Identity: Identity{Schema: schema, Role: RoleReader, DeviceID: info.ReaderID}}
-	check(t, r.saveIdentity())
-	r = must[*Client](t)(Load(r.Dirs))
-	r.SetNetwork(true, true)
-	for _, name := range slices.Sorted(maps.Keys(info.Rejected)) {
-		files := maps.Clone(files)
-		files[catalogFile(info.ReaderID)] = read("rejected/" + name)
-		v.forge(files)
-		if _, err := r.Join(v.remote, info.MasterFingerprint, key("reader-ck")); !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
-			t.Errorf("%s (%s): %v", name, info.Rejected[name], err)
+	if len(s.info.Rejected) == 0 {
+		t.Fatal("no rejected cases")
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.info.Rejected)) {
+		c := s.info.Rejected[name]
+		files := maps.Clone(s.genuine)
+		maps.Copy(files, readTree(t, filepath.Join(sampleDir, "rejected", name)))
+		if err := s.check(c, files); !errors.Is(err, crypto.ErrVerify) && !errors.Is(err, ErrFormat) {
+			t.Errorf("%s (%s): %v", name, c.Reason, err)
 		}
 	}
-	v.forge(files)
-	view := must[*Vault](t)(r.Join(v.remote, info.MasterFingerprint, key("reader-ck")))
-	if len(view.Catalog.Entries) != len(info.Entries) || len(info.Entries) == 0 {
-		t.Fatalf("the catalog has %d entries, want %d", len(view.Catalog.Entries), len(info.Entries))
+	_, view, err := s.join(s.genuine)
+	check(t, err)
+	if len(view.Catalog.Entries) != len(s.info.Entries) || len(s.info.Entries) == 0 {
+		t.Fatalf("the catalog has %d entries, want %d", len(view.Catalog.Entries), len(s.info.Entries))
 	}
 	for i := range view.Catalog.Entries {
-		got := must[*Entry](t)(view.Entry(&view.Catalog.Entries[i], key("reader-sk")))
-		if got.Path != info.Entries[i].Path || !slices.Equal(got.Fields, info.Entries[i].Fields) {
-			t.Errorf("entry %d = %+v, want %+v", i, got, info.Entries[i])
+		got := must[*Entry](t)(view.Entry(&view.Catalog.Entries[i], s.sk))
+		if got.Path != s.info.Entries[i].Path || !slices.Equal(got.Fields, s.info.Entries[i].Fields) {
+			t.Errorf("entry %d = %+v, want %+v", i, got, s.info.Entries[i])
 		}
 	}
 }

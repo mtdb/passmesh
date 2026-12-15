@@ -164,8 +164,14 @@ func futureLimit() int64 { return time.Now().Add(clockSkew).Unix() }
 // Seal signs plaintext with signer and encrypts it once to all recipients,
 // with a new session key.
 func Seal(plaintext []byte, signer *PrivateKey, recipients []*PublicKey) ([]byte, error) {
-	if len(recipients) == 0 {
-		return nil, errors.New("no recipients")
+	return SealSignedBy(plaintext, []*PrivateKey{signer}, recipients)
+}
+
+// SealSignedBy is Seal with one signature by each signer. Vault files have
+// exactly one; tests use more to create files that readers must reject.
+func SealSignedBy(plaintext []byte, signers []*PrivateKey, recipients []*PublicKey) ([]byte, error) {
+	if len(recipients) == 0 || len(signers) == 0 {
+		return nil, errors.New("no recipients or signers")
 	}
 	ring, err := pgp.NewKeyRing(nil)
 	if err != nil {
@@ -176,9 +182,18 @@ func Seal(plaintext []byte, signer *PrivateKey, recipients []*PublicKey) ([]byte
 			return nil, fmt.Errorf("add recipient: %w", err)
 		}
 	}
+	signing, err := pgp.NewKeyRing(nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, signer := range signers {
+		if err := signing.AddKey(signer.key); err != nil {
+			return nil, fmt.Errorf("add signer: %w", err)
+		}
+	}
 	handle, err := pgp.PGP().Encryption().
 		Recipients(ring).
-		SigningKey(signer.key).
+		SigningKeys(signing).
 		EncryptionTime(futureLimit()).
 		New()
 	if err != nil {

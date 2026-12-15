@@ -78,23 +78,14 @@ func TestOpenRejectsWrongSigner(t *testing.T) {
 	}
 	wantRejected(t, unsigned.Bytes(), device, masterPub)
 
-	// Two signatures, one of them by the master.
-	both, err := pgp.NewKeyRing(device.key)
-	if err != nil {
-		t.Fatal(err)
+	// Two signatures, one of them by the master, in either order.
+	for _, signers := range [][]*PrivateKey{{device, master}, {master, stranger}} {
+		double, err := SealSignedBy([]byte("content"), signers, []*PublicKey{devicePub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRejected(t, double, device, masterPub)
 	}
-	if err := both.AddKey(master.key); err != nil {
-		t.Fatal(err)
-	}
-	handle, err = pgp.PGP().Encryption().Recipient(devicePub.key).SigningKeys(both).New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	double, err := handle.Encrypt([]byte("content"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRejected(t, double.Bytes(), device, masterPub)
 }
 
 func TestOpenRejectsAlteredFiles(t *testing.T) {
