@@ -54,6 +54,9 @@ func TestOpenVaultInfo(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	if _, err := OpenVaultInfo(info, k.ck.Fingerprint()); !errors.Is(err, ErrOtherMaster) || !errors.Is(err, crypto.ErrVerify) {
+		t.Errorf("another master: %v", err)
+	}
 }
 
 func TestOpenCatalogRejects(t *testing.T) {

@@ -87,7 +87,7 @@ Copying marks the clip as sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`), so A
 
 ### Downloaded entries
 
-Entries are downloaded only when opened, and then kept, so the phone holds only the entries in use. This uses lazy retrieval with go-git, measured in milestone 1 (section 8).
+Entries are downloaded only when opened, and then kept, so the phone holds only the entries in use. This uses lazy retrieval with go-git, measured in milestone 1 (section 8). The server must allow filters and wanting reachable objects, as GitHub does; a self-hosted Git server needs `uploadpack.allowFilter` and `uploadpack.allowReachableSHA1InWant`, or syncing fails with an error that says so.
 
 - Each entry shows a small icon: local when its encrypted file matching the current catalog is cached, or cloud when it needs to be fetched. Opening an entry follows the same flow in either case; fetch it as needed when online. If it is not cached and the device is offline, explain that a connection is needed. The icon does not indicate that an entry has been verified or decrypted; all reading checks still apply.
 - Offline, the last accepted catalog and the downloaded entries are available.

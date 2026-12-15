@@ -10,6 +10,9 @@ import (
 // The checks of "Verification" and "Reading" in docs/core.md, on file
 // contents. Callers read the files; nothing here touches a repository.
 
+// ErrOtherMaster reports a vault whose master is not the pinned one.
+var ErrOtherMaster = fmt.Errorf("%w: the vault belongs to a different master", crypto.ErrVerify)
+
 // OpenVaultInfo reads vault.json and returns the master's public key if its
 // fingerprint is the pinned one.
 func OpenVaultInfo(data []byte, pinned string) (*crypto.PublicKey, error) {
@@ -25,7 +28,7 @@ func OpenVaultInfo(data []byte, pinned string) (*crypto.PublicKey, error) {
 		return nil, Invalid("the master key: %v", err)
 	}
 	if pinned == "" || key.Fingerprint() != pinned {
-		return nil, fmt.Errorf("%w: the vault belongs to a different master", crypto.ErrVerify)
+		return nil, ErrOtherMaster
 	}
 	return key, nil
 }
