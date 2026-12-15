@@ -17,7 +17,8 @@ usage() {
 Usage: scripts/quality.sh [--fast|--full] [--base REF]
 
   --fast   Score policy tests, gofmt, go vet and go test (default).
-           Go checks are skipped until go.mod exists.
+           Go checks are skipped until go.mod exists. Android unit tests
+           and Android Lint run once android/gradlew exists.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
            and the Go file score policy against REF...HEAD, plus an
            informational change-risk score.
@@ -169,6 +170,25 @@ if [[ -f go.mod ]]; then
   fi
 else
   printf 'skip %-14s no go.mod yet\n' "go"
+fi
+
+# The Android tests read testdata/ and a sample vault that the Go tests create,
+# because the sample's private keys must never be committed.
+check_android() {
+  local tmp status
+  tmp=$(mktemp -d) || return 1
+  go test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample" &&
+    android/gradlew --project-dir android --quiet testDebugUnitTest lintDebug \
+      -Ppassmesh.testdata="$ROOT/testdata" -Ppassmesh.sample="$tmp/sample"
+  status=$?
+  rm -rf "$tmp"
+  return "$status"
+}
+
+if [[ -x android/gradlew ]]; then
+  run_text android check_android
+else
+  printf 'skip %-14s no android/gradlew yet\n' "android"
 fi
 
 if [[ $MODE == full ]]; then

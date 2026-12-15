@@ -16,7 +16,7 @@ repos:
         entry: ./scripts/quality.sh --fast
         language: system
         pass_filenames: false
-        files: (\.go|^go\.(mod|sum))$
+        files: (\.go|^go\.(mod|sum))$|^(android|testdata)/
         stages: [pre-commit]
       - id: repowise-security
         name: repowise security
