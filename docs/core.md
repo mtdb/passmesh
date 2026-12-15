@@ -132,6 +132,16 @@ This file is not signed. A client MUST use the key only if its fingerprint match
 
 Every device that can read an entry can read all its fields. Keep recovery codes or OTP seeds in a separate entry if some devices should not have them.
 
+### One-time codes
+
+As in the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, a field named `otp` holds a TOTP seed (RFC 6238): a base32 key, or an `otpauth://totp/` URI. Clients show and copy its current code instead of the seed, and show the seed only where they show an entry as stored.
+
+- A base32 key may contain spaces, lowercase letters and `=` padding, and uses SHA-1, 6 digits and 30 seconds, the defaults of `oathtool`.
+- A URI may set `algorithm` (`SHA1`, `SHA256` or `SHA512`), `digits` (6 to 8) and `period` (1 to 3600 seconds). Other parameters are ignored.
+- A seed that cannot be read is an error that does not repeat it.
+
+`testdata/otp/vectors.json` contains values and codes that every client must pass.
+
 ### Catalog
 
 ```json
@@ -196,9 +206,14 @@ A new device gives this file to the master (section 8). It never enters the repo
   "device_id": "<device-id>",
   "name": "work-laptop",
   "ck": "<armored public key>",
-  "sk": "<armored public key>"
+  "sk": "<armored public key>",
+  "ssh_key": "ssh-ed25519 <key>"
 }
 ```
+
+`ssh_key` is optional: the device's SSH public key, which the master shows so that the user can register it as a read-only deploy key. It has no comment, because comments often name the user or host.
+
+As text, for copying between devices, a request is `passmesh-request:` followed by the file in unpadded base64url. The request code is computed from the decoded file.
 
 ### Validation
 
@@ -252,6 +267,22 @@ Before a change that affects access, show which devices gain or lose which entri
 6. The user gives the new device the master fingerprint over a trusted channel. The device pins it and opens its catalog.
 
 No approval file is needed. The catalog is already signed by the master, encrypted to this device and bound to its ID. The ID is new, so no older catalog exists to replay.
+
+**Join code.** For step 6, the master can show a join code, which a device with a camera scans from the master's screen. It is the master's trusted channel, so the code needs no signature:
+
+```json
+{
+  "schema": 1,
+  "kind": "join",
+  "url": "git@github.com:OWNER/vault.git",
+  "master": "<master fingerprint>",
+  "host_keys": ["ssh-ed25519 <key>"]
+}
+```
+
+`host_keys` are the public keys that the master trusts for the SSH host of `url`. A device MUST pin `master` only after the user confirms the scan. If it has already pinned a fingerprint, a join code with a different one MUST be rejected; one with the same fingerprint may update `url` and `host_keys`.
+
+A device that loses its keys or its saved generation enrolls again as a new device, and the old one is revoked. Its new ID has no older catalog, so rollback protection is not reset.
 
 ### Revoking a device
 

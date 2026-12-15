@@ -67,7 +67,7 @@ While SK is cached, other programs running as the same user could read it. On th
 
 `append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is one line and not empty. It does not change the password. Attachments are not supported.
 
-**One-time codes.** As in pass-meta, a field named `otp` holds a TOTP seed (RFC 6238): a base32 key, or an `otpauth://totp/` URI. `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. A base32 key may contain spaces, lowercase letters and `=` padding, and uses SHA-1, 6 digits and 30 seconds, the defaults of `oathtool`. A URI may set `algorithm` (`SHA1`, `SHA256` or `SHA512`), `digits` (6 to 8) and `period` (1 to 3600 seconds). `show --all` and `edit` keep the seed. A seed that cannot be read is an error that does not repeat it.
+**One-time codes.** A field named `otp` holds a TOTP seed, as defined in [Core](core.md#one-time-codes). `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. `show --all` and `edit` keep the seed.
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 
@@ -223,6 +223,7 @@ M1, M2 and M3 are done. These items remain:
 | M4 | `pass` import, which has no agreed command yet |
 | M4 | Packages for distributions. `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
+| Android enrollment | `device add` accepts a request as text (Core section 5) as well as a file, asks for groups when no `--group` is given, and shows the request's `ssh_key` for registration as a read-only deploy key, with the GitHub page for adding it when the URL is on GitHub. After publishing, it shows the join code (Core section 8) as a QR code and as text. A new `device code` command shows it again, for example after the remote moved. A QR encoder is a new dependency that needs approval. |
 
 ### Tests
 
