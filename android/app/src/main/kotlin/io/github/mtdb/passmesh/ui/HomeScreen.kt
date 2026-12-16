@@ -834,11 +834,9 @@ private fun EntryScreen(
     onEnableBiometric: (ByteArray) -> Unit,
     onDisableBiometric: () -> Unit,
 ) {
-    val context = LocalContext.current
     var showUnlock by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<SecretAction?>(null) }
     var showBiometricSetup by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
     var rawVisible by remember { mutableStateOf(false) }
     var nowSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     OtpExpiryEffect(revealed, retentionMillis, onHide) { nowSeconds = it }
@@ -849,8 +847,96 @@ private fun EntryScreen(
     LaunchedEffect(storedText) {
         if (storedText != null) rawVisible = true
     }
+    InspectorToolbar(
+        entry = entry,
+        rawVisible = rawVisible,
+        storedText = storedText,
+        unlocked = unlocked,
+        retentionMillis = retentionMillis,
+        busy = busy,
+        revealed = revealed,
+        onBack = onBack,
+        onBackRaw = { rawVisible = false },
+        onLock = onLock,
+        onStored = onStored,
+        onHide = onHide,
+        onUnlock = ::requestUnlock,
+    )
+    EntryBreadcrumbs(entry.path, onFolder)
+    Text(
+        androidx.compose.ui.res.pluralStringResource(
+            R.plurals.entry_field_count,
+            entry.fields.size,
+            entry.fields.size,
+        ),
+        style = MaterialTheme.typography.labelLarge,
+    )
+    EntryInspectorBody(
+        entry = entry,
+        rawVisible = rawVisible,
+        storedText = storedText,
+        revealed = revealed,
+        nowSeconds = nowSeconds,
+        unlocked = unlocked,
+        retentionMillis = retentionMillis,
+        busy = busy,
+        onHide = onHide,
+        onReveal = onReveal,
+        onCopy = onCopy,
+        onUnlock = ::requestUnlock,
+        onHideRaw = { rawVisible = false },
+    )
+    EntrySecondaryActions(
+        rawVisible = rawVisible,
+        busy = busy,
+        biometricEnabled = biometricEnabled,
+        onStored = {
+            if (unlocked && retentionMillis > 0) onStored()
+            else requestUnlock(SecretAction.ShowStored)
+        },
+        onSetupBiometric = { showBiometricSetup = true },
+        onDisableBiometric = onDisableBiometric,
+    )
+    EntryDialogs(
+        EntryDialogState(
+            showUnlock,
+            pendingAction,
+            showBiometricSetup,
+            busy,
+            retentionMillis,
+            biometricEnabled,
+        ),
+        EntryDialogCallbacks(
+            onShowUnlock = { showUnlock = it },
+            onPendingAction = { pendingAction = it },
+            onShowBiometricSetup = { showBiometricSetup = it },
+            onUnlock = onUnlock,
+            onBiometricUnlock = onBiometricUnlock,
+            onEnableBiometric = onEnableBiometric,
+        ),
+    )
+}
+
+@Composable
+private fun InspectorToolbar(
+    entry: CatalogEntry,
+    rawVisible: Boolean,
+    storedText: String?,
+    unlocked: Boolean,
+    retentionMillis: Long,
+    busy: Boolean,
+    revealed: Map<String, VerifiedField>,
+    onBack: () -> Unit,
+    onBackRaw: () -> Unit,
+    onLock: () -> Unit,
+    onStored: () -> Unit,
+    onHide: (String) -> Unit,
+    onUnlock: (SecretAction) -> Unit,
+) {
+    val context = LocalContext.current
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { if (rawVisible) rawVisible = false else onBack() }) {
+        TextButton(onClick = { if (rawVisible) onBackRaw() else onBack() }) {
             Text(
                 "‹  ${if (rawVisible) stringResource(R.string.raw_secret) else entry.path.substringAfterLast('/')}"
             )
@@ -889,7 +975,7 @@ private fun EntryScreen(
                     onClick = {
                         menuExpanded = false
                         if (unlocked && retentionMillis > 0) onStored()
-                        else requestUnlock(SecretAction.ShowStored)
+                        else onUnlock(SecretAction.ShowStored)
                     },
                 )
                 DropdownMenuItem(
@@ -912,34 +998,48 @@ private fun EntryScreen(
             }
         }
     }
+}
+
+@Composable
+private fun EntryBreadcrumbs(path: String, onFolder: (String) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         TextButton(onClick = { onFolder("") }) { Text(stringResource(R.string.catalog_top)) }
-        entry.path.split('/').forEachIndexed { index, segment ->
+        path.split('/').forEachIndexed { index, segment ->
             Text("›", Modifier.padding(top = 12.dp))
             TextButton(
-                onClick = { onFolder(entry.path.split('/').take(index + 1).joinToString("/")) },
-                enabled = index < entry.path.split('/').lastIndex,
+                onClick = { onFolder(path.split('/').take(index + 1).joinToString("/")) },
+                enabled = index < path.split('/').lastIndex,
             ) {
                 Text(segment)
             }
         }
     }
-    Text(
-        androidx.compose.ui.res.pluralStringResource(
-            R.plurals.entry_field_count,
-            entry.fields.size,
-            entry.fields.size,
-        ),
-        style = MaterialTheme.typography.labelLarge,
-    )
+}
+
+@Composable
+private fun EntryInspectorBody(
+    entry: CatalogEntry,
+    rawVisible: Boolean,
+    storedText: String?,
+    revealed: Map<String, VerifiedField>,
+    nowSeconds: Long,
+    unlocked: Boolean,
+    retentionMillis: Long,
+    busy: Boolean,
+    onHide: (String) -> Unit,
+    onReveal: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onUnlock: (SecretAction) -> Unit,
+    onHideRaw: () -> Unit,
+) {
     if (rawVisible) {
         Text(stringResource(R.string.raw_secret), style = MaterialTheme.typography.titleMedium)
         Text(entry.path, style = MaterialTheme.typography.bodySmall)
         if (storedText == null) {
             TextButton(
                 onClick = {
-                    if (unlocked && retentionMillis > 0) onStored()
-                    else requestUnlock(SecretAction.ShowStored)
+                    if (unlocked && retentionMillis > 0) onUnlock(SecretAction.ShowStored)
+                    else onUnlock(SecretAction.ShowStored)
                 }
             ) {
                 Text(stringResource(R.string.reveal))
@@ -952,7 +1052,7 @@ private fun EntryScreen(
                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                     ),
             )
-            TextButton(onClick = { rawVisible = false }) { Text(stringResource(R.string.hide)) }
+            TextButton(onClick = onHideRaw) { Text(stringResource(R.string.hide)) }
         }
     } else
         LazyColumn {
@@ -964,7 +1064,7 @@ private fun EntryScreen(
                     unlocked = unlocked,
                     retentionMillis = retentionMillis,
                     busy = busy,
-                    onUnlock = ::requestUnlock,
+                    onUnlock = onUnlock,
                     onReveal = { onReveal(field) },
                     onHide = { onHide(field) },
                     onCopy = { onCopy(field) },
@@ -972,38 +1072,25 @@ private fun EntryScreen(
                 HorizontalDivider()
             }
         }
+}
+
+@Composable
+private fun EntrySecondaryActions(
+    rawVisible: Boolean,
+    busy: Boolean,
+    biometricEnabled: Boolean,
+    onStored: () -> Unit,
+    onSetupBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
+) {
     if (!rawVisible)
         TextButton(
-            onClick = {
-                if (unlocked && retentionMillis > 0) onStored()
-                else requestUnlock(SecretAction.ShowStored)
-            },
+            onClick = onStored,
             enabled = !busy,
         ) {
             Text("▤  ${stringResource(R.string.show_as_stored)}  ›")
         }
-    if (!rawVisible)
-        BiometricActions(biometricEnabled, busy, onDisableBiometric) {
-            showBiometricSetup = true
-        }
-    EntryDialogs(
-        EntryDialogState(
-            showUnlock,
-            pendingAction,
-            showBiometricSetup,
-            busy,
-            retentionMillis,
-            biometricEnabled,
-        ),
-        EntryDialogCallbacks(
-            onShowUnlock = { showUnlock = it },
-            onPendingAction = { pendingAction = it },
-            onShowBiometricSetup = { showBiometricSetup = it },
-            onUnlock = onUnlock,
-            onBiometricUnlock = onBiometricUnlock,
-            onEnableBiometric = onEnableBiometric,
-        ),
-    )
+    if (!rawVisible) BiometricActions(biometricEnabled, busy, onDisableBiometric, onSetupBiometric)
 }
 
 private data class EntryDialogState(
