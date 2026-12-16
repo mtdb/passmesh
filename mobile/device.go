@@ -220,6 +220,7 @@ func (d *Device) RequestCode() (string, error) {
 // Status describes the device for the status screen.
 type Status struct {
 	DeviceName string
+	DeviceID   string
 	// Joined tells whether the device has pinned a master and accepted a
 	// catalog. The other fields below are empty until then.
 	Joined     bool
@@ -237,7 +238,7 @@ func (d *Device) Status() *Status {
 	defer d.mu.Unlock()
 	s := d.state
 	return &Status{
-		DeviceName: s.Name, Joined: s.Master != "", Master: s.Master, URL: s.URL,
+		DeviceName: s.Name, DeviceID: s.DeviceID, Joined: s.Master != "", Master: s.Master, URL: s.URL,
 		Generation: s.Accepted.Generation, LastSync: s.LastSync, CacheBytes: dirSize(filepath.Join(d.dir, cacheDir)),
 	}
 }

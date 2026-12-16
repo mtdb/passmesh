@@ -42,7 +42,7 @@ func TestPendingEnrollment(t *testing.T) {
 	if text := must(d.Request())(t); text != enrollment.Request {
 		t.Error("the request changed after a restart")
 	}
-	if d.Status().Joined || d.Status().DeviceName != "Pixel 9" {
+	if d.Status().Joined || d.Status().DeviceName != "Pixel 9" || d.Status().DeviceID == "" {
 		t.Errorf("status = %+v", d.Status())
 	}
 	if err := d.Sync(enrollment.CK); code(err) != CodeNotJoined {

@@ -7,6 +7,8 @@ junit = "4.13.2"
 ktfmt = "0.64"
 androidx-test-runner = "1.7.0"
 androidx-test-ext-junit = "1.3.0"
+camera = "1.6.2"
+zxing = "3.5.4"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -17,6 +19,11 @@ junit = { module = "junit:junit", version.ref = "junit" }
 ktfmt = { module = "com.facebook:ktfmt", version.ref = "ktfmt" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-test-ext-junit" }
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
+camera-core = { module = "androidx.camera:camera-core", version.ref = "camera" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
+camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
