@@ -25,13 +25,19 @@ func (a *app) deviceAdd(c *call) error {
 	if err != nil {
 		return err
 	}
+	// Android devices join with the join code. CLI readers join with the fingerprint.
+	if request.SSHKey != "" {
+		if request.Group != "" {
+			a.note("Access group for this device: %s", request.Group)
+			a.note("Example: passmesh share example/account --group %s", shellQuote(request.Group))
+			a.note("Replace example/account with the path of a secret you want to share.")
+		}
+		a.showJoinCode(url, fingerprint)
+		return nil
+	}
 	a.note("Give the new device this master fingerprint over a trusted channel:")
 	if _, err := fmt.Fprintln(a.out, fingerprint); err != nil {
 		return err
-	}
-	// The app joins with the join code; a CLI reader with the fingerprint.
-	if request.SSHKey != "" {
-		a.showJoinCode(url, fingerprint)
 	}
 	return nil
 }
@@ -47,6 +53,9 @@ func (a *app) confirmRequest(arg string, force bool) (*format.Request, error) {
 		return nil, err
 	}
 	a.note("Device:       %s", request.Name)
+	if request.Group != "" {
+		a.note("Access group: %s", request.Group)
+	}
 	a.note("Request code: %s", format.RequestCode(data))
 	if err := a.require("Does the new device show the same request code?", force); err != nil {
 		return nil, err
@@ -60,7 +69,7 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
 	if err != nil {
 		return err
 	}
-	groups, err := a.deviceGroups(c, edit.Policy())
+	groups, err := a.deviceGroups(c, edit, request)
 	if err != nil {
 		return err
 	}
@@ -68,13 +77,37 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
 		return err
 	}
 	if request.SSHKey != "" {
-		a.showDeployKey(request.SSHKey, m.URL())
+		if err := a.confirmDeployKey(request.SSHKey, m.URL(), c.has("force")); err != nil {
+			return err
+		}
 	}
 	return a.publish(edit, unless(c.has("force"), askAccess))
 }
 
 // deviceGroups returns the groups of --group, or asks for them.
-func (a *app) deviceGroups(c *call, policy *format.Policy) ([]string, error) {
+func (a *app) deviceGroups(c *call, edit *vault.Edit, request *format.Request) ([]string, error) {
+	if request.Group != "" {
+		if _, found := edit.Policy().FindGroup(request.Group); found {
+			a.note("The requested group %q already exists. This device will be able to read secrets shared with it.", request.Group)
+			if err := a.require("Add this device to the existing group?", c.has("force")); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := edit.AddGroup(request.Group); err != nil {
+				return nil, err
+			}
+			a.note("Created access group %q for this device.", request.Group)
+		}
+		return []string{request.Group}, nil
+	}
+	return a.deviceGroupsLegacy(c, edit.Policy())
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func (a *app) deviceGroupsLegacy(c *call, policy *format.Policy) ([]string, error) {
 	if c.has("group") || c.has("force") || a.noPrompt {
 		return normalized(c.flags["group"]), nil
 	}
@@ -112,13 +145,21 @@ func (a *app) askGroups(policy *format.Policy) ([]string, error) {
 	return groups, nil
 }
 
-// showDeployKey asks the user to register the device's SSH key.
-func (a *app) showDeployKey(key, url string) {
-	a.note("Add this SSH key as a deploy key, without write access:")
+// confirmDeployKey shows the reader key and waits for its registration before
+// publishing the device approval.
+func (a *app) confirmDeployKey(key, url string, force bool) error {
+	a.note("STEP 1 OF 2 · Register this device's repository access")
+	a.note("Add this SSH key to your Git server as a deploy key with read-only access.")
+	a.note("Give it a name that identifies this device. Do not enable write access.")
 	a.note("%s", key)
 	if page := deployKeyPage(url); page != "" {
-		a.note("On GitHub: %s", page)
+		a.note("GitHub settings: %s", page)
 	}
+	if force {
+		return nil
+	}
+	_, err := a.prompt.line("After adding the key, press Enter to publish the device approval. Ctrl+C cancels: ")
+	return err
 }
 
 // githubRepository matches the host, port and path of a GitHub repository.
@@ -154,6 +195,7 @@ func (a *app) deviceCode(c *call) error {
 	if err != nil {
 		return err
 	}
+	a.note("Scan this QR code in the app, or copy the join code below:")
 	a.showQR(text)
 	_, err = fmt.Fprintln(a.out, text)
 	return err
@@ -168,6 +210,8 @@ func (a *app) showJoinCode(url, fingerprint string) {
 		a.note("Fix this and run passmesh device code.")
 		return
 	}
+	a.note("STEP 2 OF 2 · Connect this device")
+	a.note("Approval is published. Scan this QR code in the app, or copy the join code below:")
 	a.showQR(text)
 	a.note("%s", text)
 }
@@ -180,7 +224,6 @@ func (a *app) showQR(text string) {
 		a.note("The join code is too large for a QR code; copy it as text instead.")
 		return
 	}
-	a.note("Scan this join code with the app, or copy the text below:")
 	fmt.Fprint(a.err, code)
 }
 

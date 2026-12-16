@@ -17,21 +17,38 @@ import (
 func TestAndroidEnrollment(t *testing.T) {
 	server := newSSHServer(t)
 	master, url, fingerprint := newSSHVault(t, server)
+	existingGroupEnrollment, err := mobile.Enroll(t.TempDir(), "Other Pixel", "work", []byte("p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rejectedCode := master.runWith("", []string{"y", "n"}, "device", "add", existingGroupEnrollment.Request)
+	if rejectedCode == exitOK {
+		t.Fatal("existing group reuse was not confirmed")
+	}
+	contains(t, "existing group warning", master.stderr, "This device will be able to read secrets shared with it.")
+	contains(t, "existing group cancellation", master.stderr, "cancelled")
 	phone := t.TempDir()
-	enrollment, err := mobile.Enroll(phone, "Pixel", []byte("p"))
+	enrollment, err := mobile.Enroll(phone, "Pixel", "mobiles", []byte("p"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := must[*format.Request](t)(format.ParseRequest(
 		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
 	server.allow(request.SSHKey, "git-upload-pack*")
-	// SK is still unlocked: confirm the request code, choose "work" and confirm
-	// the change.
-	out := master.okWith("", []string{"y", "work", "y"}, "device", "add", enrollment.Request)
-	equal(t, "fingerprint", out, fingerprint+"\n")
+	// The new group is created automatically. The master compares the request,
+	// confirms deploy-key registration, and publishes the empty access grant.
+	out := master.okWith("", []string{"y", ""}, "device", "add", enrollment.Request)
+	equal(t, "stdout", out, "")
 	contains(t, "request code", master.stderr, enrollment.RequestCode)
+	contains(t, "created group", master.stderr, `Created access group "mobiles"`)
 	contains(t, "deploy key", master.stderr, request.SSHKey)
 	contains(t, "QR code", master.stderr, "▀")
+	keyStep := strings.Index(master.stderr, "STEP 1 OF 2")
+	published := strings.Index(master.stderr, "Published generation")
+	joinStep := strings.Index(master.stderr, "STEP 2 OF 2")
+	if keyStep < 0 || published < keyStep || joinStep < published {
+		t.Fatalf("enrollment steps are out of order:\n%s", master.stderr)
+	}
 	text := lastLine(master.stderr)
 
 	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(text))
@@ -41,8 +58,15 @@ func TestAndroidEnrollment(t *testing.T) {
 	if err := device.Join(code, enrollment.CK); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := device.EntryCount(); err != nil || n != 1 {
+	if n, err := device.EntryCount(); err != nil || n != 0 {
 		t.Errorf("entries = %d, %v", n, err)
+	}
+	master.okWith("", []string{"y"}, "share", "a", "--group", "mobiles")
+	if err := device.Sync(enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := device.EntryCount(); err != nil || n != 1 {
+		t.Errorf("entries after sharing with the requested group = %d, %v", n, err)
 	}
 	equal(t, "device code", master.ok("device", "code"), text+"\n")
 }

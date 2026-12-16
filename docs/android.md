@@ -31,12 +31,12 @@ Use only synthetic data until the CLI's M4 milestone and the Android release mil
 
 ## 3. Enrollment
 
-Enrollment needs one paste on the master and one scan on the phone. The phone needs no typing except a device name and the SK passphrase.
+Enrollment needs one paste on the master and one scan on the device. The user enters a device name, an access group and the SK passphrase.
 
-1. **On the phone,** the user chooses *Join a vault*. The app checks that the device has a secure screen lock, and explains how to set one if not (section 4). The user enters a device name, which defaults to the device model, never to the owner's name from the system settings, and an SK passphrase, twice. The app creates a device ID, independent CK and SK, and an Ed25519 SSH key.
-2. The phone shows the request code and a *Copy command* button, which also offers Android's share sheet. The command is `passmesh device add passmesh-request:<request>`: a request as text (Core section 5) that includes `ssh_key`. Any channel to the master will do, because the request code protects it.
-3. **On the master,** the user pastes the command. The CLI shows the device name and request code; the user compares the code with the phone. The CLI shows the SSH key to register as a read-only deploy key, with the page for adding it on GitHub, asks for groups, and publishes.
-4. The CLI shows the join code (Core section 8) as a QR code. **On the phone,** the user taps *Scan code*. The app shows the repository and the master fingerprint from the code, and pins them when the user confirms.
+1. **On the device,** the user chooses *Join a vault*. The app checks that the device has a secure screen lock, and explains how to set one if not (section 4). The user enters a device name, which defaults to the device model, never to the owner's name from the system settings, an access group, and an SK passphrase twice. The group defaults to a unique name and can be edited so multiple devices can intentionally share one group's access. The app creates a device ID, independent CK and SK, and an Ed25519 SSH key.
+2. The phone shows the request code and buttons to copy or share the command. It shows a shortened request, with an option to show it in full. The command is `passmesh device add passmesh-request:<request>`: a request as text (Core section 5) that includes `ssh_key`. Any channel to the master will do, because the request code protects it.
+3. **On the master,** the user pastes the command. The CLI shows the device name, requested group and request code; the user compares the code with the device. The CLI creates the requested group if it does not exist. If it already exists, the CLI explains that the device will gain access to its shared secrets and asks for confirmation. The user registers the SSH key as a read-only deploy key, then confirms to publish.
+4. The CLI shows the join code (Core section 8) as a QR code. **On the device,** the user taps *Scan code*. The app shows the repository and the master fingerprint from the code, and pins them when the user confirms.
 5. The app connects with the host keys from the join code, fetches and verifies the first catalog, and offers biometric unlock.
 
 Without a camera, or if scanning fails, the user can enter the repository address and the master fingerprint by hand. The app checks the fingerprint's form, shows it in groups of four characters, and shows the host key's SHA-256 fingerprint for the user to confirm.
@@ -75,6 +75,7 @@ The passphrase is never stored. It remains the fallback: the prompt always offer
 ## 5. Reading and user experience
 
 - Browse paths by levels, showing folders and entries clearly, and provide immediate search across entry and field names. Handle a path that is both an entry and a folder.
+- When the accepted catalog has no entries, explain how to add or share one from the master CLI and ask the user to sync again.
 - Show field names in entry details. Reveal a value only after an explicit action and successful SK unlock; offer hide and copy actions.
 - For an `otp` field, show and copy the current code with the time left until it changes, following [Core](core.md#one-time-codes). Revealing the field shows the code, never the seed.
 - *Show as stored* reveals the whole entry in the CLI's `edit` format: the password on the first line, then one `name: value` per line. This is the only view that shows an `otp` seed. It needs the same unlock and has its own explicit action.

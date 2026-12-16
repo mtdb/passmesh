@@ -12,6 +12,7 @@ data class EntryListing(val path: String, val fields: List<String>)
 data class DeviceStatus(
     val name: String,
     val id: String,
+    val group: String,
     val joined: Boolean,
     val master: String,
     val address: String,
@@ -63,11 +64,12 @@ class VerifiedField internal constructor(private var bytes: ByteArray, val isOtp
 }
 
 object Reader {
-    fun enroll(directory: String, name: String, passphrase: ByteArray): Enrollment = coreCall {
-        Mobile.enroll(directory, name, passphrase).let {
-            Enrollment(it.request, it.requestCode, it.ck)
+    fun enroll(directory: String, name: String, group: String, passphrase: ByteArray): Enrollment =
+        coreCall {
+            Mobile.enroll(directory, name, group, passphrase).let {
+                Enrollment(it.request, it.requestCode, it.ck)
+            }
         }
-    }
 
     fun isEnrolled(directory: String): Boolean = Mobile.isEnrolled(directory)
 
@@ -123,6 +125,7 @@ class ReaderDevice internal constructor(private val native: Device) {
             DeviceStatus(
                 it.deviceName,
                 it.deviceID,
+                it.group,
                 it.joined,
                 it.master,
                 it.url,

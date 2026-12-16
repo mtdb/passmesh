@@ -232,9 +232,9 @@ internal class HomeState(context: Context) {
         }
     }
 
-    fun enroll(name: String, passphrase: ByteArray) {
+    fun enroll(name: String, group: String, passphrase: ByteArray) {
         busy = true
-        runWork({ files.enroll(name, passphrase) }) { result ->
+        runWork({ files.enroll(name, group, passphrase) }) { result ->
             passphrase.fill(0)
             busy = false
             result

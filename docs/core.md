@@ -205,6 +205,7 @@ A new device gives this file to the master (section 8). It never enters the repo
   "kind": "request",
   "device_id": "<device-id>",
   "name": "work-laptop",
+  "group": "device-a1b2c3d4",
   "ck": "<armored public key>",
   "sk": "<armored public key>",
   "ssh_key": "ssh-ed25519 <key>"
@@ -212,6 +213,8 @@ A new device gives this file to the master (section 8). It never enters the repo
 ```
 
 `ssh_key` is optional: the device's SSH public key, which the master shows so that the user can register it as a read-only deploy key. It has no comment, because comments often name the user or host.
+
+`group` is optional for older clients. A new Android client includes the access group selected by the user. The master creates it if it does not exist. Reusing an existing group requires explicit confirmation because the device gains access to every entry shared with that group. The request only suggests the group; the master remains the authority that creates it and assigns the device.
 
 As text, for copying between devices, a request is `passmesh-request:` followed by the file in unpadded base64url. The request code is computed from the decoded file.
 
@@ -262,7 +265,7 @@ Before a change that affects access, show which devices gain or lose which entri
 1. The new device creates its ID, CK and SK.
 2. The user sets up a read-only repository credential: a deploy key created by the device, or a GitHub token for browser clients.
 3. The device exports a **request**: its ID, name, and public CK and SK. It contains nothing secret, but it must not be altered in transit.
-4. The user compares the request code (the first 128 bits of the file's SHA-256) on both devices, then approves it on the master and chooses its groups.
+4. The user compares the request code (the first 128 bits of the file's SHA-256) on both devices, then approves it on the master. The master creates a requested group if needed, or asks before reusing an existing group.
 5. The master publishes the updated policy, entries and catalogs.
 6. The user gives the new device the master fingerprint over a trusted channel. The device pins it and opens its catalog.
 

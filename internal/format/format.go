@@ -135,8 +135,11 @@ type Request struct {
 	Kind     string `json:"kind"`
 	DeviceID string `json:"device_id"`
 	Name     string `json:"name"`
-	CK       string `json:"ck"`
-	SK       string `json:"sk"`
+	// Group is the device's requested access group. The master creates a
+	// missing group or explicitly confirms reuse of an existing one.
+	Group string `json:"group,omitzero"`
+	CK    string `json:"ck"`
+	SK    string `json:"sk"`
 	// SSHKey is the device's SSH public key, to register as a read-only
 	// deploy key. It is optional.
 	SSHKey string `json:"ssh_key,omitzero"`
@@ -228,6 +231,13 @@ func CheckName(name string) error {
 		return Invalid("a name is empty, too long or contains invalid characters")
 	}
 	return nil
+}
+
+func checkOptionalName(name string) error {
+	if name == "" {
+		return nil
+	}
+	return CheckName(name)
 }
 
 func validName(name string) bool {
@@ -424,7 +434,12 @@ func ParseRequest(data []byte) (*Request, error) {
 	if err := Decode(data, MaxRequestSize, &r); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(checkHeader(r.Schema, r.Kind, "request"), checkID(r.DeviceID), CheckName(r.Name)); err != nil {
+	if err := errors.Join(
+		checkHeader(r.Schema, r.Kind, "request"),
+		checkID(r.DeviceID),
+		CheckName(r.Name),
+		checkOptionalName(r.Group),
+	); err != nil {
 		return nil, err
 	}
 	for _, key := range []string{r.CK, r.SK} {

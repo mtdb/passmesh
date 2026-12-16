@@ -11,15 +11,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +61,7 @@ fun HomeScreen() {
     val unlockTitle = stringResource(R.string.unlock_title)
     val enableBiometricTitle = stringResource(R.string.enable_biometric)
     val busyDescription = stringResource(R.string.operation_in_progress)
+    val enrollmentScroll = rememberScrollState()
 
     DisposableEffect(home) {
         onDispose(home::dispose)
@@ -75,7 +81,16 @@ fun HomeScreen() {
 
     Scaffold { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(20.dp),
+            Modifier.fillMaxSize()
+                .padding(padding)
+                .then(
+                    if (home.device != null && home.index == null && !home.joined) {
+                        Modifier.verticalScroll(enrollmentScroll)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
@@ -180,6 +195,7 @@ private fun CatalogRoute(home: HomeState) {
         onLock = home::lock,
         busy = home.busy,
         device = device,
+        accessGroup = device.status().group,
         cacheEpoch = home.cacheEpoch,
         onStatus = { home.showStatus = true },
         onSync = home::sync,
@@ -242,10 +258,14 @@ private fun ReenrollDialog(home: HomeState) {
 }
 
 @Composable
-private fun EnrollmentForm(onEnroll: (String, ByteArray) -> Unit) {
+private fun EnrollmentForm(onEnroll: (String, String, ByteArray) -> Unit) {
     val model = android.os.Build.MODEL.orEmpty()
     val defaultName = if (model.isBlank()) stringResource(R.string.default_device_name) else model
     var name by remember(defaultName) { mutableStateOf(defaultName) }
+    var group by
+        remember(defaultName) {
+            mutableStateOf("device-${java.util.UUID.randomUUID().toString().take(8)}")
+        }
     var passphrase by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     Text(stringResource(R.string.join_intro))
@@ -253,6 +273,13 @@ private fun EnrollmentForm(onEnroll: (String, ByteArray) -> Unit) {
         name,
         { name = it },
         label = { Text(stringResource(R.string.device_name)) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        group,
+        { group = it },
+        label = { Text(stringResource(R.string.access_group)) },
+        supportingText = { Text(stringResource(R.string.access_group_help)) },
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(
@@ -277,10 +304,10 @@ private fun EnrollmentForm(onEnroll: (String, ByteArray) -> Unit) {
                 val bytes = passphrase.toByteArray()
                 passphrase = ""
                 confirmation = ""
-                onEnroll(name.ifBlank { defaultName }, bytes)
+                onEnroll(name.ifBlank { defaultName }, group, bytes)
             }
         },
-        enabled = passphrase.isNotEmpty() && passphrase == confirmation,
+        enabled = group.isNotBlank() && passphrase.isNotEmpty() && passphrase == confirmation,
     ) {
         Text(stringResource(R.string.create_request))
     }
@@ -305,22 +332,63 @@ private fun PendingScreen(
     var confirmedHost by remember { mutableStateOf<ConfirmedHost?>(null) }
     var candidate by remember { mutableStateOf<io.github.mtdb.passmesh.core.JoinCandidate?>(null) }
     var scanning by remember { mutableStateOf(false) }
-    Text(stringResource(R.string.request_code, requestCode))
-    Text(request, style = MaterialTheme.typography.bodySmall)
+    var showFullRequest by remember { mutableStateOf(false) }
+    candidate?.let {
+        CandidateReviewScreen(
+            candidate = it,
+            busy = busy,
+            onBack = { candidate = null },
+            onJoin = onJoin,
+        )
+        return
+    }
+    Text(stringResource(R.string.approve_device), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.approval_instructions))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onCopy) { Text(stringResource(R.string.copy_command)) }
         TextButton(onClick = onShare) { Text(stringResource(R.string.share_command)) }
     }
-    Text(stringResource(R.string.approval_instructions))
-    TextButton(
-        onClick = {
-            manual = !manual
-            confirmedHost = null
-            hostFingerprint = null
-            candidate = null
+    Text(stringResource(R.string.compare_codes), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.compare_codes_instructions))
+    Text(requestCode, style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.codes_do_not_match))
+    Text(
+        if (showFullRequest || request.length <= 48) request else request.take(48) + "…",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (request.length > 48) {
+        TextButton(onClick = { showFullRequest = !showFullRequest }) {
+            Text(
+                stringResource(
+                    if (showFullRequest) R.string.hide_request else R.string.show_request
+                )
+            )
         }
-    ) {
-        Text(stringResource(if (manual) R.string.use_join_code else R.string.enter_manually))
+    }
+    Text(stringResource(R.string.join_vault_step), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.join_vault_instructions))
+    TabRow(selectedTabIndex = if (manual) 1 else 0) {
+        Tab(
+            selected = !manual,
+            onClick = {
+                manual = false
+                confirmedHost = null
+                hostFingerprint = null
+                candidate = null
+            },
+            text = { Text(stringResource(R.string.join_code_tab)) },
+        )
+        Tab(
+            selected = manual,
+            onClick = {
+                manual = true
+                scanning = false
+                confirmedHost = null
+                hostFingerprint = null
+                candidate = null
+            },
+            text = { Text(stringResource(R.string.manual_tab)) },
+        )
     }
     if (manual) {
         ManualJoinForm(
@@ -360,7 +428,6 @@ private fun PendingScreen(
             onError = onError,
         )
     }
-    candidate?.let { CandidatePreview(it, busy, onJoin) }
 }
 
 @Composable
@@ -477,6 +544,7 @@ private fun JoinCodeForm(
         label = { Text(stringResource(R.string.join_code)) },
         modifier = Modifier.fillMaxWidth(),
         minLines = 3,
+        maxLines = 3,
     )
     Button(
         onClick = {
@@ -487,19 +555,35 @@ private fun JoinCodeForm(
         },
         enabled = code.isNotBlank() && !busy,
     ) {
-        Text(stringResource(R.string.review_repository))
+        Text(stringResource(R.string.review_join_code))
     }
 }
 
 @Composable
-private fun CandidatePreview(
+private fun CandidateReviewScreen(
     candidate: io.github.mtdb.passmesh.core.JoinCandidate,
     busy: Boolean,
+    onBack: () -> Unit,
     onJoin: (io.github.mtdb.passmesh.core.JoinCandidate) -> Unit,
 ) {
-    Text(stringResource(R.string.repository_preview, candidate.address))
-    Text(stringResource(R.string.master_preview, candidate.master.chunked(4).joinToString(" ")))
-    Text(stringResource(R.string.host_keys_preview, candidate.hostFingerprints))
+    TextButton(onClick = onBack, enabled = !busy) { Text(stringResource(R.string.edit_join_code)) }
+    Text(stringResource(R.string.review_join_title), style = MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.review_join_instructions))
+    Card {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.repository_preview, candidate.address))
+            Text(
+                stringResource(
+                    R.string.master_preview,
+                    candidate.master.chunked(4).joinToString(" "),
+                )
+            )
+            Text(stringResource(R.string.host_keys_preview, candidate.hostFingerprints))
+        }
+    }
     Button(onClick = { onJoin(candidate) }, enabled = !busy) {
         Text(stringResource(R.string.confirm_join))
     }
@@ -516,6 +600,7 @@ private fun CatalogScreen(
     onLock: () -> Unit,
     busy: Boolean,
     device: ReaderDevice,
+    accessGroup: String,
     cacheEpoch: Int,
     onStatus: () -> Unit,
     onSync: () -> Unit,
@@ -540,6 +625,7 @@ private fun CatalogScreen(
         searchResult,
         searching,
         device,
+        accessGroup,
         cacheEpoch,
         onFolder,
         onEntry,
@@ -598,16 +684,42 @@ private fun CatalogContent(
     searchResult: Pair<String, List<CatalogEntry>>?,
     searching: Boolean,
     device: ReaderDevice,
+    accessGroup: String,
     cacheEpoch: Int,
     onFolder: (String) -> Unit,
     onEntry: (CatalogEntry) -> Unit,
 ) {
     if (query.isBlank()) {
-        CatalogRows(index.children(folder), index, device, cacheEpoch, onFolder, onEntry)
+        if (folder.isEmpty() && index.allEntries.isEmpty()) {
+            EmptyCatalogGuide(accessGroup)
+        } else {
+            CatalogRows(index.children(folder), index, device, cacheEpoch, onFolder, onEntry)
+        }
     } else {
         SearchResults(query, searchResult, searching, onEntry)
     }
 }
+
+@Composable
+private fun EmptyCatalogGuide(accessGroup: String) {
+    Card {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.empty_catalog_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(stringResource(R.string.empty_catalog_instructions, accessGroup))
+            Text("passmesh insert example/account --group ${shellQuote(accessGroup)}")
+            Text("passmesh share example/account --group ${shellQuote(accessGroup)}")
+            Text(stringResource(R.string.empty_catalog_finish))
+        }
+    }
+}
+
+private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
 @Composable
 private fun SearchResults(
@@ -770,6 +882,7 @@ private fun StatusDetails(
 ) {
     Text(stringResource(R.string.status_device_name, status.name))
     Text(stringResource(R.string.status_device_id, status.id))
+    Text(stringResource(R.string.status_access_group, status.group))
     Text(stringResource(R.string.status_generation, status.generation))
     val syncTime =
         android.text.format.DateUtils.formatDateTime(
@@ -1197,12 +1310,12 @@ private fun UnlockDialog(
 }
 
 private fun copyRequest(context: Context, request: String) {
-    val command = "passmesh device add passmesh-request:$request"
+    val command = enrollmentCommand(request)
     ClipboardExpiry.copy(context, command, sensitive = false)
 }
 
 private fun shareRequest(context: Context, request: String) {
-    val command = "passmesh device add passmesh-request:$request"
+    val command = enrollmentCommand(request)
     context.startActivity(
         Intent.createChooser(
             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, command),
@@ -1210,6 +1323,8 @@ private fun shareRequest(context: Context, request: String) {
         )
     )
 }
+
+internal fun enrollmentCommand(request: String): String = "passmesh device add $request"
 
 @Composable
 private fun RepositoryMoveScreen(

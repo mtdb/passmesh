@@ -17,10 +17,10 @@ var passphrase = []byte("correct horse")
 
 func TestEnroll(t *testing.T) {
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "Pixel 9", passphrase))(t)
+	enrollment := must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
 	data := must(format.FromText(format.RequestPrefix, enrollment.Request))(t)
 	request := must(format.ParseRequest(data))(t)
-	if request.Name != "Pixel 9" || request.SSHKey == "" || format.RequestCode(data) != enrollment.RequestCode {
+	if request.Name != "Pixel 9" || request.Group != "mobiles" || request.SSHKey == "" || format.RequestCode(data) != enrollment.RequestCode {
 		t.Errorf("request = %+v, code %q", request, enrollment.RequestCode)
 	}
 	if request.CK == request.SK {
@@ -29,7 +29,7 @@ func TestEnroll(t *testing.T) {
 	if _, err := SecretKeyFromBytes(enrollment.CK); err != nil {
 		t.Errorf("CK: %v", err)
 	}
-	if _, err := Enroll(dir, "again", passphrase); code(err) != CodeInvalid {
+	if _, err := Enroll(dir, "again", "mobiles", passphrase); code(err) != CodeInvalid {
 		t.Errorf("enrolling twice: %v", err)
 	}
 }
@@ -37,7 +37,7 @@ func TestEnroll(t *testing.T) {
 // A pending enrollment survives a restart.
 func TestPendingEnrollment(t *testing.T) {
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "Pixel 9", passphrase))(t)
+	enrollment := must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
 	d := must(Load(dir))(t)
 	if text := must(d.Request())(t); text != enrollment.Request {
 		t.Error("the request changed after a restart")
@@ -52,7 +52,7 @@ func TestPendingEnrollment(t *testing.T) {
 
 func TestSecretKey(t *testing.T) {
 	dir := t.TempDir()
-	must(Enroll(dir, "Pixel 9", passphrase))(t)
+	must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
 	if _, err := UnlockSecretKey(dir, []byte("wrong")); code(err) != CodePassphrase {
 		t.Errorf("wrong passphrase: %v", err)
 	}
@@ -74,12 +74,15 @@ func TestEnrollRejects(t *testing.T) {
 		"control":          {"a\tb", passphrase},
 		"empty passphrase": {"phone", nil},
 	} {
-		if _, err := Enroll(t.TempDir(), c.name, c.passphrase); code(err) != CodeInvalid {
+		if _, err := Enroll(t.TempDir(), c.name, "mobiles", c.passphrase); code(err) != CodeInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if IsEnrolled(t.TempDir()) {
 		t.Error("an empty directory is enrolled")
+	}
+	if _, err := Enroll(t.TempDir(), "phone", "", passphrase); code(err) != CodeInvalid {
+		t.Errorf("empty group: %v", err)
 	}
 }
 
@@ -89,7 +92,7 @@ func TestEnrollmentErrors(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "phone", passphrase))(t)
+	enrollment := must(Enroll(dir, "phone", "mobiles", passphrase))(t)
 	d := must(Load(dir))(t)
 	if err := d.Join(s.joinCode(url, s.info.MasterFingerprint), enrollment.CK); code(err) != CodeRefused {
 		t.Errorf("deploy key not registered: %v", err)

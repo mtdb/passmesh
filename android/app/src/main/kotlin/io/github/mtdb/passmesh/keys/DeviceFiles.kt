@@ -23,12 +23,12 @@ class DeviceFiles(private val root: File, private val alias: String = "passmesh.
     fun exists(): Boolean = Reader.isEnrolled(directory.path)
 
     /** Commit only after the CK and Go device have both been written and reopened. */
-    fun enroll(name: String, passphrase: ByteArray): ReaderDevice {
+    fun enroll(name: String, group: String, passphrase: ByteArray): ReaderDevice {
         check(!directory.exists())
         recover()
         check(pending.mkdirs())
         try {
-            val enrollment = Reader.enroll(pending.path, name, passphrase)
+            val enrollment = Reader.enroll(pending.path, name, group, passphrase)
             try {
                 catalogKey(pending).create(enrollment.ck)
             } finally {

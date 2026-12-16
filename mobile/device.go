@@ -36,6 +36,7 @@ type state struct {
 	Schema   int    `json:"schema"`
 	DeviceID string `json:"device_id"`
 	Name     string `json:"name"`
+	Group    string `json:"group,omitzero"`
 	// Master, URL and HostKeys are set when the device joins.
 	Master   string   `json:"master,omitzero"`
 	URL      string   `json:"url,omitzero"`
@@ -77,10 +78,14 @@ type Enrollment struct {
 
 // Enroll creates the device's ID, CK, SK and SSH key in dir, which must not
 // hold a device yet. SK is protected by passphrase.
-func Enroll(dir, name string, passphrase []byte) (*Enrollment, error) {
+func Enroll(dir, name, group string, passphrase []byte) (*Enrollment, error) {
 	name = format.NormalizePath(name)
+	group = format.NormalizePath(group)
 	if err := checkEnroll(dir, name, passphrase); err != nil {
 		return nil, err
+	}
+	if err := format.CheckName(group); err != nil {
+		return nil, failf(CodeInvalid, "the group name is invalid")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -95,7 +100,7 @@ func Enroll(dir, name string, passphrase []byte) (*Enrollment, error) {
 		return nil, err
 	}
 	defer sk.Wipe()
-	request, err := newRequest(dir, format.NewID(), name, ck, sk, passphrase)
+	request, err := newRequest(dir, format.NewID(), name, group, ck, sk, passphrase)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +125,7 @@ func checkEnroll(dir, name string, passphrase []byte) error {
 }
 
 // newRequest writes the keys and the request of a new device, then its state.
-func newRequest(dir, id, name string, ck, sk *crypto.PrivateKey, passphrase []byte) ([]byte, error) {
+func newRequest(dir, id, name, group string, ck, sk *crypto.PrivateKey, passphrase []byte) ([]byte, error) {
 	lockedSK, err := sk.Lock(passphrase)
 	if err != nil {
 		return nil, err
@@ -138,7 +143,7 @@ func newRequest(dir, id, name string, ck, sk *crypto.PrivateKey, passphrase []by
 		return nil, err
 	}
 	request, err := format.Encode(format.Request{
-		Schema: format.Schema, Kind: "request", DeviceID: id, Name: name, CK: ckPublic, SK: skPublic, SSHKey: sshLine,
+		Schema: format.Schema, Kind: "request", DeviceID: id, Name: name, Group: group, CK: ckPublic, SK: skPublic, SSHKey: sshLine,
 	}, format.MaxRequestSize)
 	if err != nil {
 		return nil, err
@@ -147,7 +152,7 @@ func newRequest(dir, id, name string, ck, sk *crypto.PrivateKey, passphrase []by
 	if err != nil {
 		return nil, err
 	}
-	return request, saveState(dir, state{Schema: format.Schema, DeviceID: id, Name: name})
+	return request, saveState(dir, state{Schema: format.Schema, DeviceID: id, Name: name, Group: group})
 }
 
 func armorPublic(key *crypto.PrivateKey) (string, error) {
@@ -221,6 +226,7 @@ func (d *Device) RequestCode() (string, error) {
 type Status struct {
 	DeviceName string
 	DeviceID   string
+	Group      string
 	// Joined tells whether the device has pinned a master and accepted a
 	// catalog. The other fields below are empty until then.
 	Joined     bool
@@ -238,7 +244,7 @@ func (d *Device) Status() *Status {
 	defer d.mu.Unlock()
 	s := d.state
 	return &Status{
-		DeviceName: s.Name, DeviceID: s.DeviceID, Joined: s.Master != "", Master: s.Master, URL: s.URL,
+		DeviceName: s.Name, DeviceID: s.DeviceID, Group: s.Group, Joined: s.Master != "", Master: s.Master, URL: s.URL,
 		Generation: s.Accepted.Generation, LastSync: s.LastSync, CacheBytes: dirSize(filepath.Join(d.dir, cacheDir)),
 	}
 }

@@ -21,7 +21,8 @@ class DeviceFilesTest {
         val files = DeviceFiles(root, alias)
         val passphrase = "synthetic test passphrase".toByteArray()
         try {
-            val enrolled = files.enroll("Synthetic phone", passphrase)
+            val enrolled = files.enroll("Synthetic phone", "synthetic", passphrase)
+            assertEquals("synthetic", enrolled.status().group)
             val request = enrolled.request()
             val code = enrolled.requestCode()
             val first = files.loadCatalogKey()
