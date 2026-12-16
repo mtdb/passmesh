@@ -66,36 +66,13 @@ import io.github.mtdb.passmesh.core.VerifiedField
 @Composable
 fun HomeScreen() {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val home = remember { HomeState(context) }
     val unlockTitle = stringResource(R.string.unlock_title)
     val enableBiometricTitle = stringResource(R.string.enable_biometric)
     val busyDescription = stringResource(R.string.operation_in_progress)
     val enrollmentScroll = rememberScrollState()
 
-    DisposableEffect(home) {
-        onDispose(home::dispose)
-    }
-
-    DisposableEffect(home, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) home.lock()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(home) { home.initialize() }
-
-    LaunchedEffect(home.unlocked) {
-        while (home.unlocked != null) {
-            if (!home.session.isValid()) {
-                home.lock()
-                break
-            }
-            kotlinx.coroutines.delay(250)
-        }
-    }
+    HomeLifecycle(home)
 
     val catalogShown = home.showsCatalog
     Scaffold(topBar = { if (catalogShown) CatalogTopBar(home) }) { padding ->
@@ -120,6 +97,29 @@ fun HomeScreen() {
             HomeMessage(home)
             HomeRoute(home, context, busyDescription, unlockTitle, enableBiometricTitle)
             ReenrollDialog(home)
+        }
+    }
+}
+
+@Composable
+private fun HomeLifecycle(home: HomeState) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(home) { onDispose(home::dispose) }
+    DisposableEffect(home, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) home.lock()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(home) { home.initialize() }
+    LaunchedEffect(home.unlocked) {
+        while (home.unlocked != null) {
+            if (!home.session.isValid()) {
+                home.lock()
+                break
+            }
+            kotlinx.coroutines.delay(250)
         }
     }
 }
@@ -897,6 +897,37 @@ private fun EntryScreen(
         onSetupBiometric = { showBiometricSetup = true },
         onDisableBiometric = onDisableBiometric,
     )
+    InspectorDialogHost(
+        showUnlock = showUnlock,
+        pendingAction = pendingAction,
+        showBiometricSetup = showBiometricSetup,
+        busy = busy,
+        retentionMillis = retentionMillis,
+        biometricEnabled = biometricEnabled,
+        onShowUnlock = { showUnlock = it },
+        onPendingAction = { pendingAction = it },
+        onShowBiometricSetup = { showBiometricSetup = it },
+        onUnlock = onUnlock,
+        onBiometricUnlock = onBiometricUnlock,
+        onEnableBiometric = onEnableBiometric,
+    )
+}
+
+@Composable
+private fun InspectorDialogHost(
+    showUnlock: Boolean,
+    pendingAction: SecretAction?,
+    showBiometricSetup: Boolean,
+    busy: Boolean,
+    retentionMillis: Long,
+    biometricEnabled: Boolean,
+    onShowUnlock: (Boolean) -> Unit,
+    onPendingAction: (SecretAction?) -> Unit,
+    onShowBiometricSetup: (Boolean) -> Unit,
+    onUnlock: (ByteArray, SecretAction) -> Unit,
+    onBiometricUnlock: (SecretAction, (Boolean) -> Unit) -> Unit,
+    onEnableBiometric: (ByteArray) -> Unit,
+) {
     EntryDialogs(
         EntryDialogState(
             showUnlock,
@@ -907,12 +938,12 @@ private fun EntryScreen(
             biometricEnabled,
         ),
         EntryDialogCallbacks(
-            onShowUnlock = { showUnlock = it },
-            onPendingAction = { pendingAction = it },
-            onShowBiometricSetup = { showBiometricSetup = it },
-            onUnlock = onUnlock,
-            onBiometricUnlock = onBiometricUnlock,
-            onEnableBiometric = onEnableBiometric,
+            onShowUnlock,
+            onPendingAction,
+            onShowBiometricSetup,
+            onUnlock,
+            onBiometricUnlock,
+            onEnableBiometric,
         ),
     )
 }
