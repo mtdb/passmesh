@@ -342,29 +342,14 @@ private fun PendingScreen(
         )
         return
     }
-    Text(stringResource(R.string.approve_device), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.approval_instructions))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onCopy) { Text(stringResource(R.string.copy_command)) }
-        TextButton(onClick = onShare) { Text(stringResource(R.string.share_command)) }
-    }
-    Text(stringResource(R.string.compare_codes), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.compare_codes_instructions))
-    Text(requestCode, style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.codes_do_not_match))
-    Text(
-        if (showFullRequest || request.length <= 48) request else request.take(48) + "…",
-        style = MaterialTheme.typography.bodySmall,
+    EnrollmentRequestSteps(
+        request = request,
+        requestCode = requestCode,
+        showFullRequest = showFullRequest,
+        onCopy = onCopy,
+        onShare = onShare,
+        onToggleRequest = { showFullRequest = !showFullRequest },
     )
-    if (request.length > 48) {
-        TextButton(onClick = { showFullRequest = !showFullRequest }) {
-            Text(
-                stringResource(
-                    if (showFullRequest) R.string.hide_request else R.string.show_request
-                )
-            )
-        }
-    }
     Text(stringResource(R.string.join_vault_step), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.join_vault_instructions))
     TabRow(selectedTabIndex = if (manual) 1 else 0) {
@@ -427,6 +412,40 @@ private fun PendingScreen(
             onCandidate = { candidate = it },
             onError = onError,
         )
+    }
+}
+
+@Composable
+private fun EnrollmentRequestSteps(
+    request: String,
+    requestCode: String,
+    showFullRequest: Boolean,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onToggleRequest: () -> Unit,
+) {
+    Text(stringResource(R.string.approve_device), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.approval_instructions))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onCopy) { Text(stringResource(R.string.copy_command)) }
+        TextButton(onClick = onShare) { Text(stringResource(R.string.share_command)) }
+    }
+    Text(stringResource(R.string.compare_codes), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.compare_codes_instructions))
+    Text(requestCode, style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.codes_do_not_match))
+    Text(
+        if (showFullRequest || request.length <= 48) request else request.take(48) + "…",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (request.length > 48) {
+        TextButton(onClick = onToggleRequest) {
+            Text(
+                stringResource(
+                    if (showFullRequest) R.string.hide_request else R.string.show_request
+                )
+            )
+        }
     }
 }
 
