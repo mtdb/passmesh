@@ -133,6 +133,8 @@ Instrumented tests, which need a device or emulator, run separately with `androi
 | A11 | Listing and search over 1,000 entries respond within 100 ms on a mid-range device. |
 | A12 | The app works on a device or emulator without Google Play Services, with TalkBack, large text and both themes. |
 
+A1–A6 are Go tests of `internal/format` and `mobile`. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
+
 ## 7. Milestones
 
 Develop these milestones alongside, not after, the Linux CLI:
@@ -140,8 +142,8 @@ Develop these milestones alongside, not after, the Linux CLI:
 | Milestone | Delivers | Done when |
 | --- | --- | --- |
 | 1 Feasibility (done) | OpenPGP, Git/SSH and QR scanning libraries; build setup | The libraries are approved, the sample vault's catalog and entry are read with the CLI's profile, `two-signatures` and the device's own signatures are rejected, lazy retrieval is measured, and the quality gate runs |
-| 2 Reader core | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
-| 3 Enrollment and sync | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
+| 2 Reader core (done) | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
+| 3 Enrollment and sync (done) | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
 | 4 App experience | Navigation, search, unlocking, biometric unlock, fields, clipboard, status | Tests A8–A12 pass |
 | 5 Release | Distribution on F-Droid, and a signed APK in the project's GitHub releases | F-Droid builds the app from source and a security review is done |
 

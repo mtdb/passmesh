@@ -122,6 +122,7 @@ func (s *sample) joinCode(url, master string) *JoinCode {
 
 // TestSampleVault is test A2 of docs/android.md: the reader finds exactly the
 // sample vault's entries, and rejects every case in sample.json at its stage.
+// It is also test A6: opening one entry does not download the others.
 func TestSampleVault(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
