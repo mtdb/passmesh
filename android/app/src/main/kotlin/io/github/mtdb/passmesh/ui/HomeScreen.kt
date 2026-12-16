@@ -878,16 +878,16 @@ private fun EntryScreen(
         onUnlock = ::requestUnlock,
         onHideRaw = { rawVisible = false },
     )
-    EntrySecondaryActions(
-        rawVisible = rawVisible,
-        busy = busy,
-        biometricEnabled = biometricEnabled,
-        onStored = {
-            if (unlocked && retentionMillis > 0) onStored()
-            else requestUnlock(SecretAction.ShowStored)
-        },
-        onSetupBiometric = { showBiometricSetup = true },
-        onDisableBiometric = onDisableBiometric,
+    EntrySecondaryActionsForEntry(
+        rawVisible,
+        busy,
+        biometricEnabled,
+        unlocked,
+        retentionMillis,
+        onStored,
+        ::requestUnlock,
+        { showBiometricSetup = true },
+        onDisableBiometric,
     )
     InspectorDialogHost(
         showUnlock = showUnlock,
@@ -902,6 +902,30 @@ private fun EntryScreen(
         onUnlock = onUnlock,
         onBiometricUnlock = onBiometricUnlock,
         onEnableBiometric = onEnableBiometric,
+    )
+}
+
+@Composable
+private fun EntrySecondaryActionsForEntry(
+    rawVisible: Boolean,
+    busy: Boolean,
+    biometricEnabled: Boolean,
+    unlocked: Boolean,
+    retentionMillis: Long,
+    onStored: () -> Unit,
+    onUnlock: (SecretAction) -> Unit,
+    onSetupBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
+) {
+    EntrySecondaryActions(
+        rawVisible,
+        busy,
+        biometricEnabled,
+        {
+            if (unlocked && retentionMillis > 0) onStored() else onUnlock(SecretAction.ShowStored)
+        },
+        onSetupBiometric,
+        onDisableBiometric,
     )
 }
 
