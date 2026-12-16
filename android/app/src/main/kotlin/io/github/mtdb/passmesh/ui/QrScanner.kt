@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -70,71 +71,124 @@ fun QrScanner(onCode: (String) -> Unit) {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (granted) {
-            AndroidView(
-                factory = { viewContext ->
-                    val previewView = PreviewView(viewContext)
-                    val providerFuture = ProcessCameraProvider.getInstance(viewContext)
-                    providerFuture.addListener(
-                        {
-                            val cameraProvider = providerFuture.get()
-                            provider = cameraProvider
-                            val preview =
-                                Preview.Builder().build().also {
-                                    it.surfaceProvider = previewView.surfaceProvider
-                                }
-                            val analysis =
-                                ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(
-                                        ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
-                                    )
-                                    .build()
-                            val reader =
-                                MultiFormatReader().apply {
-                                    setHints(
-                                        mapOf(
-                                            DecodeHintType.POSSIBLE_FORMATS to
-                                                listOf(BarcodeFormat.QR_CODE),
-                                            DecodeHintType.TRY_HARDER to true,
-                                            DecodeHintType.ALSO_INVERTED to true,
-                                        )
-                                    )
-                                }
-                            analysis.setAnalyzer(cameraExecutor) { image ->
-                                try {
-                                    if (!delivered.get())
-                                        decode(image, reader)?.let { text ->
-                                            if (delivered.compareAndSet(false, true)) {
-                                                mainHandler.post { onCode(text) }
-                                            }
-                                        }
-                                } finally {
-                                    image.close()
-                                }
-                            }
-                            try {
-                                cameraProvider.unbindAll()
-                                cameraProvider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    CameraSelector.DEFAULT_BACK_CAMERA,
-                                    preview,
-                                    analysis,
-                                )
-                            } catch (_: Exception) {
-                                analysis.clearAnalyzer()
-                            }
-                        },
-                        ContextCompat.getMainExecutor(viewContext),
-                    )
-                    previewView
-                },
-                modifier = Modifier.fillMaxWidth().height(320.dp),
-            )
+            CameraPreview(onCode)
         } else {
             Text(stringResource(R.string.camera_permission_needed))
             Button(onClick = { permissionRequest.launch(Manifest.permission.CAMERA) }) {
                 Text(stringResource(R.string.camera_permission))
             }
         }
+    }
+}
+
+@Composable
+private fun CameraPreview(onCode: (String) -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val delivered = remember { AtomicBoolean(false) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val activeProvider = rememberUpdatedState(provider)
+    DisposableEffect(Unit) {
+        onDispose {
+            activeProvider.value?.unbindAll()
+            cameraExecutor.shutdown()
+        }
+    }
+    AndroidView(
+        factory = { viewContext ->
+            createPreview(
+                viewContext,
+                lifecycleOwner,
+                cameraExecutor,
+                delivered,
+                mainHandler,
+                onCode,
+                onProvider = { provider = it },
+            )
+        },
+        modifier = Modifier.fillMaxWidth().height(320.dp),
+    )
+}
+
+private fun createPreview(
+    context: android.content.Context,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    cameraExecutor: java.util.concurrent.ExecutorService,
+    delivered: AtomicBoolean,
+    mainHandler: Handler,
+    onCode: (String) -> Unit,
+    onProvider: (ProcessCameraProvider) -> Unit,
+): PreviewView {
+    val previewView = PreviewView(context)
+    val providerFuture = ProcessCameraProvider.getInstance(context)
+    providerFuture.addListener(
+        {
+            val provider = providerFuture.get()
+            onProvider(provider)
+            val preview =
+                Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val analysis = createAnalysis(cameraExecutor, delivered, mainHandler, onCode)
+            bindCamera(provider, lifecycleOwner, preview, analysis)
+        },
+        ContextCompat.getMainExecutor(context),
+    )
+    return previewView
+}
+
+private fun createAnalysis(
+    cameraExecutor: java.util.concurrent.ExecutorService,
+    delivered: AtomicBoolean,
+    mainHandler: Handler,
+    onCode: (String) -> Unit,
+): ImageAnalysis {
+    val analysis =
+        ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+    val reader = createReader()
+    analysis.setAnalyzer(cameraExecutor) { image ->
+        try {
+            if (!delivered.get()) {
+                decode(image, reader)?.let { text ->
+                    if (delivered.compareAndSet(false, true)) mainHandler.post { onCode(text) }
+                }
+            }
+        } finally {
+            image.close()
+        }
+    }
+    return analysis
+}
+
+private fun createReader(): MultiFormatReader =
+    MultiFormatReader().apply {
+        setHints(
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.ALSO_INVERTED to true,
+            )
+        )
+    }
+
+private fun bindCamera(
+    provider: ProcessCameraProvider,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    preview: Preview,
+    analysis: ImageAnalysis,
+) {
+    try {
+        provider.unbindAll()
+        provider.bindToLifecycle(
+            lifecycleOwner,
+            CameraSelector.DEFAULT_BACK_CAMERA,
+            preview,
+            analysis,
+        )
+    } catch (_: Exception) {
+        analysis.clearAnalyzer()
     }
 }
 
