@@ -870,39 +870,86 @@ private fun EntryScreen(
         showBiometricSetup = true
     }
     storedText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    if (showUnlock)
-        UnlockDialog(
-            action = pendingAction ?: SecretAction.ShowStored,
-            biometricEnabled = biometricEnabled,
-            busy = busy,
-            retentionMillis = retentionMillis,
-            onDismiss = {
-                showUnlock = false
-                pendingAction = null
-            },
-            onUnlock = { bytes, action ->
-                onUnlock(bytes, action)
-                showUnlock = false
-            },
-            onBiometricUnlock = { action, finish ->
-                onBiometricUnlock(action) { success ->
-                    if (success) {
-                        showUnlock = false
-                        pendingAction = null
-                    }
-                    finish(success)
+    EntryDialogs(
+        EntryDialogState(
+            showUnlock,
+            pendingAction,
+            showBiometricSetup,
+            busy,
+            retentionMillis,
+            biometricEnabled,
+        ),
+        EntryDialogCallbacks(
+            onShowUnlock = { showUnlock = it },
+            onPendingAction = { pendingAction = it },
+            onShowBiometricSetup = { showBiometricSetup = it },
+            onUnlock = onUnlock,
+            onBiometricUnlock = onBiometricUnlock,
+            onEnableBiometric = onEnableBiometric,
+        ),
+    )
+}
+
+private data class EntryDialogState(
+    val showUnlock: Boolean,
+    val pendingAction: SecretAction?,
+    val showBiometricSetup: Boolean,
+    val busy: Boolean,
+    val retentionMillis: Long,
+    val biometricEnabled: Boolean,
+)
+
+private data class EntryDialogCallbacks(
+    val onShowUnlock: (Boolean) -> Unit,
+    val onPendingAction: (SecretAction?) -> Unit,
+    val onShowBiometricSetup: (Boolean) -> Unit,
+    val onUnlock: (ByteArray, SecretAction) -> Unit,
+    val onBiometricUnlock: (SecretAction, (Boolean) -> Unit) -> Unit,
+    val onEnableBiometric: (ByteArray) -> Unit,
+)
+
+@Composable
+private fun EntryDialogs(state: EntryDialogState, callbacks: EntryDialogCallbacks) {
+    if (state.showUnlock) UnlockEntryDialog(state, callbacks)
+    if (state.showBiometricSetup) BiometricSetupEntryDialog(callbacks)
+}
+
+@Composable
+private fun UnlockEntryDialog(state: EntryDialogState, callbacks: EntryDialogCallbacks) {
+    UnlockDialog(
+        action = state.pendingAction ?: SecretAction.ShowStored,
+        biometricEnabled = state.biometricEnabled,
+        busy = state.busy,
+        retentionMillis = state.retentionMillis,
+        onDismiss = {
+            callbacks.onShowUnlock(false)
+            callbacks.onPendingAction(null)
+        },
+        onUnlock = { bytes, action ->
+            callbacks.onUnlock(bytes, action)
+            callbacks.onShowUnlock(false)
+        },
+        onBiometricUnlock = { action, finish ->
+            callbacks.onBiometricUnlock(action) { success ->
+                if (success) {
+                    callbacks.onShowUnlock(false)
+                    callbacks.onPendingAction(null)
                 }
-            },
-        )
-    if (showBiometricSetup) {
-        BiometricSetupDialog(
-            onDismiss = { showBiometricSetup = false },
-            onEnable = {
-                onEnableBiometric(it)
-                showBiometricSetup = false
-            },
-        )
-    }
+                finish(success)
+            }
+        },
+    )
+}
+
+@Composable
+private fun BiometricSetupEntryDialog(callbacks: EntryDialogCallbacks) {
+    BiometricSetupDialog(
+        onDismiss = { callbacks.onShowBiometricSetup(false) },
+        onEnable = {
+            callbacks.onEnableBiometric(it)
+            callbacks.onShowBiometricSetup(false)
+        },
+    )
 }
 
 @Composable
@@ -961,15 +1008,8 @@ private fun EntryField(
         Text(field, style = MaterialTheme.typography.titleMedium)
         value?.let { EntryValue(it, nowSeconds) }
         EntryFieldActions(
-            fieldShown = value != null,
-            unlocked = unlocked,
-            retentionMillis = retentionMillis,
-            busy = busy,
-            onUnlock = onUnlock,
-            onReveal = onReveal,
-            onHide = onHide,
-            onCopy = onCopy,
-            field = field,
+            EntryFieldState(field, value != null, unlocked, retentionMillis, busy),
+            EntryFieldCallbacks(onUnlock, onReveal, onHide, onCopy),
         )
     }
 }
@@ -987,25 +1027,31 @@ private fun EntryValue(value: VerifiedField, nowSeconds: Long) {
     if (code != null) Text(stringResource(R.string.otp_seconds, code.secondsLeft))
 }
 
+private data class EntryFieldState(
+    val field: String,
+    val fieldShown: Boolean,
+    val unlocked: Boolean,
+    val retentionMillis: Long,
+    val busy: Boolean,
+)
+
+private data class EntryFieldCallbacks(
+    val onUnlock: (SecretAction) -> Unit,
+    val onReveal: () -> Unit,
+    val onHide: () -> Unit,
+    val onCopy: () -> Unit,
+)
+
 @Composable
-private fun EntryFieldActions(
-    fieldShown: Boolean,
-    unlocked: Boolean,
-    retentionMillis: Long,
-    busy: Boolean,
-    onUnlock: (SecretAction) -> Unit,
-    onReveal: () -> Unit,
-    onHide: () -> Unit,
-    onCopy: () -> Unit,
-    field: String,
-) {
+private fun EntryFieldActions(state: EntryFieldState, callbacks: EntryFieldCallbacks) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (fieldShown) {
-            TextButton(onClick = onHide) { Text(stringResource(R.string.hide)) }
+        if (state.fieldShown) {
+            TextButton(onClick = callbacks.onHide) { Text(stringResource(R.string.hide)) }
             TextButton(
                 onClick = {
-                    if (retentionMillis == 0L || !unlocked) onUnlock(SecretAction.Copy(field))
-                    else onCopy()
+                    if (state.retentionMillis == 0L || !state.unlocked) {
+                        callbacks.onUnlock(SecretAction.Copy(state.field))
+                    } else callbacks.onCopy()
                 }
             ) {
                 Text(stringResource(R.string.copy))
@@ -1013,10 +1059,10 @@ private fun EntryFieldActions(
         } else {
             TextButton(
                 onClick = {
-                    if (unlocked && retentionMillis > 0) onReveal()
-                    else onUnlock(SecretAction.Reveal(field))
+                    if (state.unlocked && state.retentionMillis > 0) callbacks.onReveal()
+                    else callbacks.onUnlock(SecretAction.Reveal(state.field))
                 },
-                enabled = !busy,
+                enabled = !state.busy,
             ) {
                 Text(stringResource(R.string.reveal))
             }
