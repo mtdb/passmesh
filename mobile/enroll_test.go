@@ -32,7 +32,12 @@ func TestEnroll(t *testing.T) {
 	if _, err := Enroll(dir, "again", passphrase); code(err) != CodeInvalid {
 		t.Errorf("enrolling twice: %v", err)
 	}
-	// A pending enrollment survives a restart.
+}
+
+// A pending enrollment survives a restart.
+func TestPendingEnrollment(t *testing.T) {
+	dir := t.TempDir()
+	enrollment := must(Enroll(dir, "Pixel 9", passphrase))(t)
 	d := must(Load(dir))(t)
 	if text := must(d.Request())(t); text != enrollment.Request {
 		t.Error("the request changed after a restart")
@@ -43,6 +48,11 @@ func TestEnroll(t *testing.T) {
 	if err := d.Sync(enrollment.CK); code(err) != CodeNotJoined {
 		t.Errorf("sync before joining: %v", err)
 	}
+}
+
+func TestSecretKey(t *testing.T) {
+	dir := t.TempDir()
+	must(Enroll(dir, "Pixel 9", passphrase))(t)
 	if _, err := UnlockSecretKey(dir, []byte("wrong")); code(err) != CodePassphrase {
 		t.Errorf("wrong passphrase: %v", err)
 	}
@@ -105,7 +115,7 @@ func TestEnrollmentErrors(t *testing.T) {
 func TestRevokedAndMoved(t *testing.T) {
 	s := newSample(t)
 	name, url := s.repository(s.genuine)
-	d, _ := s.reader()
+	d := s.reader()
 	check(t, d.Join(s.joinCode(url, s.info.MasterFingerprint), s.ck))
 	accepted := d.Status()
 
@@ -137,7 +147,7 @@ func TestRevokedAndMoved(t *testing.T) {
 func TestManualJoin(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
-	d, _ := s.reader()
+	d := s.reader()
 	hostKey := must(ProbeHostKey(url))(t)
 	spaced := strings.ToUpper(s.info.MasterFingerprint[:20]) + " " + s.info.MasterFingerprint[20:]
 	joinCode := must(ManualJoinCode(url, spaced, hostKey))(t)

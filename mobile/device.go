@@ -78,15 +78,9 @@ type Enrollment struct {
 // Enroll creates the device's ID, CK, SK and SSH key in dir, which must not
 // hold a device yet. SK is protected by passphrase.
 func Enroll(dir, name string, passphrase []byte) (*Enrollment, error) {
-	if _, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
-		return nil, failf(CodeInvalid, "this device has already been enrolled")
-	}
 	name = format.NormalizePath(name)
-	if err := format.CheckName(name); err != nil {
-		return nil, fail(CodeInvalid, err)
-	}
-	if len(passphrase) == 0 {
-		return nil, failf(CodeInvalid, "the passphrase is empty")
+	if err := checkEnroll(dir, name, passphrase); err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -110,6 +104,19 @@ func Enroll(dir, name string, passphrase []byte) (*Enrollment, error) {
 		return nil, err
 	}
 	return &Enrollment{Request: format.ToText(format.RequestPrefix, request), RequestCode: format.RequestCode(request), CK: ckData}, nil
+}
+
+func checkEnroll(dir, name string, passphrase []byte) error {
+	if _, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
+		return failf(CodeInvalid, "this device has already been enrolled")
+	}
+	if err := format.CheckName(name); err != nil {
+		return fail(CodeInvalid, err)
+	}
+	if len(passphrase) == 0 {
+		return failf(CodeInvalid, "the passphrase is empty")
+	}
+	return nil
 }
 
 // newRequest writes the keys and the request of a new device, then its state.

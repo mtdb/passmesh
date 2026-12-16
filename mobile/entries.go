@@ -87,6 +87,19 @@ func (d *Device) OpenEntry(path string, key *SecretKey) (*Secret, error) {
 	if err != nil {
 		return nil, err
 	}
+	data, err := d.readEntry(listed.ID)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := format.OpenEntry(data, *listed, key.key, d.vault.master)
+	if err != nil {
+		return nil, classify(err, true)
+	}
+	return &Secret{fields: entry.Fields}, nil
+}
+
+// readEntry returns the encrypted entry, downloading it if needed.
+func (d *Device) readEntry(id string) ([]byte, error) {
 	cache, err := d.openCache()
 	if err != nil {
 		return nil, err
@@ -97,21 +110,16 @@ func (d *Device) OpenEntry(path string, key *SecretKey) (*Secret, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	data, err := cache.Read(ctx, d.vault.commit, format.EntryFile(listed.ID), format.MaxEntrySize+format.CipherOverhead, &remote)
-	if errors.Is(err, fetch.ErrConnect) {
+	data, err := cache.Read(ctx, d.vault.commit, format.EntryFile(id), format.MaxEntrySize+format.CipherOverhead, &remote)
+	switch {
+	case errors.Is(err, fetch.ErrConnect):
 		return nil, failf(CodeOffline, "the entry is not downloaded yet; it needs a connection")
-	}
-	if errors.Is(err, fetch.ErrMissing) {
+	case errors.Is(err, fetch.ErrMissing):
 		return nil, failf(CodeVerify, "the repository does not contain the entry")
-	}
-	if err != nil {
+	case err != nil:
 		return nil, classify(err, true)
 	}
-	entry, err := format.OpenEntry(data, *listed, key.key, d.vault.master)
-	if err != nil {
-		return nil, classify(err, true)
-	}
-	return &Secret{fields: entry.Fields}, nil
+	return data, nil
 }
 
 // Secret is a verified entry with its values.

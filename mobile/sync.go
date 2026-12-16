@@ -192,14 +192,8 @@ func (d *Device) verify(ctx context.Context, cache *fetch.Cache, commit string, 
 	remote *fetch.Remote,
 ) (*openVault, format.CatalogVersion, error) {
 	var none format.CatalogVersion
-	paths, err := cache.List(commit)
-	if err != nil {
+	if err := checkLayout(cache, commit); err != nil {
 		return nil, none, err
-	}
-	for _, path := range paths {
-		if err := format.CheckLayout(path); err != nil {
-			return nil, none, err
-		}
 	}
 	info, err := cache.Read(ctx, commit, format.VaultFile, format.MaxVaultSize, remote)
 	if err != nil {
@@ -225,6 +219,19 @@ func (d *Device) verify(ctx context.Context, cache *fetch.Cache, commit string, 
 	}
 	return &openVault{commit: commit, master: master, catalog: catalog},
 		format.CatalogVersion{Generation: catalog.Generation, SHA256: format.Hash(data)}, nil
+}
+
+func checkLayout(cache *fetch.Cache, commit string) error {
+	paths, err := cache.List(commit)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := format.CheckLayout(path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Open verifies the accepted version from the cache, without the network.

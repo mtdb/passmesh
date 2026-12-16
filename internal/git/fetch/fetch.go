@@ -96,22 +96,9 @@ func (c *Cache) Fetch(ctx context.Context, remote Remote) (string, error) {
 		return "", err
 	}
 	defer session.Close()
-	advertised, err := session.AdvertisedReferences()
+	advertised, tip, err := findTip(session)
 	if err != nil {
-		return "", classify(err)
-	}
-	for _, need := range []capability.Capability{capability.Filter, capability.AllowReachableSHA1InWant, capability.Shallow} {
-		if !advertised.Capabilities.Supports(need) {
-			return "", ErrUnsupported
-		}
-	}
-	refs, err := advertised.AllReferences()
-	if err != nil {
-		return "", classify(err)
-	}
-	tip, ok := refs[branch]
-	if !ok || tip.Type() != plumbing.HashReference {
-		return "", ErrNoBranch
+		return "", err
 	}
 	request := newRequest(advertised.Capabilities, tip.Hash())
 	request.Depth = packp.DepthCommits(1)
@@ -126,6 +113,29 @@ func (c *Cache) Fetch(ctx context.Context, remote Remote) (string, error) {
 		return "", fmt.Errorf("%w: the server did not send the commit", ErrConnect)
 	}
 	return tip.Hash().String(), nil
+}
+
+// findTip returns what the server offers and the tip of the main branch. The
+// server must support lazy fetches.
+func findTip(session transport.UploadPackSession) (*packp.AdvRefs, *plumbing.Reference, error) {
+	advertised, err := session.AdvertisedReferences()
+	if err != nil {
+		return nil, nil, classify(err)
+	}
+	for _, need := range []capability.Capability{capability.Filter, capability.AllowReachableSHA1InWant, capability.Shallow} {
+		if !advertised.Capabilities.Supports(need) {
+			return nil, nil, ErrUnsupported
+		}
+	}
+	refs, err := advertised.AllReferences()
+	if err != nil {
+		return nil, nil, classify(err)
+	}
+	tip, ok := refs[branch]
+	if !ok || tip.Type() != plumbing.HashReference {
+		return nil, nil, ErrNoBranch
+	}
+	return advertised, tip, nil
 }
 
 // newRequest asks for want, with side-band progress when the server has it.

@@ -96,13 +96,13 @@ func (s *sample) changed(name string) map[string][]byte {
 
 // reader returns a new device with the sample reader's ID and keys, whose
 // SSH key the server accepts.
-func (s *sample) reader() (*Device, string) {
+func (s *sample) reader() *Device {
 	s.t.Helper()
 	dir := s.t.TempDir()
 	s.server.Authorize(writeKey(s.t, dir))
 	check(s.t, os.WriteFile(filepath.Join(dir, skFile), readFile(s.t, filepath.Join(sampleDir, "keys", "reader-sk.asc")), 0o600))
 	check(s.t, saveState(dir, state{Schema: format.Schema, DeviceID: s.info.ReaderID, Name: "sample reader"}))
-	return must(Load(dir))(s.t), dir
+	return must(Load(dir))(s.t)
 }
 
 // writeKey creates the device's SSH key and returns its public key.
@@ -125,7 +125,8 @@ func (s *sample) joinCode(url, master string) *JoinCode {
 func TestSampleVault(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
-	d, dir := s.reader()
+	d := s.reader()
+	dir := d.dir
 	check(t, d.Join(s.joinCode(url, s.info.MasterFingerprint), s.ck))
 	sk := must(UnlockSecretKey(dir, []byte(samplePassphrase)))(t)
 	if got := must(d.EntryCount())(t); got != len(s.info.Entries) {
@@ -163,7 +164,8 @@ func TestSampleVault(t *testing.T) {
 // rejected, for a new reader.
 func (s *sample) reject(stage, path string, files map[string][]byte) error {
 	s.t.Helper()
-	d, dir := s.reader()
+	d := s.reader()
+	dir := d.dir
 	if stage == "join" {
 		_, url := s.repository(files)
 		err := d.Join(s.joinCode(url, s.info.MasterFingerprint), s.ck)
@@ -194,7 +196,8 @@ func (s *sample) reject(stage, path string, files map[string][]byte) error {
 func TestKeySeparation(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
-	d, dir := s.reader()
+	d := s.reader()
+	dir := d.dir
 	sk := must(UnlockSecretKey(dir, []byte(samplePassphrase)))(t)
 	skData := must(sk.Bytes())(t)
 	if err := d.Join(s.joinCode(url, s.info.MasterFingerprint), skData); code(err) != CodeVerify {
@@ -212,7 +215,8 @@ func TestKeySeparation(t *testing.T) {
 func TestRollbackAfterClearAndRestart(t *testing.T) {
 	s := newSample(t)
 	name, url := s.repository(s.genuine)
-	d, dir := s.reader()
+	d := s.reader()
+	dir := d.dir
 	check(t, d.Join(s.joinCode(url, s.info.MasterFingerprint), s.ck))
 	s.server.Commit(name, s.changed("older"))
 	check(t, d.ClearCache())

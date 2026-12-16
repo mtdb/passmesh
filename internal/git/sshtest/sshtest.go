@@ -30,15 +30,7 @@ type Server struct {
 // if sshd is not installed or does not start, as in the CLI's SSH tests.
 func New(t *testing.T) *Server {
 	t.Helper()
-	sshd := ""
-	for _, path := range []string{"/usr/bin/sshd", "/usr/sbin/sshd"} {
-		if _, err := os.Stat(path); err == nil {
-			sshd = path
-		}
-	}
-	if sshd == "" {
-		t.Skip("sshd is not installed")
-	}
+	sshd := findSSHD(t)
 	s := &Server{t: t, dir: t.TempDir()}
 	hostKey := filepath.Join(s.dir, "host")
 	s.Run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", hostKey)
@@ -64,15 +56,29 @@ func New(t *testing.T) *Server {
 	if s.HostKey, _, _, _, err = ssh.ParseAuthorizedKey(public); err != nil {
 		t.Fatal(err)
 	}
+	s.waitUntilListening()
+	return s
+}
+
+func findSSHD(t *testing.T) string {
+	for _, path := range []string{"/usr/bin/sshd", "/usr/sbin/sshd"} {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	t.Skip("sshd is not installed")
+	return ""
+}
+
+func (s *Server) waitUntilListening() {
 	for range 50 {
 		if conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.port)); err == nil {
 			conn.Close()
-			return s
+			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Skip("sshd does not start")
-	return nil
+	s.t.Skip("sshd does not start")
 }
 
 // Run runs a command without the user's Git configuration and fails the

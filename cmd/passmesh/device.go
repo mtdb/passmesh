@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"passmesh/internal/format"
@@ -12,39 +13,14 @@ import (
 )
 
 func (a *app) deviceAdd(c *call) error {
-	data, err := readRequest(c.args[0])
+	request, err := a.confirmRequest(c.args[0], c.has("force"))
 	if err != nil {
-		return err
-	}
-	request, err := format.ParseRequest(data)
-	if err != nil {
-		return err
-	}
-	a.note("Device:       %s", request.Name)
-	a.note("Request code: %s", format.RequestCode(data))
-	if err := a.require("Does the new device show the same request code?", c.has("force")); err != nil {
 		return err
 	}
 	var fingerprint, url string
 	err = a.master(func(m *vault.Master) error {
 		fingerprint, url = m.Identity.MasterFingerprint, m.URL()
-		edit, err := m.Begin()
-		if err != nil {
-			return err
-		}
-		groups := normalized(c.flags["group"])
-		if !c.has("group") && !c.has("force") && !a.noPrompt {
-			if groups, err = a.askGroups(edit.Policy()); err != nil {
-				return err
-			}
-		}
-		if err := edit.AddDevice(request, groups); err != nil {
-			return err
-		}
-		if request.SSHKey != "" {
-			a.showDeployKey(request.SSHKey, url)
-		}
-		return a.publish(edit, unless(c.has("force"), askAccess))
+		return a.approve(c, m, request)
 	})
 	if err != nil {
 		return err
@@ -58,6 +34,51 @@ func (a *app) deviceAdd(c *call) error {
 		a.showJoinCode(url, fingerprint)
 	}
 	return nil
+}
+
+// confirmRequest reads a request and asks whether its code matches.
+func (a *app) confirmRequest(arg string, force bool) (*format.Request, error) {
+	data, err := readRequest(arg)
+	if err != nil {
+		return nil, err
+	}
+	request, err := format.ParseRequest(data)
+	if err != nil {
+		return nil, err
+	}
+	a.note("Device:       %s", request.Name)
+	a.note("Request code: %s", format.RequestCode(data))
+	if err := a.require("Does the new device show the same request code?", force); err != nil {
+		return nil, err
+	}
+	return request, nil
+}
+
+// approve adds the device of request and publishes the change.
+func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
+	edit, err := m.Begin()
+	if err != nil {
+		return err
+	}
+	groups, err := a.deviceGroups(c, edit.Policy())
+	if err != nil {
+		return err
+	}
+	if err := edit.AddDevice(request, groups); err != nil {
+		return err
+	}
+	if request.SSHKey != "" {
+		a.showDeployKey(request.SSHKey, m.URL())
+	}
+	return a.publish(edit, unless(c.has("force"), askAccess))
+}
+
+// deviceGroups returns the groups of --group, or asks for them.
+func (a *app) deviceGroups(c *call, policy *format.Policy) ([]string, error) {
+	if c.has("group") || c.has("force") || a.noPrompt {
+		return normalized(c.flags["group"]), nil
+	}
+	return a.askGroups(policy)
 }
 
 // readRequest reads a request given as text or as the path of its file.
@@ -100,18 +121,21 @@ func (a *app) showDeployKey(key, url string) {
 	}
 }
 
+// githubRepository matches the host, port and path of a GitHub repository.
+var githubRepository = regexp.MustCompile(`^github\.com:/([\w.-]+)/([\w.-]+?)(?:\.git)?$`)
+
 // deployKeyPage returns the GitHub page for adding a deploy key to the
 // repository of url, or "" if the repository is not on GitHub.
 func deployKeyPage(url string) string {
 	address, err := git.ParseURL(url)
-	if err != nil || address.Host != "github.com" || address.Port != "" {
+	if err != nil {
 		return ""
 	}
-	owner, repo, ok := strings.Cut(strings.TrimSuffix(address.Path, ".git"), "/")
-	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+	match := githubRepository.FindStringSubmatch(address.Host + ":" + address.Port + "/" + address.Path)
+	if match == nil {
 		return ""
 	}
-	return "https://github.com/" + owner + "/" + repo + "/settings/keys/new"
+	return "https://github.com/" + match[1] + "/" + match[2] + "/settings/keys/new"
 }
 
 func (a *app) deviceCode(c *call) error {

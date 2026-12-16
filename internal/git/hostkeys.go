@@ -89,6 +89,11 @@ func knownKeys(file, name string) ([]string, error) {
 	if err != nil {
 		return nil, errors.New("cannot read the known SSH hosts")
 	}
+	return parseKnownHosts(out), nil
+}
+
+// parseKnownHosts returns the trusted keys in known_hosts lines.
+func parseKnownHosts(out []byte) []string {
 	var keys []string
 	for line := range strings.Lines(string(out)) {
 		fields := strings.Fields(line)
@@ -102,5 +107,5 @@ func knownKeys(file, name string) ([]string, error) {
 			keys = append(keys, key)
 		}
 	}
-	return keys, nil
+	return keys
 }

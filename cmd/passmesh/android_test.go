@@ -15,61 +15,61 @@ import (
 // as text, the deploy key, the join code, and the first catalog over SSH.
 func TestAndroidEnrollment(t *testing.T) {
 	server := newSSHServer(t)
-	remote := newRemote(t)
-	gitRun(t, "-C", remote, "config", "uploadpack.allowReachableSHA1InWant", "true")
-	me, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	url := fmt.Sprintf("ssh://%s@127.0.0.1:%d%s", me.Username, server.port, remote)
-	master := newMachine(t)
-	server.trust(master)
-	public, _ := master.runWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
-	server.allow(public, "git-upload-pack*|git-receive-pack*")
-	out := master.okWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
-	master.passphrase = masterPass
-	fingerprint := strings.TrimSpace(out[strings.Index(out, "\n")+1:])
-	master.ok("group", "add", "work")
-	master.insert("a", "1", "work")
-
+	master, url, fingerprint := newSSHVault(t, server)
 	phone := t.TempDir()
 	enrollment, err := mobile.Enroll(phone, "Pixel", []byte("p"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := format.ParseRequest(must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	request := must[*format.Request](t)(format.ParseRequest(
+		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
 	server.allow(request.SSHKey, "git-upload-pack*")
 	// SK is still unlocked: confirm the request code, choose "work" and confirm
 	// the change.
-	out = master.okWith("", []string{"y", "work", "y"}, "device", "add", enrollment.Request)
+	out := master.okWith("", []string{"y", "work", "y"}, "device", "add", enrollment.Request)
 	equal(t, "fingerprint", out, fingerprint+"\n")
 	contains(t, "request code", master.stderr, enrollment.RequestCode)
 	contains(t, "deploy key", master.stderr, request.SSHKey)
 	contains(t, "QR code", master.stderr, "▀")
 	text := lastLine(master.stderr)
 
-	code, err := mobile.ReadJoinCode(text)
-	if err != nil {
-		t.Fatalf("join code %q: %v", text, err)
-	}
-	if code.URL != url || code.Master != fingerprint {
-		t.Errorf("join code = %+v", code)
-	}
-	device, err := mobile.Load(phone)
-	if err != nil {
-		t.Fatal(err)
-	}
+	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(text))
+	equal(t, "URL", code.URL, url)
+	equal(t, "master", code.Master, fingerprint)
+	device := must[*mobile.Device](t)(mobile.Load(phone))
 	if err := device.Join(code, enrollment.CK); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := device.EntryCount(); err != nil || n != 1 {
 		t.Errorf("entries = %d, %v", n, err)
 	}
-
 	equal(t, "device code", master.ok("device", "code"), text+"\n")
+}
+
+// newSSHVault creates a vault on server with one entry in the group "work".
+// The app's lazy fetch needs allowReachableSHA1InWant.
+func newSSHVault(t *testing.T, server *sshServer) (master *machine, url, fingerprint string) {
+	t.Helper()
+	remote := newRemote(t)
+	gitRun(t, "-C", remote, "config", "uploadpack.allowReachableSHA1InWant", "true")
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url = fmt.Sprintf("ssh://%s@127.0.0.1:%d%s", me.Username, server.port, remote)
+	master = newMachine(t)
+	server.trust(master)
+	public, code := master.runWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
+	if code != exitNetwork {
+		t.Fatalf("init without access: exit %d", code)
+	}
+	server.allow(public, "git-upload-pack*|git-receive-pack*")
+	out := master.okWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
+	master.passphrase = masterPass
+	fingerprint = strings.TrimSpace(out[strings.Index(out, "\n")+1:])
+	master.ok("group", "add", "work")
+	master.insert("a", "1", "work")
+	return master, url, fingerprint
 }
 
 func TestDeviceCodeWithoutRemote(t *testing.T) {
@@ -81,12 +81,12 @@ func TestDeviceCodeWithoutRemote(t *testing.T) {
 }
 
 func TestRequestAsText(t *testing.T) {
-	remote, master, _ := newVault(t)
+	remote, master, fingerprint := newVault(t)
 	reader := newMachine(t)
 	reader.okWith("", []string{"p", "p"}, "init", "--reader", "--name", "r", remote)
 	data := must[[]byte](t)(readRequest(filepath.Join(reader.home, "request.json")))
 	text := format.ToText(format.RequestPrefix, data)
-	master.okWith("", []string{"y", masterPass, ""}, "device", "add", text)
+	equal(t, "fingerprint", master.okWith("", []string{"y", masterPass, ""}, "device", "add", text), fingerprint+"\n")
 	contains(t, "request code", master.stderr, format.RequestCode(data))
 	if strings.Contains(master.stderr, "join code") {
 		t.Error("a join code was shown for a CLI reader")

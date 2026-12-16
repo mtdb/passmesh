@@ -46,11 +46,17 @@ func CheckSSHURL(url string) error {
 	if len(url) > maxURLBytes {
 		return errors.New("the repository URL is too long")
 	}
-	if strings.HasPrefix(url, sshURLPrefix) && len(url) > len(sshURLPrefix) && url[len(sshURLPrefix)] != '-' ||
-		scpAddress.MatchString(url) {
+	if isSSHURL(url) || scpAddress.MatchString(url) {
 		return nil
 	}
 	return errors.New("the repository must be an SSH URL, such as git@github.com:OWNER/vault.git")
+}
+
+// isSSHURL reports whether url is an ssh:// URL whose host cannot be taken
+// for an option.
+func isSSHURL(url string) bool {
+	rest, ok := strings.CutPrefix(url, sshURLPrefix)
+	return ok && rest != "" && rest[0] != '-'
 }
 
 var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -94,19 +100,26 @@ func ParseJoin(data []byte) (*Join, error) {
 	if !fingerprintPattern.MatchString(j.Master) {
 		return nil, Invalid("the master fingerprint is not valid")
 	}
-	if len(j.HostKeys) == 0 || len(j.HostKeys) > maxHostKeys {
-		return nil, Invalid("a join code has between 1 and %d host keys", maxHostKeys)
-	}
-	seen := unique{}
-	for _, line := range j.HostKeys {
-		if _, err := ParseSSHKey(line); err != nil {
-			return nil, err
-		}
-		if err := seen.add(line, "host key"); err != nil {
-			return nil, err
-		}
+	if err := checkHostKeys(j.HostKeys); err != nil {
+		return nil, err
 	}
 	return &j, nil
+}
+
+func checkHostKeys(lines []string) error {
+	if len(lines) == 0 || len(lines) > maxHostKeys {
+		return Invalid("a join code has between 1 and %d host keys", maxHostKeys)
+	}
+	seen := unique{}
+	for _, line := range lines {
+		if _, err := ParseSSHKey(line); err != nil {
+			return err
+		}
+		if err := seen.add(line, "host key"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EncodeJoin checks a join code and returns its file.
