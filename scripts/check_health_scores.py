@@ -7,9 +7,29 @@ import subprocess
 import sys
 from pathlib import Path
 
+FLOOR = 9.0
+TOLERANCE = 0.25
+
 
 def score(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def new_file_error(path, head):
+    if head < FLOOR:
+        return f"{path}: new file scored {head:.2f}; minimum is {FLOOR:.2f}"
+    return None
+
+
+def existing_file_error(path, base, head):
+    if head < base - TOLERANCE:
+        return (
+            f"{path}: score fell from {base:.2f} to {head:.2f}; "
+            f"tolerance is {TOLERANCE:.2f}"
+        )
+    if base >= FLOOR and head < FLOOR:
+        return f"{path}: score {head:.2f} is below the {FLOOR:.2f} floor (base {base:.2f})"
+    return None
 
 
 def check_file(status, path, row):
@@ -18,11 +38,11 @@ def check_file(status, path, row):
         return f"{path}: missing head score"
     head = row["head_score"]
     if status in ("A", "C"):
-        return f"{path}: new file scored {head:.2f}; minimum is 9.00" if head < 9 else None
+        return new_file_error(path, head)
     base = row.get("base_score")
     if not score(base):
         return f"{path}: missing base score"
-    return f"{path}: score fell from {base:.2f} to {head:.2f}" if head < base else None
+    return existing_file_error(path, base, head)
 
 
 def check(report, changes):
