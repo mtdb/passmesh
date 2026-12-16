@@ -59,7 +59,6 @@
     <string name="host_fingerprint">Compare this host fingerprint with a trusted source: %1$s</string>
     <string name="status">Status</string>
     <string name="navigate_up">Navigate up</string>
-    <string name="more_options">More options</string>
     <string name="clear_search">Clear search</string>
     <string name="catalog_top">Top of the catalog</string>
     <string name="folder">Folder</string>
@@ -91,6 +90,10 @@
     <string name="copied">Copied to clipboard</string>
     <string name="otp_seconds">Code changes in %1$d s</string>
     <string name="show_as_stored">Show as stored</string>
+    <string name="raw_secret">Raw secret</string>
+    <string name="more_options">More options</string>
+    <string name="copy_entry_path">Copy entry path</string>
+    <string name="hide_all_fields">Hide all fields</string>
     <string name="invalid_otp">This one-time code is invalid.</string>
     <string name="error_stored_format">This entry cannot be shown in the CLI edit format.</string>
     <string name="scan_code">Scan join code</string>

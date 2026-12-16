@@ -1,9 +1,13 @@
 package io.github.mtdb.passmesh.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -48,6 +53,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.ConfirmedHost
 import io.github.mtdb.passmesh.core.JoinCandidate
@@ -58,6 +66,7 @@ import io.github.mtdb.passmesh.core.VerifiedField
 @Composable
 fun HomeScreen() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val home = remember { HomeState(context) }
     val unlockTitle = stringResource(R.string.unlock_title)
     val enableBiometricTitle = stringResource(R.string.enable_biometric)
@@ -66,6 +75,14 @@ fun HomeScreen() {
 
     DisposableEffect(home) {
         onDispose(home::dispose)
+    }
+
+    DisposableEffect(home, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) home.lock()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(home) { home.initialize() }
@@ -262,6 +279,11 @@ private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitl
         revealed = home.revealed,
         busy = home.busy,
         onBack = home.navigation::closeEntry,
+        onLock = home::lock,
+        onFolder = { folder ->
+            home.navigation.currentFolder = folder
+            home.navigation.closeEntry()
+        },
         onUnlock = { passphrase, action -> home.passphraseAction(entry.path, passphrase, action) },
         onReveal = { field -> home.reveal(field, entry.path) },
         onHide = { field -> home.hide(field) },
@@ -799,6 +821,8 @@ private fun EntryScreen(
     revealed: Map<String, VerifiedField>,
     busy: Boolean,
     onBack: () -> Unit,
+    onLock: () -> Unit,
+    onFolder: (String) -> Unit,
     onUnlock: (ByteArray, SecretAction) -> Unit,
     onReveal: (String) -> Unit,
     onHide: (String) -> Unit,
@@ -810,46 +834,158 @@ private fun EntryScreen(
     onEnableBiometric: (ByteArray) -> Unit,
     onDisableBiometric: () -> Unit,
 ) {
+    val context = LocalContext.current
     var showUnlock by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<SecretAction?>(null) }
     var showBiometricSetup by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var rawVisible by remember { mutableStateOf(false) }
     var nowSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     OtpExpiryEffect(revealed, retentionMillis, onHide) { nowSeconds = it }
     fun requestUnlock(action: SecretAction) {
         pendingAction = action
         showUnlock = true
     }
-    TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-    Text(entry.path, style = MaterialTheme.typography.titleLarge)
-    LazyColumn {
-        items(entry.fields, key = { it }) { field ->
-            EntryField(
-                field = field,
-                value = revealed[field],
-                nowSeconds = nowSeconds,
-                unlocked = unlocked,
-                retentionMillis = retentionMillis,
-                busy = busy,
-                onUnlock = ::requestUnlock,
-                onReveal = { onReveal(field) },
-                onHide = { onHide(field) },
-                onCopy = { onCopy(field) },
+    LaunchedEffect(storedText) {
+        if (storedText != null) rawVisible = true
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { if (rawVisible) rawVisible = false else onBack() }) {
+            Text(
+                "‹  ${if (rawVisible) stringResource(R.string.raw_secret) else entry.path.substringAfterLast('/')}"
             )
         }
+        if (rawVisible)
+            TextButton(
+                onClick = {
+                    storedText?.let { value ->
+                        val clip = ClipData.newPlainText(null, value)
+                        clip.description.extras =
+                            android.os.PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        context
+                            .getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(clip)
+                        android.widget.Toast.makeText(
+                                context,
+                                R.string.copied,
+                                android.widget.Toast.LENGTH_SHORT,
+                            )
+                            .show()
+                    }
+                }
+            ) {
+                Text(stringResource(R.string.copy))
+            }
+        TextButton(onClick = onLock) { Text(stringResource(R.string.lock)) }
+        Box {
+            TextButton(onClick = { menuExpanded = true }) {
+                Text(stringResource(R.string.more_options))
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.show_as_stored)) },
+                    onClick = {
+                        menuExpanded = false
+                        if (unlocked && retentionMillis > 0) onStored()
+                        else requestUnlock(SecretAction.ShowStored)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.copy_entry_path)) },
+                    onClick = {
+                        menuExpanded = false
+                        context
+                            .getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText(null, entry.path))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.hide_all_fields)) },
+                    enabled = revealed.isNotEmpty(),
+                    onClick = {
+                        menuExpanded = false
+                        revealed.keys.toList().forEach(onHide)
+                    },
+                )
+            }
+        }
     }
-    Button(
-        onClick = {
-            if (unlocked && retentionMillis > 0) onStored()
-            else requestUnlock(SecretAction.ShowStored)
-        },
-        enabled = !busy,
-    ) {
-        Text(stringResource(R.string.show_as_stored))
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        TextButton(onClick = { onFolder("") }) { Text(stringResource(R.string.catalog_top)) }
+        entry.path.split('/').forEachIndexed { index, segment ->
+            Text("›", Modifier.padding(top = 12.dp))
+            TextButton(
+                onClick = { onFolder(entry.path.split('/').take(index + 1).joinToString("/")) },
+                enabled = index < entry.path.split('/').lastIndex,
+            ) {
+                Text(segment)
+            }
+        }
     }
-    BiometricActions(biometricEnabled, busy, onDisableBiometric) {
-        showBiometricSetup = true
-    }
-    storedText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    Text(
+        androidx.compose.ui.res.pluralStringResource(
+            R.plurals.entry_field_count,
+            entry.fields.size,
+            entry.fields.size,
+        ),
+        style = MaterialTheme.typography.labelLarge,
+    )
+    if (rawVisible) {
+        Text(stringResource(R.string.raw_secret), style = MaterialTheme.typography.titleMedium)
+        Text(entry.path, style = MaterialTheme.typography.bodySmall)
+        if (storedText == null) {
+            TextButton(
+                onClick = {
+                    if (unlocked && retentionMillis > 0) onStored()
+                    else requestUnlock(SecretAction.ShowStored)
+                }
+            ) {
+                Text(stringResource(R.string.reveal))
+            }
+        } else {
+            Text(
+                storedText,
+                style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    ),
+            )
+            TextButton(onClick = { rawVisible = false }) { Text(stringResource(R.string.hide)) }
+        }
+    } else
+        LazyColumn {
+            items(entry.fields, key = { it }) { field ->
+                EntryField(
+                    field = field,
+                    value = revealed[field],
+                    nowSeconds = nowSeconds,
+                    unlocked = unlocked,
+                    retentionMillis = retentionMillis,
+                    busy = busy,
+                    onUnlock = ::requestUnlock,
+                    onReveal = { onReveal(field) },
+                    onHide = { onHide(field) },
+                    onCopy = { onCopy(field) },
+                )
+                HorizontalDivider()
+            }
+        }
+    if (!rawVisible)
+        TextButton(
+            onClick = {
+                if (unlocked && retentionMillis > 0) onStored()
+                else requestUnlock(SecretAction.ShowStored)
+            },
+            enabled = !busy,
+        ) {
+            Text("▤  ${stringResource(R.string.show_as_stored)}  ›")
+        }
+    if (!rawVisible)
+        BiometricActions(biometricEnabled, busy, onDisableBiometric) {
+            showBiometricSetup = true
+        }
     EntryDialogs(
         EntryDialogState(
             showUnlock,
@@ -985,8 +1121,9 @@ private fun EntryField(
     onCopy: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(field, style = MaterialTheme.typography.titleMedium)
-        value?.let { EntryValue(it, nowSeconds) }
+        Text(field, style = MaterialTheme.typography.labelLarge)
+        if (value != null) EntryValue(value, nowSeconds)
+        else Text("••••••••••••", style = MaterialTheme.typography.bodyLarge)
         EntryFieldActions(
             EntryFieldState(field, value != null, unlocked, retentionMillis, busy),
             EntryFieldCallbacks(onUnlock, onReveal, onHide, onCopy),
@@ -1026,7 +1163,9 @@ private data class EntryFieldCallbacks(
 private fun EntryFieldActions(state: EntryFieldState, callbacks: EntryFieldCallbacks) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.fieldShown) {
-            TextButton(onClick = callbacks.onHide) { Text(stringResource(R.string.hide)) }
+            TextButton(onClick = callbacks.onHide, enabled = !state.busy) {
+                Text(stringResource(R.string.hide))
+            }
             TextButton(
                 onClick = {
                     if (state.retentionMillis == 0L || !state.unlocked) {
@@ -1045,6 +1184,12 @@ private fun EntryFieldActions(state: EntryFieldState, callbacks: EntryFieldCallb
                 enabled = !state.busy,
             ) {
                 Text(stringResource(R.string.reveal))
+            }
+            TextButton(
+                onClick = { callbacks.onUnlock(SecretAction.Copy(state.field)) },
+                enabled = !state.busy,
+            ) {
+                Text(stringResource(R.string.copy))
             }
         }
     }
