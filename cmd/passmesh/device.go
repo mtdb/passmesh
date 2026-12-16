@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"golang.org/x/term"
 	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/vault"
@@ -28,9 +29,11 @@ func (a *app) deviceAdd(c *call) error {
 	// Android devices join with the join code. CLI readers join with the fingerprint.
 	if request.SSHKey != "" {
 		if request.Group != "" {
+			a.note("")
 			a.note("Access group for this device: %s", request.Group)
 			a.note("Example: passmesh share example/account --group %s", shellQuote(request.Group))
 			a.note("Replace example/account with the path of a secret you want to share.")
+			a.note("")
 		}
 		a.showJoinCode(url, fingerprint)
 		return nil
@@ -148,18 +151,38 @@ func (a *app) askGroups(policy *format.Policy) ([]string, error) {
 // confirmDeployKey shows the reader key and waits for its registration before
 // publishing the device approval.
 func (a *app) confirmDeployKey(key, url string, force bool) error {
-	a.note("STEP 1 OF 2 · Register this device's repository access")
+	a.note("")
+	a.stepHeading("STEP 1 OF 2 · Register this device's repository access")
+	a.note("")
 	a.note("Add this SSH key to your Git server as a deploy key with read-only access.")
 	a.note("Give it a name that identifies this device. Do not enable write access.")
+	a.note("")
 	a.note("%s", key)
 	if page := deployKeyPage(url); page != "" {
+		a.note("")
 		a.note("GitHub settings: %s", page)
 	}
+	a.note("")
 	if force {
 		return nil
 	}
 	_, err := a.prompt.line("After adding the key, press Enter to publish the device approval. Ctrl+C cancels: ")
 	return err
+}
+
+func (a *app) stepHeading(text string) {
+	if file, ok := a.err.(*os.File); ok && colorOutput(file) {
+		_, _ = fmt.Fprintf(a.err, "\x1b[1;36m%s\x1b[0m\n", text)
+		return
+	}
+	a.note("%s", text)
+}
+
+func colorOutput(file *os.File) bool {
+	if _, disabled := os.LookupEnv("NO_COLOR"); disabled || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	return term.IsTerminal(int(file.Fd()))
 }
 
 // githubRepository matches the host, port and path of a GitHub repository.
@@ -210,9 +233,13 @@ func (a *app) showJoinCode(url, fingerprint string) {
 		a.note("Fix this and run passmesh device code.")
 		return
 	}
-	a.note("STEP 2 OF 2 · Connect this device")
+	a.note("")
+	a.stepHeading("STEP 2 OF 2 · Connect this device")
+	a.note("")
 	a.note("Approval is published. Scan this QR code in the app, or copy the join code below:")
+	a.note("")
 	a.showQR(text)
+	a.note("")
 	a.note("%s", text)
 }
 
