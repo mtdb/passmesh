@@ -59,7 +59,8 @@ While SK is cached, other programs running as the same user could read it. On th
 | `edit`, `mv`, `rm` | Change, rename or delete an entry |
 | `share`, `unshare <path> --group <name>` | Change who can read an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
-| `device add <request> --group <name>` | Approve a device |
+| `device add <request> --group <name>` | Approve a device. The request is a file or its text form. |
+| `device code` | Show the join code for the Android app again |
 | `device set-groups <device> [name]...` | Replace a device's groups. Without names, it has none. |
 | `device revoke`, `device ls` | Revoke or list devices |
 
@@ -76,6 +77,8 @@ Commands for working with entries follow `pass` where compatible with the vault'
 During `init`, ask where to save the initial backup of the passphrase-protected master SK and the complete encrypted repository. The user must retain the passphrase securely and update the repository backup as the vault changes. If `init` is interrupted after that point, run it again to finish.
 
 **Starting without a remote.** After `init` without a URL, every command works on the master's own repository, and nothing uses the network. `remote add` creates the SSH key, waits until it is registered, and pushes the complete history to an empty repository. If it fails, the vault stays as it was and the command can be run again. From then on, every change needs the remote. Readers can join only after that. `remote add` does not replace an existing remote; to change its address, edit `url` in `config.json`. `--reader` and `--restore` always need a URL.
+
+**Adding an Android device.** `device add` accepts the request as a file or as text (`passmesh-request:…`, [Core](core.md#5-repository-format)). Without `--group`, `--force` or `--no-prompt` it lists the groups and asks for the device's groups, separated by commas. If the request has an `ssh_key`, as the app's requests do, it prints that key for registration as a deploy key without write access, with the page for adding it when the repository is on GitHub. After publishing it shows the join code ([Core](core.md#8-devices)) as a QR code and as text, on stderr; stdout stays the master fingerprint. The code lists the host keys that passmesh's own `known_hosts` and `~/.ssh/known_hosts` trust for the remote, so the master must have connected to it once. `device code` shows the QR code on stderr and the text on stdout, for example after the remote moved. The QR code draws light modules as blocks, for dark terminals; the app also scans the inverted code.
 
 `device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated.
 
@@ -122,6 +125,7 @@ passmesh dev/github <TAB>       username
 | `share --group`, `unshare --group` | Groups the entry is not in, groups it is in |
 | `group rm` | All groups |
 | `device add` | Files, then all groups for `--group` |
+| `device code` | Nothing |
 | `device set-groups`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
 | `join` | Nothing. The fingerprint must come from a trusted channel. |
 
@@ -224,7 +228,6 @@ M1, M2 and M3 are done. These items remain:
 | M4 | `pass` import, which has no agreed command yet |
 | M4 | Packages for distributions. `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
-| Android enrollment | `device add` accepts a request as text (Core section 5) as well as a file, asks for groups when no `--group` is given, and shows the request's `ssh_key` for registration as a read-only deploy key, with the GitHub page for adding it when the URL is on GitHub. After publishing, it shows the join code (Core section 8) as a QR code and as text. A new `device code` command shows it again, for example after the remote moved. A QR encoder is a new dependency that needs approval. |
 
 ### Tests
 

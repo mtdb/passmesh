@@ -134,6 +134,8 @@ func init() {
 		{name: "device add", usage: "<request>", help: "Approve a device", min: 1, max: 1, role: vault.RoleMaster,
 			flags: []flag{groupFlag(completeAllGroups), forceFlag},
 			args:  []completer{completeFiles}, run: (*app).deviceAdd},
+		{name: "device code", help: "Show the join code for the Android app", role: vault.RoleMaster,
+			run: (*app).deviceCode},
 		{name: "device set-groups", usage: "<device> [name]...", help: "Replace a device's groups", min: 1, max: -1,
 			role: vault.RoleMaster, flags: []flag{forceFlag},
 			args: []completer{completeDevices, completeAllGroups}, run: (*app).deviceSetGroups},

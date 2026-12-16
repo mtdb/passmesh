@@ -30,7 +30,12 @@ type secretStore interface {
 	Get(name string, prompt bool) ([]byte, error)
 }
 
-type dirs struct{ config, data, cache string }
+type dirs struct {
+	config, data, cache string
+	// knownHosts is the user's own list of SSH host keys, which ssh trusts
+	// too. It is empty in tests.
+	knownHosts string
+}
 
 func (d dirs) vault() vault.Dirs { return vault.Dirs{Data: d.data, Cache: d.cache} }
 
@@ -52,6 +57,9 @@ func defaultDirs() (dirs, error) {
 		config: dir("XDG_CONFIG_HOME", ".config"),
 		data:   dir("XDG_DATA_HOME", ".local/share"),
 		cache:  dir("XDG_CACHE_HOME", ".cache"),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		d.knownHosts = filepath.Join(home, ".ssh", "known_hosts")
 	}
 	return d, missing
 }

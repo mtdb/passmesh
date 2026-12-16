@@ -60,6 +60,9 @@ func (c *Client) AsMaster(url string, sk *crypto.PrivateKey) (*Master, error) {
 	return &Master{Client: c, url: url, sk: sk, pub: pub}, nil
 }
 
+// URL returns the address of the remote, or "" for a vault without one.
+func (m *Master) URL() string { return m.url }
+
 func newMaster(dirs Dirs, url, deviceID, name string, ckRef CKRef, sk *crypto.PrivateKey, noPrompt bool) (*Master, error) {
 	c := &Client{
 		Dirs: dirs,

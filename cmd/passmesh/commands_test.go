@@ -232,6 +232,7 @@ func TestDefaultDirs(t *testing.T) {
 	t.Setenv("HOME", "/home/x")
 	t.Setenv("XDG_DATA_HOME", "")
 	want.data = "/home/x/.local/share/passmesh"
+	want.knownHosts = "/home/x/.ssh/known_hosts"
 	if d, err := defaultDirs(); err != nil || d != want {
 		t.Errorf("defaultDirs = %v, %v", d, err)
 	}
