@@ -3,7 +3,13 @@
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 
-.PHONY: build test install setup-zsh
+# Android: the SDK, and the emulator for manual tests.
+ANDROID_HOME ?= $(HOME)/Android/Sdk
+AVD ?= passmesh-api33
+AVD_IMAGE ?= system-images;android-33;default;x86_64
+export ANDROID_HOME
+
+.PHONY: build test install setup-zsh android-avd android-emulator android-run
 
 # A static, reproducible binary and its completion files.
 build:
@@ -29,3 +35,28 @@ install:
 # Separate from install, which must not change files in the home directory.
 setup-zsh:
 	./scripts/setup-zsh.sh '$(PREFIX)/share/zsh/site-functions'
+
+# An Android 13 emulator without Google Play Services, with a hardware
+# keyboard. Downloads the system image if needed.
+android-avd:
+	@if '$(ANDROID_HOME)/emulator/emulator' -list-avds | grep -qx '$(AVD)'; then \
+		echo 'The emulator $(AVD) exists.'; \
+	else \
+		'$(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager' --install emulator platform-tools '$(AVD_IMAGE)' && \
+		echo no | '$(ANDROID_HOME)/cmdline-tools/latest/bin/avdmanager' create avd --name '$(AVD)' \
+			--package '$(AVD_IMAGE)' --device pixel_6 && \
+		echo hw.keyboard=yes >>'$(HOME)/.android/avd/$(AVD).avd/config.ini'; \
+	fi
+
+# Starts the emulator in its own window and returns once it has booted.
+android-emulator: android-avd
+	'$(ANDROID_HOME)/emulator/emulator' -avd '$(AVD)' -no-snapshot-save >/dev/null 2>&1 &
+	'$(ANDROID_HOME)/platform-tools/adb' wait-for-device shell \
+		'while [ "$$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+	@echo 'The emulator $(AVD) is ready. Run "make android-run".'
+
+# Builds the debug app, installs it on the running emulator or device, and
+# opens it.
+android-run:
+	android/gradlew --project-dir android installDebug
+	'$(ANDROID_HOME)/platform-tools/adb' shell am start -n io.github.mtdb.passmesh/.ui.MainActivity

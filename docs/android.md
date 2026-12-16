@@ -116,6 +116,8 @@ It creates the sample vault with the Go tests first (`testdata/README.md`). The 
 
 Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone.
 
+For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
+
 ### Tests
 
 | # | Must be true |
