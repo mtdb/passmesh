@@ -862,15 +862,7 @@ private fun EntryScreen(
         onHide = onHide,
         onUnlock = ::requestUnlock,
     )
-    EntryBreadcrumbs(entry.path, onFolder)
-    Text(
-        androidx.compose.ui.res.pluralStringResource(
-            R.plurals.entry_field_count,
-            entry.fields.size,
-            entry.fields.size,
-        ),
-        style = MaterialTheme.typography.labelLarge,
-    )
+    EntryMetadata(entry.path, entry.fields.size, onFolder)
     EntryInspectorBody(
         entry = entry,
         rawVisible = rawVisible,
@@ -910,6 +902,19 @@ private fun EntryScreen(
         onUnlock = onUnlock,
         onBiometricUnlock = onBiometricUnlock,
         onEnableBiometric = onEnableBiometric,
+    )
+}
+
+@Composable
+private fun EntryMetadata(path: String, fieldCount: Int, onFolder: (String) -> Unit) {
+    EntryBreadcrumbs(path, onFolder)
+    Text(
+        androidx.compose.ui.res.pluralStringResource(
+            R.plurals.entry_field_count,
+            fieldCount,
+            fieldCount,
+        ),
+        style = MaterialTheme.typography.labelLarge,
     )
 }
 
