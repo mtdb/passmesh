@@ -500,6 +500,10 @@ internal class HomeState(context: Context) {
         }
     }
 
+    fun hideStored() {
+        storedText = null
+    }
+
     fun biometricUnlock(
         entryPath: String,
         action: SecretAction,

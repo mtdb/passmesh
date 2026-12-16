@@ -281,8 +281,7 @@ private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitl
         onBack = home.navigation::closeEntry,
         onLock = home::lock,
         onFolder = { folder ->
-            home.navigation.currentFolder = folder
-            home.navigation.closeEntry()
+            home.navigation.openFolder(folder)
         },
         onUnlock = { passphrase, action -> home.passphraseAction(entry.path, passphrase, action) },
         onReveal = { field -> home.reveal(field, entry.path) },
@@ -290,6 +289,7 @@ private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitl
         onCopy = home::copy,
         storedText = home.storedText,
         onStored = home::showStored,
+        onHideStored = home::hideStored,
         biometricEnabled = home.biometricEnabled,
         onBiometricUnlock = { action, finish ->
             home.biometricUnlock(entry.path, action, unlockTitle, finish)
@@ -829,6 +829,7 @@ private fun EntryScreen(
     onCopy: (String) -> Unit,
     storedText: String?,
     onStored: () -> Unit,
+    onHideStored: () -> Unit,
     biometricEnabled: Boolean,
     onBiometricUnlock: (SecretAction, (Boolean) -> Unit) -> Unit,
     onEnableBiometric: (ByteArray) -> Unit,
@@ -847,6 +848,10 @@ private fun EntryScreen(
     LaunchedEffect(storedText) {
         if (storedText != null) rawVisible = true
     }
+    BackHandler(enabled = rawVisible) {
+        rawVisible = false
+        onHideStored()
+    }
     InspectorToolbar(
         entry = entry,
         rawVisible = rawVisible,
@@ -856,7 +861,10 @@ private fun EntryScreen(
         busy = busy,
         revealed = revealed,
         onBack = onBack,
-        onBackRaw = { rawVisible = false },
+        onBackRaw = {
+            rawVisible = false
+            onHideStored()
+        },
         onLock = onLock,
         onStored = onStored,
         onHide = onHide,
@@ -876,7 +884,10 @@ private fun EntryScreen(
         onReveal = onReveal,
         onCopy = onCopy,
         onUnlock = ::requestUnlock,
-        onHideRaw = { rawVisible = false },
+        onHideRaw = {
+            rawVisible = false
+            onHideStored()
+        },
     )
     EntrySecondaryActionsForEntry(
         EntryActionState(rawVisible, busy, biometricEnabled, unlocked, retentionMillis),

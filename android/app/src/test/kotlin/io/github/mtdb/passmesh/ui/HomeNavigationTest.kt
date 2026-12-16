@@ -61,6 +61,20 @@ class HomeNavigationTest {
     }
 
     @Test
+    fun breadcrumbNavigationClosesAndLocksTheEntryAtItsAncestor() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.currentFolder = "mail/work"
+        navigation.selected = entry
+
+        navigation.openFolder("mail")
+
+        assertNull(navigation.selected)
+        assertEquals("mail", navigation.currentFolder)
+        assertEquals(1, locks)
+    }
+
+    @Test
     fun backClosesStatusBeforeAnythingUnderIt() {
         var locks = 0
         val navigation = HomeNavigation(onLeaveEntry = { locks++ })

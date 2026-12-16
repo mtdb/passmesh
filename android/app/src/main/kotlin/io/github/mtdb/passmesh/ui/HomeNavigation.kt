@@ -40,6 +40,12 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
         currentFolder = currentFolder.substringBeforeLast('/', "")
     }
 
+    /** Opens a breadcrumb destination and clears the active entry before showing its folder. */
+    fun openFolder(folder: String) {
+        if (selected != null) closeEntry()
+        currentFolder = folder
+    }
+
     /** Shows the top of the catalog, leaving the status screen as it is. */
     fun showCatalogRoot() {
         currentFolder = ""
