@@ -879,15 +879,13 @@ private fun EntryScreen(
         onHideRaw = { rawVisible = false },
     )
     EntrySecondaryActionsForEntry(
-        rawVisible,
-        busy,
-        biometricEnabled,
-        unlocked,
-        retentionMillis,
-        onStored,
-        ::requestUnlock,
-        { showBiometricSetup = true },
-        onDisableBiometric,
+        EntryActionState(rawVisible, busy, biometricEnabled, unlocked, retentionMillis),
+        EntryActionCallbacks(
+            onStored,
+            ::requestUnlock,
+            { showBiometricSetup = true },
+            onDisableBiometric,
+        ),
     )
     InspectorDialogHost(
         showUnlock = showUnlock,
@@ -907,27 +905,36 @@ private fun EntryScreen(
 
 @Composable
 private fun EntrySecondaryActionsForEntry(
-    rawVisible: Boolean,
-    busy: Boolean,
-    biometricEnabled: Boolean,
-    unlocked: Boolean,
-    retentionMillis: Long,
-    onStored: () -> Unit,
-    onUnlock: (SecretAction) -> Unit,
-    onSetupBiometric: () -> Unit,
-    onDisableBiometric: () -> Unit,
+    state: EntryActionState,
+    callbacks: EntryActionCallbacks,
 ) {
     EntrySecondaryActions(
-        rawVisible,
-        busy,
-        biometricEnabled,
+        state.rawVisible,
+        state.busy,
+        state.biometricEnabled,
         {
-            if (unlocked && retentionMillis > 0) onStored() else onUnlock(SecretAction.ShowStored)
+            if (state.unlocked && state.retentionMillis > 0) callbacks.onStored()
+            else callbacks.onUnlock(SecretAction.ShowStored)
         },
-        onSetupBiometric,
-        onDisableBiometric,
+        callbacks.onSetupBiometric,
+        callbacks.onDisableBiometric,
     )
 }
+
+private data class EntryActionState(
+    val rawVisible: Boolean,
+    val busy: Boolean,
+    val biometricEnabled: Boolean,
+    val unlocked: Boolean,
+    val retentionMillis: Long,
+)
+
+private data class EntryActionCallbacks(
+    val onStored: () -> Unit,
+    val onUnlock: (SecretAction) -> Unit,
+    val onSetupBiometric: () -> Unit,
+    val onDisableBiometric: () -> Unit,
+)
 
 @Composable
 private fun EntryMetadata(path: String, fieldCount: Int, onFolder: (String) -> Unit) {
