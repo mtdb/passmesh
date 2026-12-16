@@ -121,7 +121,7 @@ internal class HomeState(context: Context) {
     var retentionMillis by mutableLongStateOf(readRetention())
     var unlocked by mutableStateOf<UnlockedKey?>(null)
     val session = SessionDeadline { SystemClock.elapsedRealtime() }
-    var sessionEpoch by mutableLongStateOf(0L)
+    private val operationEpoch = OperationEpoch()
     var revealed by mutableStateOf<Map<String, VerifiedField>>(emptyMap())
     var storedText by mutableStateOf<String?>(null)
 
@@ -145,7 +145,7 @@ internal class HomeState(context: Context) {
 
     fun lock() {
         val oldKey = unlocked
-        sessionEpoch++
+        operationEpoch.invalidate()
         unlocked = null
         session.lock()
         revealed.values.forEach(VerifiedField::forget)
@@ -184,9 +184,7 @@ internal class HomeState(context: Context) {
     }
 
     fun dispose() {
-        sessionEpoch++
-        unlocked?.let { key -> stateWorker.execute { key.wipe() } }
-        revealed.values.forEach(VerifiedField::forget)
+        lock()
     }
 
     fun loadCatalog(target: ReaderDevice, ck: ByteArray) {
@@ -368,7 +366,7 @@ internal class HomeState(context: Context) {
     }
 
     fun passphraseAction(entryPath: String, passphrase: ByteArray, action: SecretAction) {
-        val operationEpoch = sessionEpoch
+        val operationToken = operationEpoch.capture()
         busy = true
         runWork({
             try {
@@ -395,27 +393,34 @@ internal class HomeState(context: Context) {
             busy = false
             cacheEpoch++
             result
-                .onSuccess { completed -> finishSecretAction(operationEpoch, entryPath, completed) }
+                .onSuccess { completed -> finishSecretAction(operationToken, entryPath, completed) }
                 .onFailure(::showError)
         }
     }
 
     private fun finishSecretAction(
-        operationEpoch: Long,
+        operationToken: Long,
         entryPath: String,
         completed: UnlockedAction,
     ) {
-        if (sessionEpoch == operationEpoch && selected?.path == entryPath) {
-            completed.key?.let { key ->
-                unlocked?.wipe()
-                unlocked = key
-                session.unlock(retentionMillis)
-            }
-            showActionResult(context, completed.result)
-        } else {
-            completed.key?.wipe()
-            forgetActionResult(completed.result)
-        }
+        deliverIfCurrent(
+            operationEpoch,
+            operationToken,
+            { selected?.path == entryPath },
+            completed,
+            deliver = { action ->
+                action.key?.let { key ->
+                    unlocked?.wipe()
+                    unlocked = key
+                    session.unlock(retentionMillis)
+                }
+                showActionResult(context, action.result)
+            },
+            discard = { action ->
+                action.key?.wipe()
+                forgetActionResult(action.result)
+            },
+        )
     }
 
     fun reveal(field: String, entryPath: String) {
@@ -425,7 +430,7 @@ internal class HomeState(context: Context) {
             message = R.string.unlock_again
             return
         }
-        val operationEpoch = sessionEpoch
+        val operationToken = operationEpoch.capture()
         busy = true
         runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
             ->
@@ -433,9 +438,14 @@ internal class HomeState(context: Context) {
             cacheEpoch++
             result
                 .onSuccess { value ->
-                    if (sessionEpoch == operationEpoch && unlocked === key && session.isValid()) {
-                        revealed = revealed + (field to value)
-                    } else value.forget()
+                    deliverIfCurrent(
+                        operationEpoch,
+                        operationToken,
+                        { unlocked === key && session.isValid() },
+                        value,
+                        deliver = { revealed = revealed + (field to it) },
+                        discard = VerifiedField::forget,
+                    )
                     if (!session.isValid()) lock()
                 }
                 .onFailure(::showError)
@@ -474,17 +484,24 @@ internal class HomeState(context: Context) {
             return
         }
         val path = selected?.path ?: return
-        val operationEpoch = sessionEpoch
+        val operationToken = operationEpoch.capture()
         busy = true
         runWork({ device?.storedText(path, key) ?: error("Device is unavailable") }) { result ->
             busy = false
             cacheEpoch++
             result
                 .onSuccess { bytes ->
-                    if (sessionEpoch == operationEpoch && unlocked === key && session.isValid()) {
-                        storedText = bytes.toString(Charsets.UTF_8)
-                    }
-                    bytes.fill(0)
+                    deliverIfCurrent(
+                        operationEpoch,
+                        operationToken,
+                        { unlocked === key && session.isValid() },
+                        bytes,
+                        deliver = {
+                            storedText = it.toString(Charsets.UTF_8)
+                            it.fill(0)
+                        },
+                        discard = { it.fill(0) },
+                    )
                     if (!session.isValid()) lock()
                 }
                 .onFailure(::showError)
@@ -497,7 +514,7 @@ internal class HomeState(context: Context) {
         title: String,
         finish: (Boolean) -> Unit,
     ) {
-        val operationEpoch = sessionEpoch
+        val operationToken = operationEpoch.capture()
         busy = true
         runWork({ biometricStore.prepareUnlock() }) { result ->
             result
@@ -510,7 +527,7 @@ internal class HomeState(context: Context) {
                             decryptBiometricCopy(authenticated) { keyResult ->
                                 keyResult
                                     .onSuccess { key ->
-                                        if (sessionEpoch != operationEpoch) {
+                                        if (!operationEpoch.isCurrent(operationToken)) {
                                             runWork({ key.wipe() }) {
                                                 busy = false
                                                 finish(false)
@@ -519,7 +536,7 @@ internal class HomeState(context: Context) {
                                             performBiometricAction(
                                                 entryPath,
                                                 action,
-                                                operationEpoch,
+                                                operationToken,
                                                 key,
                                                 finish,
                                             )
@@ -569,7 +586,7 @@ internal class HomeState(context: Context) {
     private fun performBiometricAction(
         entryPath: String,
         action: SecretAction,
-        operationEpoch: Long,
+        operationToken: Long,
         key: UnlockedKey,
         finish: (Boolean) -> Unit,
     ) {
@@ -589,18 +606,25 @@ internal class HomeState(context: Context) {
             cacheEpoch++
             actionResult
                 .onSuccess { completed ->
-                    if (sessionEpoch == operationEpoch && selected?.path == entryPath) {
-                        completed.key?.let {
-                            unlocked = it
-                            session.unlock(retentionMillis)
-                        }
-                        showActionResult(context, completed.result)
-                        finish(true)
-                    } else {
-                        completed.key?.wipe()
-                        forgetActionResult(completed.result)
-                        finish(false)
-                    }
+                    deliverIfCurrent(
+                        operationEpoch,
+                        operationToken,
+                        { selected?.path == entryPath },
+                        completed,
+                        deliver = { action ->
+                            action.key?.let {
+                                unlocked = it
+                                session.unlock(retentionMillis)
+                            }
+                            showActionResult(context, action.result)
+                            finish(true)
+                        },
+                        discard = { action ->
+                            action.key?.wipe()
+                            forgetActionResult(action.result)
+                            finish(false)
+                        },
+                    )
                 }
                 .onFailure { error ->
                     showError(error)

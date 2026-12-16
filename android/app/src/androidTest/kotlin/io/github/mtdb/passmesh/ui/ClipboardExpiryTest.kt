@@ -5,6 +5,9 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.SystemClock
+import android.view.WindowManager
 import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,11 +24,15 @@ class ClipboardExpiryTest {
     fun sensitiveMarkerReplacementAndRecoveredDeadline() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        instrumentation.startActivitySync(
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        val activity =
+            instrumentation.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         instrumentation.waitForIdleSync()
         assertTrue(MainActivity.isVisible)
+        val applicationInfo = context.packageManager.getApplicationInfo(context.packageName, 0)
+        assertEquals(0, applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
 
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val preferences = context.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
@@ -57,6 +64,16 @@ class ClipboardExpiryTest {
         instrumentation.waitForIdleSync()
         assertNull(clipboard.primaryClip)
         assertNull(preferences.getString("marker", null))
+
+        ClipboardExpiry.copy(context, "synthetic-recreation-marker", sensitive = false)
+        preferences.edit { putLong("deadline", System.currentTimeMillis() - 1) }
+        activity.runOnUiThread { activity.recreate() }
+        instrumentation.waitForIdleSync()
+        repeat(50) {
+            if (clipboard.primaryClip == null) return@repeat
+            SystemClock.sleep(100)
+        }
+        assertNull(clipboard.primaryClip)
     }
 
     private companion object {
