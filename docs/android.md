@@ -75,6 +75,7 @@ The passphrase is never stored. It remains the fallback: the prompt always offer
 ## 5. Reading and user experience
 
 - Browse paths by levels, showing folders and entries clearly, and provide immediate search across entry and field names. Handle a path that is both an entry and a folder.
+- The system back button retraces the on-screen steps one at a time: it closes a dialog, menu or QR scanner, then the repository move form, the status screen, an open entry (which locks SK, like its Back button), the search, and each folder level. It leaves the app only from the top of the catalog, the enrollment form, the enrollment request or the sync-required screen. On the review of a join code it returns to editing the code.
 - When the accepted catalog has no entries, explain how to add or share one from the master CLI and ask the user to sync again.
 - Show field names in entry details. Reveal a value only after an explicit action and successful SK unlock; offer hide and copy actions.
 - For an `otp` field, show and copy the current code with the time left until it changes, following [Core](core.md#one-time-codes). Revealing the field shows the code, never the seed.

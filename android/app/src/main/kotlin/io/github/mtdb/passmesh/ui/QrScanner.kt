@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -43,8 +44,12 @@ import io.github.mtdb.passmesh.R
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Back calls [onDismiss], so the system back button closes the scanner before leaving its screen.
+ */
 @Composable
-fun QrScanner(onCode: (String) -> Unit) {
+fun QrScanner(onCode: (String) -> Unit, onDismiss: () -> Unit) {
+    BackHandler(onBack = onDismiss)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember {

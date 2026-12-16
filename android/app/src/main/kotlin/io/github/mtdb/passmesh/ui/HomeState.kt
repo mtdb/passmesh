@@ -111,10 +111,7 @@ internal class HomeState(context: Context) {
     var request by mutableStateOf<String?>(null)
     var requestCode by mutableStateOf<String?>(null)
     var index by mutableStateOf<CatalogIndex?>(null)
-    var currentFolder by mutableStateOf("")
-    var query by mutableStateOf("")
-    var selected by mutableStateOf<CatalogEntry?>(null)
-    var showStatus by mutableStateOf(false)
+    val navigation = HomeNavigation(onLeaveEntry = ::lock)
     var showReenrollConfirmation by mutableStateOf(false)
     var retiredDeviceID by mutableStateOf<String?>(null)
     var cacheEpoch by mutableIntStateOf(0)
@@ -173,10 +170,7 @@ internal class HomeState(context: Context) {
                     request = null
                     requestCode = null
                     index = null
-                    currentFolder = ""
-                    query = ""
-                    selected = null
-                    showStatus = false
+                    navigation.reset()
                     message = R.string.reenroll_next_steps
                 }
                 .onFailure(::showError)
@@ -191,9 +185,7 @@ internal class HomeState(context: Context) {
         try {
             target.open(ck)
             index = CatalogIndex(target.catalog().map { CatalogEntry(it.path, it.fields) })
-            currentFolder = ""
-            query = ""
-            selected = null
+            navigation.showCatalogRoot()
         } finally {
             ck.fill(0)
         }
@@ -359,7 +351,7 @@ internal class HomeState(context: Context) {
                 device = moved.device
                 if (moved.error == null) {
                     cacheEpoch++
-                    showStatus = false
+                    navigation.showStatus = false
                 } else showError(moved.error)
             }
             .onFailure(::showError)
@@ -406,7 +398,7 @@ internal class HomeState(context: Context) {
         deliverIfCurrent(
             operationEpoch,
             operationToken,
-            { selected?.path == entryPath },
+            { navigation.selected?.path == entryPath },
             completed,
             deliver = { action ->
                 action.key?.let { key ->
@@ -483,7 +475,7 @@ internal class HomeState(context: Context) {
             message = R.string.unlock_again
             return
         }
-        val path = selected?.path ?: return
+        val path = navigation.selected?.path ?: return
         val operationToken = operationEpoch.capture()
         busy = true
         runWork({ device?.storedText(path, key) ?: error("Device is unavailable") }) { result ->
@@ -609,7 +601,7 @@ internal class HomeState(context: Context) {
                     deliverIfCurrent(
                         operationEpoch,
                         operationToken,
-                        { selected?.path == entryPath },
+                        { navigation.selected?.path == entryPath },
                         completed,
                         deliver = { action ->
                             action.key?.let {

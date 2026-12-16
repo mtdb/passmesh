@@ -2,6 +2,7 @@ package io.github.mtdb.passmesh.ui
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -138,8 +139,18 @@ private fun HomeRoute(
                 onReenroll = { home.showReenrollConfirmation = true },
                 onSync = home::sync,
             )
-        home.showStatus -> StatusRoute(home)
-        home.selected == null -> CatalogRoute(home)
+        else -> CatalogRoutes(home, unlockTitle, enableBiometricTitle)
+    }
+}
+
+// Composed before the screens, so their own back handlers, such as closing a scanner, run first.
+@Composable
+private fun CatalogRoutes(home: HomeState, unlockTitle: String, enableBiometricTitle: String) {
+    val navigation = home.navigation
+    BackHandler(enabled = navigation.canGoBack, onBack = navigation::back)
+    when {
+        navigation.showStatus -> StatusRoute(home)
+        navigation.selected == null -> CatalogRoute(home)
         else -> EntryRoute(home, unlockTitle, enableBiometricTitle)
     }
 }
@@ -171,7 +182,7 @@ private fun StatusRoute(home: HomeState) {
         busy = home.busy,
         cacheEpoch = home.cacheEpoch,
         retentionMillis = home.retentionMillis,
-        onBack = { home.showStatus = false },
+        onBack = { home.navigation.showStatus = false },
         onReenroll = { home.showReenrollConfirmation = true },
         onRetentionChanged = home::changeRetention,
         onMoveManual = home::moveManual,
@@ -185,36 +196,35 @@ private fun StatusRoute(home: HomeState) {
 private fun CatalogRoute(home: HomeState) {
     val index = home.index ?: return
     val device = home.device ?: return
+    val navigation = home.navigation
     CatalogScreen(
         index = index,
-        folder = home.currentFolder,
-        query = home.query,
-        onQuery = { home.query = it },
-        onFolder = { home.currentFolder = it },
-        onEntry = { home.selected = it },
+        folder = navigation.currentFolder,
+        query = navigation.query,
+        onQuery = { navigation.query = it },
+        onFolder = { navigation.currentFolder = it },
+        onUp = navigation::up,
+        onEntry = { navigation.selected = it },
         onLock = home::lock,
         busy = home.busy,
         device = device,
         accessGroup = device.status().group,
         cacheEpoch = home.cacheEpoch,
-        onStatus = { home.showStatus = true },
+        onStatus = { navigation.showStatus = true },
         onSync = home::sync,
     )
 }
 
 @Composable
 private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitle: String) {
-    val entry = home.selected ?: return
+    val entry = home.navigation.selected ?: return
     EntryScreen(
         entry = entry,
         unlocked = home.unlocked != null,
         retentionMillis = home.retentionMillis,
         revealed = home.revealed,
         busy = home.busy,
-        onBack = {
-            home.lock()
-            home.selected = null
-        },
+        onBack = home.navigation::closeEntry,
         onUnlock = { passphrase, action -> home.passphraseAction(entry.path, passphrase, action) },
         onReveal = { field -> home.reveal(field, entry.path) },
         onHide = { field -> home.hide(field) },
@@ -562,10 +572,13 @@ private fun JoinCodeForm(
         Text(stringResource(if (scanning) R.string.hide_scanner else R.string.scan_code))
     }
     if (scanning)
-        QrScanner { scanned ->
-            onCode(scanned)
-            onScanning(false)
-        }
+        QrScanner(
+            onCode = { scanned ->
+                onCode(scanned)
+                onScanning(false)
+            },
+            onDismiss = { onScanning(false) },
+        )
     OutlinedTextField(
         code,
         onCode,
@@ -594,6 +607,7 @@ private fun CandidateReviewScreen(
     onBack: () -> Unit,
     onJoin: (io.github.mtdb.passmesh.core.JoinCandidate) -> Unit,
 ) {
+    BackHandler(enabled = !busy, onBack = onBack)
     TextButton(onClick = onBack, enabled = !busy) { Text(stringResource(R.string.edit_join_code)) }
     Text(stringResource(R.string.review_join_title), style = MaterialTheme.typography.titleLarge)
     Text(stringResource(R.string.review_join_instructions))
@@ -624,6 +638,7 @@ private fun CatalogScreen(
     query: String,
     onQuery: (String) -> Unit,
     onFolder: (String) -> Unit,
+    onUp: () -> Unit,
     onEntry: (CatalogEntry) -> Unit,
     onLock: () -> Unit,
     busy: Boolean,
@@ -645,7 +660,7 @@ private fun CatalogScreen(
         label = { Text(stringResource(R.string.search)) },
         modifier = Modifier.fillMaxWidth(),
     )
-    CatalogToolbar(folder, busy, onFolder, onSync, onStatus, onLock)
+    CatalogToolbar(folder, busy, onUp, onSync, onStatus, onLock)
     CatalogContent(
         index,
         folder,
@@ -687,14 +702,14 @@ private fun CatalogSearchEffect(
 private fun CatalogToolbar(
     folder: String,
     busy: Boolean,
-    onFolder: (String) -> Unit,
+    onUp: () -> Unit,
     onSync: () -> Unit,
     onStatus: () -> Unit,
     onLock: () -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (folder.isNotEmpty()) {
-            TextButton(onClick = { onFolder(folder.substringBeforeLast('/', "")) }) {
+            TextButton(onClick = onUp) {
                 Text(stringResource(R.string.up))
             }
         }
@@ -864,6 +879,7 @@ private fun StatusScreen(
     LaunchedEffect(device, cacheEpoch) {
         runWork({ device.status() }) { result -> status = result.getOrNull() }
     }
+    BackHandler(enabled = showMove) { showMove = false }
     TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
     Text(stringResource(R.string.status), style = MaterialTheme.typography.titleLarge)
     status?.let { StatusDetails(context, it, locked) }
@@ -1432,7 +1448,8 @@ private fun RepositoryCodeMove(
                 code = it
                 candidate = null
                 scanning = false
-            }
+            },
+            onDismiss = { scanning = false },
         )
     OutlinedTextField(
         code,

@@ -1,0 +1,96 @@
+package io.github.mtdb.passmesh.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HomeNavigationTest {
+    private val entry = CatalogEntry("mail/work", listOf("password"))
+
+    @Test
+    fun backAtTheTopOfTheCatalogLeavesTheApp() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+
+        assertFalse(navigation.canGoBack)
+    }
+
+    @Test
+    fun backClimbsOneFolderAtATime() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+        navigation.currentFolder = "mail/work/old"
+
+        navigation.back()
+        assertEquals("mail/work", navigation.currentFolder)
+        navigation.back()
+        assertEquals("mail", navigation.currentFolder)
+        navigation.back()
+        assertEquals("", navigation.currentFolder)
+        assertFalse(navigation.canGoBack)
+    }
+
+    @Test
+    fun backClosesTheEntryAndLocksBeforeLeavingTheFolder() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.currentFolder = "mail"
+        navigation.selected = entry
+
+        navigation.back()
+
+        assertNull(navigation.selected)
+        assertEquals(1, locks)
+        assertEquals("mail", navigation.currentFolder)
+    }
+
+    @Test
+    fun backFromAnEntryOpenedInSearchReturnsToTheResults() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+        navigation.currentFolder = "mail"
+        navigation.query = "work"
+        navigation.selected = entry
+
+        navigation.back()
+        assertNull(navigation.selected)
+        assertEquals("work", navigation.query)
+
+        navigation.back()
+        assertEquals("", navigation.query)
+        assertEquals("mail", navigation.currentFolder)
+    }
+
+    @Test
+    fun backClosesStatusBeforeAnythingUnderIt() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.currentFolder = "mail"
+        navigation.selected = entry
+        navigation.showStatus = true
+
+        navigation.back()
+
+        assertFalse(navigation.showStatus)
+        assertEquals(entry, navigation.selected)
+        assertEquals(0, locks)
+        assertTrue(navigation.canGoBack)
+    }
+
+    @Test
+    fun showingTheCatalogRootKeepsStatusAndResetClearsEverything() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+        navigation.currentFolder = "mail"
+        navigation.query = "work"
+        navigation.selected = entry
+        navigation.showStatus = true
+
+        navigation.showCatalogRoot()
+        assertTrue(navigation.showStatus)
+        assertEquals("", navigation.currentFolder)
+        assertEquals("", navigation.query)
+        assertNull(navigation.selected)
+
+        navigation.reset()
+        assertFalse(navigation.canGoBack)
+    }
+}
