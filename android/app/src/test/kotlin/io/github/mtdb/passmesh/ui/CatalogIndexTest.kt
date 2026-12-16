@@ -24,6 +24,33 @@ class CatalogIndexTest {
     }
 
     @Test
+    fun countsEveryEntryBelowAFolder() {
+        val index =
+            CatalogIndex(
+                listOf(
+                    CatalogEntry("dev", listOf("password")),
+                    CatalogEntry("dev/aws/deploy", listOf("password")),
+                    CatalogEntry("dev/registry", listOf("password")),
+                    CatalogEntry("email", listOf("password")),
+                )
+            )
+
+        assertEquals(2, index.secretCount("dev"))
+        assertEquals(1, index.secretCount("dev/aws"))
+        assertEquals(0, index.secretCount("email"))
+        assertEquals(0, index.secretCount("missing"))
+    }
+
+    @Test
+    fun localNamesAndAncestorsFollowPathSegments() {
+        assertEquals("deploy", localName("dev/aws/deploy"))
+        assertEquals("email", localName("email"))
+        assertEquals(emptyList<String>(), folderAncestors(""))
+        assertEquals(listOf("dev"), folderAncestors("dev"))
+        assertEquals(listOf("dev", "dev/aws", "dev/aws/prod"), folderAncestors("dev/aws/prod"))
+    }
+
+    @Test
     fun snapshotDoesNotRetainMutableFieldLists() {
         val fields = mutableListOf("username")
         val index = CatalogIndex(listOf(CatalogEntry("account", fields)))

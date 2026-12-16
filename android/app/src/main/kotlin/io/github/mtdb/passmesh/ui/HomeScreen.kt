@@ -3,12 +3,14 @@ package io.github.mtdb.passmesh.ui
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,8 +54,6 @@ import io.github.mtdb.passmesh.core.JoinCandidate
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.ReaderDevice
 import io.github.mtdb.passmesh.core.VerifiedField
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen() {
@@ -80,7 +80,12 @@ fun HomeScreen() {
         }
     }
 
-    Scaffold { padding ->
+    val catalogShown = home.showsCatalog
+    Scaffold(topBar = { if (catalogShown) CatalogTopBar(home) }) { padding ->
+        if (catalogShown) {
+            CatalogLayout(home, padding, busyDescription, unlockTitle, enableBiometricTitle)
+            return@Scaffold
+        }
         Column(
             Modifier.fillMaxSize()
                 .padding(padding)
@@ -99,6 +104,30 @@ fun HomeScreen() {
             HomeRoute(home, context, busyDescription, unlockTitle, enableBiometricTitle)
             ReenrollDialog(home)
         }
+    }
+}
+
+/** The folder view uses the app bar; status, entries and enrollment keep the plain layout. */
+private val HomeState.showsCatalog: Boolean
+    get() = device != null && index != null && !navigation.showStatus && navigation.selected == null
+
+// The list and search bar span the full width; the app bar handles the status bar inset.
+@Composable
+private fun CatalogLayout(
+    home: HomeState,
+    padding: PaddingValues,
+    busyDescription: String,
+    unlockTitle: String,
+    enableBiometricTitle: String,
+) {
+    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        Column(Modifier.padding(horizontal = 16.dp)) { HomeMessage(home) }
+        if (home.busy) {
+            BusyIndicator(busyDescription, Modifier.padding(16.dp))
+        } else {
+            CatalogRoutes(home, unlockTitle, enableBiometricTitle)
+        }
+        ReenrollDialog(home)
     }
 }
 
@@ -156,8 +185,8 @@ private fun CatalogRoutes(home: HomeState, unlockTitle: String, enableBiometricT
 }
 
 @Composable
-private fun BusyIndicator(description: String) {
-    CircularProgressIndicator(Modifier.semantics { contentDescription = description })
+private fun BusyIndicator(description: String, modifier: Modifier = Modifier) {
+    CircularProgressIndicator(modifier.semantics { contentDescription = description })
 }
 
 @Composable
@@ -203,15 +232,23 @@ private fun CatalogRoute(home: HomeState) {
         query = navigation.query,
         onQuery = { navigation.query = it },
         onFolder = { navigation.currentFolder = it },
-        onUp = navigation::up,
         onEntry = { navigation.selected = it },
-        onLock = home::lock,
-        busy = home.busy,
         device = device,
         accessGroup = device.status().group,
         cacheEpoch = home.cacheEpoch,
-        onStatus = { navigation.showStatus = true },
+    )
+}
+
+@Composable
+private fun CatalogTopBar(home: HomeState) {
+    val navigation = home.navigation
+    CatalogTopAppBar(
+        folder = navigation.currentFolder,
+        busy = home.busy,
+        onUp = navigation::up,
         onSync = home::sync,
+        onLock = home::lock,
+        onStatus = { navigation.showStatus = true },
     )
 }
 
@@ -629,220 +666,6 @@ private fun CandidateReviewScreen(
     Button(onClick = { onJoin(candidate) }, enabled = !busy) {
         Text(stringResource(R.string.confirm_join))
     }
-}
-
-@Composable
-private fun CatalogScreen(
-    index: CatalogIndex,
-    folder: String,
-    query: String,
-    onQuery: (String) -> Unit,
-    onFolder: (String) -> Unit,
-    onUp: () -> Unit,
-    onEntry: (CatalogEntry) -> Unit,
-    onLock: () -> Unit,
-    busy: Boolean,
-    device: ReaderDevice,
-    accessGroup: String,
-    cacheEpoch: Int,
-    onStatus: () -> Unit,
-    onSync: () -> Unit,
-) {
-    var searchResult by
-        remember(index) {
-            mutableStateOf<Pair<String, List<CatalogEntry>>?>(null)
-        }
-    var searching by remember(index) { mutableStateOf(false) }
-    CatalogSearchEffect(index, query, { searchResult = it }, { searching = it })
-    OutlinedTextField(
-        query,
-        onQuery,
-        label = { Text(stringResource(R.string.search)) },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    CatalogToolbar(folder, busy, onUp, onSync, onStatus, onLock)
-    CatalogContent(
-        index,
-        folder,
-        query,
-        searchResult,
-        searching,
-        device,
-        accessGroup,
-        cacheEpoch,
-        onFolder,
-        onEntry,
-    )
-}
-
-@Composable
-private fun CatalogSearchEffect(
-    index: CatalogIndex,
-    query: String,
-    onResults: (Pair<String, List<CatalogEntry>>?) -> Unit,
-    onSearching: (Boolean) -> Unit,
-) {
-    LaunchedEffect(index, query) {
-        if (query.isBlank()) {
-            onResults(null)
-            onSearching(false)
-        } else {
-            val requestedQuery = query
-            onSearching(true)
-            val matches = withContext(Dispatchers.Default) { index.search(requestedQuery) }
-            if (query == requestedQuery) {
-                onResults(requestedQuery to matches)
-                onSearching(false)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CatalogToolbar(
-    folder: String,
-    busy: Boolean,
-    onUp: () -> Unit,
-    onSync: () -> Unit,
-    onStatus: () -> Unit,
-    onLock: () -> Unit,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (folder.isNotEmpty()) {
-            TextButton(onClick = onUp) {
-                Text(stringResource(R.string.up))
-            }
-        }
-        TextButton(onClick = onSync, enabled = !busy) { Text(stringResource(R.string.sync)) }
-        TextButton(onClick = onStatus) { Text(stringResource(R.string.status)) }
-        TextButton(onClick = onLock) { Text(stringResource(R.string.lock)) }
-    }
-}
-
-@Composable
-private fun CatalogContent(
-    index: CatalogIndex,
-    folder: String,
-    query: String,
-    searchResult: Pair<String, List<CatalogEntry>>?,
-    searching: Boolean,
-    device: ReaderDevice,
-    accessGroup: String,
-    cacheEpoch: Int,
-    onFolder: (String) -> Unit,
-    onEntry: (CatalogEntry) -> Unit,
-) {
-    if (query.isBlank()) {
-        if (folder.isEmpty() && index.allEntries.isEmpty()) {
-            EmptyCatalogGuide(accessGroup)
-        } else {
-            CatalogRows(index.children(folder), index, device, cacheEpoch, onFolder, onEntry)
-        }
-    } else {
-        SearchResults(query, searchResult, searching, onEntry)
-    }
-}
-
-@Composable
-private fun EmptyCatalogGuide(accessGroup: String) {
-    Card {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                stringResource(R.string.empty_catalog_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(stringResource(R.string.empty_catalog_instructions, accessGroup))
-            Text("passmesh insert example/account --group ${shellQuote(accessGroup)}")
-            Text("passmesh share example/account --group ${shellQuote(accessGroup)}")
-            Text(stringResource(R.string.empty_catalog_finish))
-        }
-    }
-}
-
-private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
-
-@Composable
-private fun SearchResults(
-    query: String,
-    searchResult: Pair<String, List<CatalogEntry>>?,
-    searching: Boolean,
-    onEntry: (CatalogEntry) -> Unit,
-) {
-    val matches = searchResult?.takeIf { it.first == query }?.second
-    if (searching && matches == null) {
-        Text(stringResource(R.string.searching))
-    } else {
-        LazyColumn {
-            items(matches.orEmpty(), key = { "entry:${it.path}" }) { entry ->
-                Text(
-                    entry.path,
-                    Modifier.fillMaxWidth().clickable { onEntry(entry) }.padding(12.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CatalogRows(
-    rows: List<CatalogRow>,
-    index: CatalogIndex,
-    device: ReaderDevice,
-    cacheEpoch: Int,
-    onFolder: (String) -> Unit,
-    onEntry: (CatalogEntry) -> Unit,
-) {
-    LazyColumn {
-        items(rows, key = { "${it.isFolder}:${it.path}" }) { row ->
-            CatalogRowView(row, index.entry(row.path), device, cacheEpoch, onFolder, onEntry)
-        }
-    }
-}
-
-@Composable
-private fun CatalogRowView(
-    row: CatalogRow,
-    entry: CatalogEntry?,
-    device: ReaderDevice,
-    cacheEpoch: Int,
-    onFolder: (String) -> Unit,
-    onEntry: (CatalogEntry) -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(row.path.substringAfterLast('/'), Modifier.weight(1f).padding(12.dp))
-        if (!row.isFolder) DownloadIndicator(device, row.path, cacheEpoch)
-        if (row.isFolder) {
-            TextButton(onClick = { onFolder(row.path) }) {
-                Text(stringResource(R.string.open_folder))
-            }
-        }
-        if (!row.isFolder && entry != null) {
-            TextButton(onClick = { onEntry(entry) }) {
-                Text(stringResource(R.string.open_entry))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DownloadIndicator(device: ReaderDevice, path: String, cacheEpoch: Int) {
-    var downloaded by remember(device, path, cacheEpoch) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(device, path, cacheEpoch) {
-        runWork({ device.isDownloaded(path) }) { result -> downloaded = result.getOrDefault(false) }
-    }
-    Text(
-        text =
-            stringResource(
-                if (downloaded == true) R.string.downloaded_local else R.string.downloaded_cloud
-            ),
-        modifier = Modifier.padding(12.dp),
-    )
 }
 
 @Composable

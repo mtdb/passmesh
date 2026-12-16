@@ -1,0 +1,266 @@
+package io.github.mtdb.passmesh.ui
+
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.mtdb.passmesh.R
+
+/**
+ * The catalog's app bar: the app name at the top of the catalog, otherwise the folder's own name
+ * with an Up icon. Lock stays one tap away; Status is in the overflow menu.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CatalogTopAppBar(
+    folder: String,
+    busy: Boolean,
+    onUp: () -> Unit,
+    onSync: () -> Unit,
+    onLock: () -> Unit,
+    onStatus: () -> Unit,
+) {
+    TopAppBar(
+        title = {
+            Text(
+                if (folder.isEmpty()) stringResource(R.string.app_name) else localName(folder),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            if (folder.isNotEmpty()) {
+                TooltipIconButton(R.drawable.ic_arrow_back, R.string.navigate_up, onUp, !busy)
+            }
+        },
+        actions = {
+            TooltipIconButton(R.drawable.ic_sync, R.string.sync, onSync, !busy)
+            TooltipIconButton(R.drawable.ic_lock, R.string.lock, onLock, !busy)
+            OverflowMenu(busy, onStatus)
+        },
+    )
+}
+
+@Composable
+private fun OverflowMenu(busy: Boolean, onStatus: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    TooltipIconButton(R.drawable.ic_more_vert, R.string.more_options, { expanded = true }, !busy)
+    DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.status)) },
+            onClick = {
+                expanded = false
+                onStatus()
+            },
+        )
+    }
+}
+
+/** An icon-only button whose label is read by TalkBack and shown as a tooltip on long press. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TooltipIconButton(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val text = stringResource(label)
+    TooltipBox(
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            Icon(painterResource(icon), contentDescription = text)
+        }
+    }
+}
+
+/**
+ * A rounded search field. It never requests focus by itself, so the keyboard opens only when the
+ * user taps it.
+ */
+@Composable
+internal fun CatalogSearchBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    val container = MaterialTheme.colorScheme.surfaceContainerHigh
+    TextField(
+        value = query,
+        onValueChange = onQuery,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text(stringResource(R.string.search)) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                TooltipIconButton(R.drawable.ic_close, R.string.clear_search, { onQuery("") })
+            }
+        },
+        singleLine = true,
+        shape = MaterialTheme.shapes.extraLarge,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = container,
+                unfocusedContainerColor = container,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+    )
+}
+
+/**
+ * The path to [folder]: a home icon for the top of the catalog, then each ancestor, which opens
+ * that folder directly. The current folder is the last segment and is not clickable. The row
+ * scrolls sideways for deep paths and keeps the current folder in view.
+ */
+@Composable
+internal fun CatalogBreadcrumbs(
+    folder: String,
+    onFolder: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(folder, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(scroll),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TooltipIconButton(R.drawable.ic_home, R.string.catalog_top, { onFolder("") })
+        val ancestors = folderAncestors(folder)
+        ancestors.forEachIndexed { position, path ->
+            Icon(
+                painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (position == ancestors.lastIndex) {
+                Text(
+                    localName(path),
+                    modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                Text(
+                    localName(path),
+                    modifier =
+                        Modifier.minimumInteractiveComponentSize()
+                            .clickable(role = Role.Button) { onFolder(path) }
+                            .padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/** A folder row: its local name, the number of entries below it and a chevron. */
+@Composable
+internal fun FolderListItem(name: String, secretCount: Int, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { ItemName(name) },
+        modifier = Modifier.clickable(onClick = onClick),
+        supportingContent = {
+            Text(pluralStringResource(R.plurals.folder_secret_count, secretCount, secretCount))
+        },
+        leadingContent = {
+            Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.folder))
+        },
+        trailingContent = { Chevron() },
+    )
+}
+
+/**
+ * An entry row: its name, the number of fields, the existing download status and a chevron. It
+ * never shows field values.
+ */
+@Composable
+internal fun EntryListItem(
+    name: String,
+    fieldCount: Int,
+    onClick: () -> Unit,
+    status: @Composable () -> Unit,
+) {
+    ListItem(
+        headlineContent = { ItemName(name) },
+        modifier = Modifier.clickable(onClick = onClick),
+        supportingContent = {
+            Text(pluralStringResource(R.plurals.entry_field_count, fieldCount, fieldCount))
+        },
+        leadingContent = {
+            Icon(painterResource(R.drawable.ic_key), stringResource(R.string.entry))
+        },
+        trailingContent = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                status()
+                Chevron()
+            }
+        },
+    )
+}
+
+@Composable
+private fun ItemName(name: String) {
+    Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun Chevron() {
+    Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
+}

@@ -6,6 +6,16 @@ data class CatalogEntry(val path: String, val fields: List<String>)
 /** A folder and an entry can have the same path and are represented separately. */
 data class CatalogRow(val path: String, val isFolder: Boolean)
 
+/** The last segment of a path, shown when its parent folder is already on screen. */
+internal fun localName(path: String): String = path.substringAfterLast('/')
+
+/** The paths from the first level down to [folder], such as `dev` and `dev/aws` for `dev/aws`. */
+internal fun folderAncestors(folder: String): List<String> {
+    if (folder.isEmpty()) return emptyList()
+    val parts = folder.split('/')
+    return parts.indices.map { parts.take(it + 1).joinToString("/") }
+}
+
 class CatalogIndex(entries: List<CatalogEntry>) {
     private val entries = entries.map { CatalogEntry(it.path, it.fields.toList()) }
     private val entriesByPath = this.entries.associateBy { it.path }
@@ -18,6 +28,15 @@ class CatalogIndex(entries: List<CatalogEntry>) {
         this.entries.map { entry ->
             entry to (listOf(entry.path) + entry.fields).map { it.lowercase() }
         }
+    private val secretCountsByFolder: Map<String, Int> = buildMap {
+        for (entry in this@CatalogIndex.entries) {
+            val parts = entry.path.split('/')
+            for (i in 1 until parts.size) {
+                val folder = parts.take(i).joinToString("/")
+                put(folder, (get(folder) ?: 0) + 1)
+            }
+        }
+    }
     private val folders: Map<String, List<CatalogRow>> = buildMap {
         val rows = mutableMapOf<String, MutableSet<CatalogRow>>()
         for (entry in this@CatalogIndex.entries) {
@@ -36,6 +55,8 @@ class CatalogIndex(entries: List<CatalogEntry>) {
     }
 
     fun children(folder: String): List<CatalogRow> = folders[folder].orEmpty()
+
+    fun secretCount(folder: String): Int = secretCountsByFolder[folder] ?: 0
 
     fun search(query: String): List<CatalogEntry> {
         val needle = query.trim().lowercase()

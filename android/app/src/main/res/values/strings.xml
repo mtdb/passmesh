@@ -29,11 +29,8 @@
     <string name="empty_catalog_finish">Replace example/account with your entry path. Then return here and tap Sync.</string>
     <string name="searching">Searching…</string>
     <string name="operation_in_progress">Operation in progress</string>
-    <string name="up">Up</string>
     <string name="sync">Sync</string>
     <string name="lock">Lock</string>
-    <string name="open_folder">Open folder</string>
-    <string name="open_entry">Open entry</string>
     <string name="back">Back</string>
     <string name="hide">Hide</string>
     <string name="reveal">Reveal</string>
@@ -61,6 +58,12 @@
     <string name="check_host">Check host key</string>
     <string name="host_fingerprint">Compare this host fingerprint with a trusted source: %1$s</string>
     <string name="status">Status</string>
+    <string name="navigate_up">Navigate up</string>
+    <string name="more_options">More options</string>
+    <string name="clear_search">Clear search</string>
+    <string name="catalog_top">Top of the catalog</string>
+    <string name="folder">Folder</string>
+    <string name="entry">Entry</string>
     <string name="status_device_name">Device name: %1$s</string>
     <string name="status_device_id">Device ID: %1$s</string>
     <string name="status_access_group">Access group: %1$s</string>
@@ -113,4 +116,12 @@
     <string name="move_and_sync">Confirm host and move</string>
     <string name="confirm_move">Confirm repository and sync</string>
     <string name="cache_missing">The accepted vault is not cached on this device. Sync to restore it.</string>
+    <plurals name="folder_secret_count">
+        <item quantity="one">%d secret</item>
+        <item quantity="other">%d secrets</item>
+    </plurals>
+    <plurals name="entry_field_count">
+        <item quantity="one">%d field</item>
+        <item quantity="other">%d fields</item>
+    </plurals>
 </resources>

@@ -7,7 +7,8 @@ import androidx.compose.runtime.setValue
 
 /**
  * Where the user is in the accepted catalog. The system back button retraces it one step at a time,
- * like the on-screen Back and Up buttons, and leaves the app only from the top of the catalog.
+ * like the on-screen Back button and the app bar's Up icon, and leaves the app only from the top of
+ * the catalog. Breadcrumbs set [currentFolder] directly and add no back steps.
  */
 @Stable
 internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
