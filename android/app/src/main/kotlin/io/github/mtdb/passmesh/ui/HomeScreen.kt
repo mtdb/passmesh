@@ -99,7 +99,7 @@ fun HomeScreen() {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+            PassmeshName(MaterialTheme.typography.headlineMedium)
             HomeMessage(home)
             HomeRoute(home, context, busyDescription, unlockTitle, enableBiometricTitle)
             ReenrollDialog(home)

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Passmesh selective asterisk mark for the dark launcher tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.78" android:scaleY="0.78">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFF5F5F4"
+            android:strokeWidth="16.2"
+            android:strokeLineCap="round"
+            android:pathData="M20.52,54L87.48,54M37.26,25L70.74,83M37.26,83L70.74,25" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFF59E0B"
+            android:strokeWidth="16.2"
+            android:strokeLineCap="round"
+            android:pathData="M58.05,46.7L70.74,25" />
+    </group>
+</vector>

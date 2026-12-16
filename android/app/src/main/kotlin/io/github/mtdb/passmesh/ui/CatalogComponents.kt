@@ -45,8 +45,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
 
@@ -66,11 +69,11 @@ internal fun CatalogTopAppBar(
 ) {
     TopAppBar(
         title = {
-            Text(
-                if (folder.isEmpty()) stringResource(R.string.app_name) else localName(folder),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (folder.isEmpty()) {
+                PassmeshName()
+            } else {
+                Text(localName(folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         },
         navigationIcon = {
             if (folder.isNotEmpty()) {
@@ -83,6 +86,17 @@ internal fun CatalogTopAppBar(
             OverflowMenu(busy, onStatus)
         },
     )
+}
+
+@Composable
+internal fun PassmeshName(
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.titleLarge
+) {
+    val title = buildAnnotatedString {
+        append("pass")
+        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("mesh") }
+    }
+    Text(title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
