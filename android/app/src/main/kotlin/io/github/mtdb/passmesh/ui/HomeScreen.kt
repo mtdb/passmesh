@@ -352,29 +352,22 @@ private fun PendingScreen(
     )
     Text(stringResource(R.string.join_vault_step), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.join_vault_instructions))
-    TabRow(selectedTabIndex = if (manual) 1 else 0) {
-        Tab(
-            selected = !manual,
-            onClick = {
-                manual = false
-                confirmedHost = null
-                hostFingerprint = null
-                candidate = null
-            },
-            text = { Text(stringResource(R.string.join_code_tab)) },
-        )
-        Tab(
-            selected = manual,
-            onClick = {
-                manual = true
-                scanning = false
-                confirmedHost = null
-                hostFingerprint = null
-                candidate = null
-            },
-            text = { Text(stringResource(R.string.manual_tab)) },
-        )
-    }
+    JoinMethodTabs(
+        manual = manual,
+        onJoinCode = {
+            manual = false
+            confirmedHost = null
+            hostFingerprint = null
+            candidate = null
+        },
+        onManual = {
+            manual = true
+            scanning = false
+            confirmedHost = null
+            hostFingerprint = null
+            candidate = null
+        },
+    )
     if (manual) {
         ManualJoinForm(
             address = address,
@@ -411,6 +404,22 @@ private fun PendingScreen(
             busy = busy,
             onCandidate = { candidate = it },
             onError = onError,
+        )
+    }
+}
+
+@Composable
+private fun JoinMethodTabs(manual: Boolean, onJoinCode: () -> Unit, onManual: () -> Unit) {
+    TabRow(selectedTabIndex = if (manual) 1 else 0) {
+        Tab(
+            selected = !manual,
+            onClick = onJoinCode,
+            text = { Text(stringResource(R.string.join_code_tab)) },
+        )
+        Tab(
+            selected = manual,
+            onClick = onManual,
+            text = { Text(stringResource(R.string.manual_tab)) },
         )
     }
 }
