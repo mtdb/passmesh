@@ -15,12 +15,15 @@ class CatalogPerformanceTest {
         val entries =
             (0 until ENTRY_COUNT).map { index ->
                 CatalogEntry(
-                    path = "folder${index % 20}/service-$index",
+                    path = if (index == 0) "folder1" else "folder${index % 20}/service-$index",
                     fields = listOf("password", "username", "field-$index"),
                 )
             }
         val buildNanos = mutableListOf<Long>()
+        val rootListingNanos = mutableListOf<Long>()
         val listingNanos = mutableListOf<Long>()
+        val emptySearchNanos = mutableListOf<Long>()
+        val broadSearchNanos = mutableListOf<Long>()
         val pathSearchNanos = mutableListOf<Long>()
         val fieldSearchNanos = mutableListOf<Long>()
 
@@ -29,9 +32,21 @@ class CatalogPerformanceTest {
             val index = CatalogIndex(entries)
             val buildElapsed = System.nanoTime() - buildStart
 
+            val rootListStart = System.nanoTime()
+            val rootRows = index.children("")
+            val rootListingElapsed = System.nanoTime() - rootListStart
+
             val listStart = System.nanoTime()
             val rows = index.children("folder1")
             val listingElapsed = System.nanoTime() - listStart
+
+            val emptySearchStart = System.nanoTime()
+            val emptyResults = index.search("  ")
+            val emptySearchElapsed = System.nanoTime() - emptySearchStart
+
+            val broadSearchStart = System.nanoTime()
+            val broadResults = index.search("field-")
+            val broadSearchElapsed = System.nanoTime() - broadSearchStart
 
             val pathStart = System.nanoTime()
             val pathResults = index.search("service-501")
@@ -42,11 +57,17 @@ class CatalogPerformanceTest {
             val fieldElapsed = System.nanoTime() - fieldStart
 
             assertFalse(rows.isEmpty())
+            assertEquals(2, rootRows.count { it.path == "folder1" })
+            assertEquals(emptyList<CatalogEntry>(), emptyResults)
+            assertEquals(ENTRY_COUNT, broadResults.size)
             assertEquals("folder1/service-501", pathResults.single().path)
             assertEquals("folder1/service-501", fieldResults.single().path)
             if (iteration >= WARMUP_COUNT) {
                 buildNanos += buildElapsed
+                rootListingNanos += rootListingElapsed
                 listingNanos += listingElapsed
+                emptySearchNanos += emptySearchElapsed
+                broadSearchNanos += broadSearchElapsed
                 pathSearchNanos += pathElapsed
                 fieldSearchNanos += fieldElapsed
             }
@@ -56,7 +77,10 @@ class CatalogPerformanceTest {
             TAG,
             "entries=$ENTRY_COUNT runs=$MEASURED_COUNT " +
                 "buildMedianMs=${buildNanos.medianMillis()} " +
+                "rootListingMedianMs=${rootListingNanos.medianMillis()} " +
                 "listingMedianMs=${listingNanos.medianMillis()} " +
+                "emptySearchMedianMs=${emptySearchNanos.medianMillis()} " +
+                "broadSearchMedianMs=${broadSearchNanos.medianMillis()} " +
                 "pathSearchMedianMs=${pathSearchNanos.medianMillis()} " +
                 "fieldSearchMedianMs=${fieldSearchNanos.medianMillis()}",
         )
