@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.Color
 private val Graphite = Color(0xFF18181B)
 private val Amber = Color(0xFFF59E0B)
 private val WarmWhite = Color(0xFFF5F5F4)
-private val LightAmberText = Color(0xFF92400E)
+private val LightAmberText = Color(0xFFB45309)
 private val LightMuted = Color(0xFF52525B)
 private val DarkMuted = Color(0xFFA1A1AA)
 
