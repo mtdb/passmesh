@@ -1,10 +1,10 @@
 package io.github.mtdb.passmesh.ui
 
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +30,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -35,6 +39,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,15 +48,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -67,6 +77,7 @@ import io.github.mtdb.passmesh.core.VerifiedField
 fun HomeScreen() {
     val context = LocalContext.current
     val home = remember { HomeState(context) }
+    val inspectorUi = remember { InspectorUiState() }
     val unlockTitle = stringResource(R.string.unlock_title)
     val enableBiometricTitle = stringResource(R.string.enable_biometric)
     val busyDescription = stringResource(R.string.operation_in_progress)
@@ -75,9 +86,41 @@ fun HomeScreen() {
     HomeLifecycle(home)
 
     val catalogShown = home.showsCatalog
-    Scaffold(topBar = { if (catalogShown) CatalogTopBar(home) }) { padding ->
-        if (catalogShown) {
-            CatalogLayout(home, padding, busyDescription, unlockTitle, enableBiometricTitle)
+    Scaffold(
+        topBar = {
+            when {
+                catalogShown -> CatalogTopBar(home)
+                home.showsInspector -> {
+                    InspectorToolbar(
+                        entry = home.navigation.selected!!,
+                        rawVisible = home.storedText != null,
+                        storedText = home.storedText,
+                        busy = home.busy,
+                        revealed = home.revealed,
+                        biometricEnabled = home.biometricEnabled,
+                        onBack = {
+                            if (home.storedText != null) home.hideStored()
+                            else home.navigation.closeEntry()
+                        },
+                        onLock = home::lock,
+                        onAction = { inspectorUi.requestedAction = it },
+                        onHide = home::hide,
+                        onSetupBiometric = { inspectorUi.requestBiometricSetup = true },
+                        onDisableBiometric = home::disableBiometric,
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        if (catalogShown || home.showsInspector) {
+            CatalogLayout(
+                home,
+                padding,
+                busyDescription,
+                unlockTitle,
+                enableBiometricTitle,
+                inspectorUi,
+            )
             return@Scaffold
         }
         Column(
@@ -95,7 +138,14 @@ fun HomeScreen() {
         ) {
             PassmeshName(MaterialTheme.typography.headlineMedium)
             HomeMessage(home)
-            HomeRoute(home, context, busyDescription, unlockTitle, enableBiometricTitle)
+            HomeRoute(
+                home,
+                context,
+                busyDescription,
+                unlockTitle,
+                enableBiometricTitle,
+                inspectorUi,
+            )
             ReenrollDialog(home)
         }
     }
@@ -128,6 +178,14 @@ private fun HomeLifecycle(home: HomeState) {
 private val HomeState.showsCatalog: Boolean
     get() = device != null && index != null && !navigation.showStatus && navigation.selected == null
 
+private val HomeState.showsInspector: Boolean
+    get() = device != null && index != null && !navigation.showStatus && navigation.selected != null
+
+private class InspectorUiState {
+    var requestedAction by mutableStateOf<SecretAction?>(null)
+    var requestBiometricSetup by mutableStateOf(false)
+}
+
 // The list and search bar span the full width; the app bar handles the status bar inset.
 @Composable
 private fun CatalogLayout(
@@ -136,13 +194,18 @@ private fun CatalogLayout(
     busyDescription: String,
     unlockTitle: String,
     enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
 ) {
     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-        Column(Modifier.padding(horizontal = 16.dp)) { HomeMessage(home) }
-        if (home.busy) {
+        if (home.navigation.selected == null || home.navigation.showStatus) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { HomeMessage(home) }
+        }
+        if (home.navigation.selected != null && !home.navigation.showStatus) {
+            EntryRoute(home, unlockTitle, enableBiometricTitle, inspectorUi, Modifier.weight(1f))
+        } else if (home.busy) {
             BusyIndicator(busyDescription, Modifier.padding(16.dp))
         } else {
-            CatalogRoutes(home, unlockTitle, enableBiometricTitle)
+            CatalogRoutes(home, unlockTitle, enableBiometricTitle, inspectorUi)
         }
         ReenrollDialog(home)
     }
@@ -174,6 +237,7 @@ private fun HomeRoute(
     busyDescription: String,
     unlockTitle: String,
     enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
 ) {
     when {
         home.busy -> BusyIndicator(busyDescription)
@@ -185,19 +249,24 @@ private fun HomeRoute(
                 onReenroll = { home.showReenrollConfirmation = true },
                 onSync = home::sync,
             )
-        else -> CatalogRoutes(home, unlockTitle, enableBiometricTitle)
+        else -> CatalogRoutes(home, unlockTitle, enableBiometricTitle, inspectorUi)
     }
 }
 
 // Composed before the screens, so their own back handlers, such as closing a scanner, run first.
 @Composable
-private fun CatalogRoutes(home: HomeState, unlockTitle: String, enableBiometricTitle: String) {
+private fun CatalogRoutes(
+    home: HomeState,
+    unlockTitle: String,
+    enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
+) {
     val navigation = home.navigation
     BackHandler(enabled = navigation.canGoBack, onBack = navigation::back)
     when {
         navigation.showStatus -> StatusRoute(home)
         navigation.selected == null -> CatalogRoute(home)
-        else -> EntryRoute(home, unlockTitle, enableBiometricTitle)
+        else -> EntryRoute(home, unlockTitle, enableBiometricTitle, inspectorUi)
     }
 }
 
@@ -270,7 +339,13 @@ private fun CatalogTopBar(home: HomeState) {
 }
 
 @Composable
-private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitle: String) {
+private fun EntryRoute(
+    home: HomeState,
+    unlockTitle: String,
+    enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
+    modifier: Modifier = Modifier,
+) {
     val entry = home.navigation.selected ?: return
     EntryScreen(
         entry = entry,
@@ -278,8 +353,6 @@ private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitl
         retentionMillis = home.retentionMillis,
         revealed = home.revealed,
         busy = home.busy,
-        onBack = home.navigation::closeEntry,
-        onLock = home::lock,
         onFolder = { folder ->
             home.navigation.openFolder(folder)
         },
@@ -291,13 +364,15 @@ private fun EntryRoute(home: HomeState, unlockTitle: String, enableBiometricTitl
         onStored = home::showStored,
         onHideStored = home::hideStored,
         biometricEnabled = home.biometricEnabled,
+        inspectorUi = inspectorUi,
+        modifier = modifier,
+        errorContent = { HomeMessage(home) },
         onBiometricUnlock = { action, finish ->
             home.biometricUnlock(entry.path, action, unlockTitle, finish)
         },
         onEnableBiometric = { passphrase ->
             home.enableBiometric(passphrase, enableBiometricTitle)
         },
-        onDisableBiometric = home::disableBiometric,
     )
 }
 
@@ -820,8 +895,6 @@ private fun EntryScreen(
     retentionMillis: Long,
     revealed: Map<String, VerifiedField>,
     busy: Boolean,
-    onBack: () -> Unit,
-    onLock: () -> Unit,
     onFolder: (String) -> Unit,
     onUnlock: (ByteArray, SecretAction) -> Unit,
     onReveal: (String) -> Unit,
@@ -831,47 +904,38 @@ private fun EntryScreen(
     onStored: () -> Unit,
     onHideStored: () -> Unit,
     biometricEnabled: Boolean,
+    inspectorUi: InspectorUiState,
+    modifier: Modifier = Modifier,
+    errorContent: @Composable () -> Unit,
     onBiometricUnlock: (SecretAction, (Boolean) -> Unit) -> Unit,
     onEnableBiometric: (ByteArray) -> Unit,
-    onDisableBiometric: () -> Unit,
 ) {
     var showUnlock by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<SecretAction?>(null) }
     var showBiometricSetup by remember { mutableStateOf(false) }
-    var rawVisible by remember { mutableStateOf(false) }
+    val rawVisible = storedText != null
     var nowSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     OtpExpiryEffect(revealed, retentionMillis, onHide) { nowSeconds = it }
     fun requestUnlock(action: SecretAction) {
         pendingAction = action
         showUnlock = true
     }
-    LaunchedEffect(storedText) {
-        if (storedText != null) rawVisible = true
+    LaunchedEffect(inspectorUi.requestedAction) {
+        inspectorUi.requestedAction?.let { action ->
+            if (action == SecretAction.ShowStored && unlocked && retentionMillis > 0) onStored()
+            else requestUnlock(action)
+            inspectorUi.requestedAction = null
+        }
     }
-    BackHandler(enabled = rawVisible) {
-        rawVisible = false
-        onHideStored()
+    LaunchedEffect(inspectorUi.requestBiometricSetup) {
+        if (inspectorUi.requestBiometricSetup) {
+            showBiometricSetup = true
+            inspectorUi.requestBiometricSetup = false
+        }
     }
-    InspectorToolbar(
-        entry = entry,
-        rawVisible = rawVisible,
-        storedText = storedText,
-        unlocked = unlocked,
-        retentionMillis = retentionMillis,
-        busy = busy,
-        revealed = revealed,
-        onBack = onBack,
-        onBackRaw = {
-            rawVisible = false
-            onHideStored()
-        },
-        onLock = onLock,
-        onStored = onStored,
-        onHide = onHide,
-        onUnlock = ::requestUnlock,
-    )
-    EntryMetadata(entry.path, entry.fields.size, onFolder)
+    BackHandler(enabled = rawVisible, onBack = onHideStored)
     EntryInspectorBody(
+        modifier = modifier,
         entry = entry,
         rawVisible = rawVisible,
         storedText = storedText,
@@ -884,19 +948,13 @@ private fun EntryScreen(
         onReveal = onReveal,
         onCopy = onCopy,
         onUnlock = ::requestUnlock,
-        onHideRaw = {
-            rawVisible = false
-            onHideStored()
+        onHideRaw = onHideStored,
+        onStored = {
+            if (unlocked && retentionMillis > 0) onStored()
+            else requestUnlock(SecretAction.ShowStored)
         },
-    )
-    EntrySecondaryActionsForEntry(
-        EntryActionState(rawVisible, busy, biometricEnabled, unlocked, retentionMillis),
-        EntryActionCallbacks(
-            onStored,
-            ::requestUnlock,
-            { showBiometricSetup = true },
-            onDisableBiometric,
-        ),
+        onFolder = onFolder,
+        onError = errorContent,
     )
     InspectorDialogHost(
         showUnlock = showUnlock,
@@ -911,52 +969,6 @@ private fun EntryScreen(
         onUnlock = onUnlock,
         onBiometricUnlock = onBiometricUnlock,
         onEnableBiometric = onEnableBiometric,
-    )
-}
-
-@Composable
-private fun EntrySecondaryActionsForEntry(
-    state: EntryActionState,
-    callbacks: EntryActionCallbacks,
-) {
-    EntrySecondaryActions(
-        state.rawVisible,
-        state.busy,
-        state.biometricEnabled,
-        {
-            if (state.unlocked && state.retentionMillis > 0) callbacks.onStored()
-            else callbacks.onUnlock(SecretAction.ShowStored)
-        },
-        callbacks.onSetupBiometric,
-        callbacks.onDisableBiometric,
-    )
-}
-
-private data class EntryActionState(
-    val rawVisible: Boolean,
-    val busy: Boolean,
-    val biometricEnabled: Boolean,
-    val unlocked: Boolean,
-    val retentionMillis: Long,
-)
-
-private data class EntryActionCallbacks(
-    val onStored: () -> Unit,
-    val onUnlock: (SecretAction) -> Unit,
-    val onSetupBiometric: () -> Unit,
-    val onDisableBiometric: () -> Unit,
-)
-
-@Composable
-private fun EntryMetadata(path: String, fieldCount: Int, onFolder: (String) -> Unit) {
-    EntryBreadcrumbs(path, onFolder)
-    Text(
-        androidx.compose.ui.res.pluralStringResource(
-            R.plurals.entry_field_count,
-            fieldCount,
-            fieldCount,
-        ),
-        style = MaterialTheme.typography.labelLarge,
     )
 }
 
@@ -1000,95 +1012,165 @@ private fun InspectorToolbar(
     entry: CatalogEntry,
     rawVisible: Boolean,
     storedText: String?,
-    unlocked: Boolean,
-    retentionMillis: Long,
     busy: Boolean,
     revealed: Map<String, VerifiedField>,
+    biometricEnabled: Boolean,
     onBack: () -> Unit,
-    onBackRaw: () -> Unit,
     onLock: () -> Unit,
-    onStored: () -> Unit,
+    onAction: (SecretAction) -> Unit,
     onHide: (String) -> Unit,
-    onUnlock: (SecretAction) -> Unit,
+    onSetupBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
 ) {
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { if (rawVisible) onBackRaw() else onBack() }) {
+    TopAppBar(
+        title = {
             Text(
-                "‹  ${if (rawVisible) stringResource(R.string.raw_secret) else entry.path.substringAfterLast('/')}"
+                entry.path.substringAfterLast('/'),
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (rawVisible)
-            TextButton(
-                onClick = {
-                    storedText?.let { value ->
-                        val clip = ClipData.newPlainText(null, value)
-                        clip.description.extras =
-                            android.os.PersistableBundle().apply {
-                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                            }
-                        context
-                            .getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(clip)
-                        android.widget.Toast.makeText(
-                                context,
-                                R.string.copied,
-                                android.widget.Toast.LENGTH_SHORT,
-                            )
-                            .show()
-                    }
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack, enabled = !busy) {
+                Icon(
+                    painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.back),
+                )
+            }
+        },
+        actions = {
+            if (rawVisible && storedText != null) {
+                IconButton(
+                    onClick = { copyStoredText(context, storedText) },
+                    enabled = !busy,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_content_copy),
+                        contentDescription = stringResource(R.string.copy),
+                    )
                 }
-            ) {
-                Text(stringResource(R.string.copy))
             }
-        TextButton(onClick = onLock) { Text(stringResource(R.string.lock)) }
-        Box {
-            TextButton(onClick = { menuExpanded = true }) {
-                Text(stringResource(R.string.more_options))
-            }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.show_as_stored)) },
-                    onClick = {
-                        menuExpanded = false
-                        if (unlocked && retentionMillis > 0) onStored()
-                        else onUnlock(SecretAction.ShowStored)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.copy_entry_path)) },
-                    onClick = {
-                        menuExpanded = false
-                        context
-                            .getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText(null, entry.path))
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.hide_all_fields)) },
-                    enabled = revealed.isNotEmpty(),
-                    onClick = {
-                        menuExpanded = false
-                        revealed.keys.toList().forEach(onHide)
-                    },
+            IconButton(onClick = onLock, enabled = !busy) {
+                Icon(
+                    painterResource(R.drawable.ic_lock),
+                    contentDescription = stringResource(R.string.lock),
                 )
             }
-        }
-    }
+            Box {
+                IconButton(onClick = { menuExpanded = true }, enabled = !busy) {
+                    Icon(
+                        painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.more_options),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (rawVisible) R.string.hide else R.string.show_as_stored
+                                )
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            if (rawVisible) onBack() else onAction(SecretAction.ShowStored)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.copy_entry_path)) },
+                        onClick = {
+                            menuExpanded = false
+                            context
+                                .getSystemService(android.content.ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText(null, entry.path))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.hide_all_fields)) },
+                        enabled = revealed.isNotEmpty(),
+                        onClick = {
+                            menuExpanded = false
+                            revealed.keys.toList().forEach(onHide)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (biometricEnabled) R.string.disable_biometric
+                                    else R.string.enable_biometric
+                                )
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            if (biometricEnabled) onDisableBiometric() else onSetupBiometric()
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+private fun copyStoredText(context: Context, value: String) {
+    ClipboardExpiry.copy(context, value, sensitive = true)
+    android.widget.Toast.makeText(context, R.string.copied, android.widget.Toast.LENGTH_SHORT)
+        .show()
 }
 
 @Composable
 private fun EntryBreadcrumbs(path: String, onFolder: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        TextButton(onClick = { onFolder("") }) { Text(stringResource(R.string.catalog_top)) }
-        path.split('/').forEachIndexed { index, segment ->
-            Text("›", Modifier.padding(top = 12.dp))
-            TextButton(
-                onClick = { onFolder(path.split('/').take(index + 1).joinToString("/")) },
-                enabled = index < path.split('/').lastIndex,
-            ) {
-                Text(segment)
+    val scroll = rememberScrollState()
+    val paths = path.split('/')
+    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(scroll),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { onFolder("") }, modifier = Modifier.size(48.dp)) {
+            Icon(
+                painterResource(R.drawable.ic_home),
+                contentDescription = stringResource(R.string.catalog_top),
+                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        paths.forEachIndexed { index, segment ->
+            Icon(
+                painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (index == paths.lastIndex) {
+                Text(
+                    segment,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            } else {
+                Text(
+                    segment,
+                    modifier =
+                        Modifier.heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) {
+                                onFolder(paths.take(index + 1).joinToString("/"))
+                            }
+                            .padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -1096,6 +1178,7 @@ private fun EntryBreadcrumbs(path: String, onFolder: (String) -> Unit) {
 
 @Composable
 private fun EntryInspectorBody(
+    modifier: Modifier = Modifier,
     entry: CatalogEntry,
     rawVisible: Boolean,
     storedText: String?,
@@ -1109,66 +1192,100 @@ private fun EntryInspectorBody(
     onCopy: (String) -> Unit,
     onUnlock: (SecretAction) -> Unit,
     onHideRaw: () -> Unit,
+    onStored: () -> Unit,
+    onFolder: (String) -> Unit,
+    onError: @Composable () -> Unit,
 ) {
-    if (rawVisible) {
-        Text(stringResource(R.string.raw_secret), style = MaterialTheme.typography.titleMedium)
-        Text(entry.path, style = MaterialTheme.typography.bodySmall)
-        if (storedText == null) {
-            TextButton(
-                onClick = {
-                    if (unlocked && retentionMillis > 0) onUnlock(SecretAction.ShowStored)
-                    else onUnlock(SecretAction.ShowStored)
+    LazyColumn(modifier = modifier.fillMaxSize()) {
+        item(key = "breadcrumbs") { EntryBreadcrumbs(entry.path, onFolder) }
+        item(key = "field-count") {
+            Text(
+                pluralStringResource(
+                    R.plurals.entry_field_count,
+                    entry.fields.size,
+                    entry.fields.size,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        item(key = "message") { onError() }
+        if (rawVisible) {
+            item(key = "raw-text") {
+                if (storedText != null) {
+                    Text(
+                        storedText,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            ),
+                    )
+                    TextButton(
+                        onClick = onHideRaw,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        Text(stringResource(R.string.hide))
+                    }
                 }
-            ) {
-                Text(stringResource(R.string.reveal))
             }
         } else {
-            Text(
-                storedText,
-                style =
-                    MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                    ),
-            )
-            TextButton(onClick = onHideRaw) { Text(stringResource(R.string.hide)) }
-        }
-    } else
-        LazyColumn {
             items(entry.fields, key = { it }) { field ->
-                EntryField(
-                    field = field,
+                SecretFieldRow(
+                    name = field,
                     value = revealed[field],
                     nowSeconds = nowSeconds,
-                    unlocked = unlocked,
-                    retentionMillis = retentionMillis,
                     busy = busy,
-                    onUnlock = onUnlock,
-                    onReveal = { onReveal(field) },
-                    onHide = { onHide(field) },
-                    onCopy = { onCopy(field) },
+                    onToggleVisibility = {
+                        if (revealed[field] != null) onHide(field)
+                        else if (unlocked && retentionMillis > 0) onReveal(field)
+                        else onUnlock(SecretAction.Reveal(field))
+                    },
+                    onCopy = {
+                        if (retentionMillis == 0L || !unlocked) {
+                            onUnlock(SecretAction.Copy(field))
+                        } else onCopy(field)
+                    },
                 )
-                HorizontalDivider()
+            }
+            item(key = "show-as-stored") {
+                ShowAsStoredRow(onClick = onStored, enabled = !busy)
             }
         }
+    }
 }
 
 @Composable
-private fun EntrySecondaryActions(
-    rawVisible: Boolean,
-    busy: Boolean,
-    biometricEnabled: Boolean,
-    onStored: () -> Unit,
-    onSetupBiometric: () -> Unit,
-    onDisableBiometric: () -> Unit,
-) {
-    if (!rawVisible)
-        TextButton(
-            onClick = onStored,
-            enabled = !busy,
-        ) {
-            Text("▤  ${stringResource(R.string.show_as_stored)}  ›")
-        }
-    if (!rawVisible) BiometricActions(biometricEnabled, busy, onDisableBiometric, onSetupBiometric)
+private fun ShowAsStoredRow(onClick: () -> Unit, enabled: Boolean) {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_code),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            stringResource(R.string.show_as_stored),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Icon(
+            painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 private data class EntryDialogState(
@@ -1273,25 +1390,82 @@ private fun OtpExpiryEffect(
 }
 
 @Composable
-private fun EntryField(
-    field: String,
+private fun SecretFieldRow(
+    name: String,
     value: VerifiedField?,
     nowSeconds: Long,
-    unlocked: Boolean,
-    retentionMillis: Long,
     busy: Boolean,
-    onUnlock: (SecretAction) -> Unit,
-    onReveal: () -> Unit,
-    onHide: () -> Unit,
+    onToggleVisibility: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(field, style = MaterialTheme.typography.labelLarge)
-        if (value != null) EntryValue(value, nowSeconds)
-        else Text("••••••••••••", style = MaterialTheme.typography.bodyLarge)
-        EntryFieldActions(
-            EntryFieldState(field, value != null, unlocked, retentionMillis, busy),
-            EntryFieldCallbacks(onUnlock, onReveal, onHide, onCopy),
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (value != null) EntryValue(value, nowSeconds)
+                else {
+                    val hiddenDescription = stringResource(R.string.field_value_hidden)
+                    Text(
+                        "••••••••••••",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = true,
+                        modifier =
+                            Modifier.semantics {
+                                contentDescription = hiddenDescription
+                            },
+                    )
+                }
+            }
+            IconButton(
+                onClick = onToggleVisibility,
+                enabled = !busy,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    painterResource(
+                        if (value != null) R.drawable.ic_visibility_off
+                        else R.drawable.ic_visibility
+                    ),
+                    contentDescription =
+                        stringResource(
+                            if (value != null) R.string.hide_field else R.string.reveal_field,
+                            name,
+                        ),
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onCopy,
+                enabled = !busy,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_content_copy),
+                    contentDescription = stringResource(R.string.copy_field, name),
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
         )
     }
 }
@@ -1304,77 +1478,17 @@ private fun EntryValue(value: VerifiedField, nowSeconds: Long) {
             code != null -> code.code
             value.isOtp -> stringResource(R.string.invalid_otp)
             else -> value.text(nowSeconds)
-        }
+        },
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        softWrap = true,
     )
-    if (code != null) Text(stringResource(R.string.otp_seconds, code.secondsLeft))
-}
-
-private data class EntryFieldState(
-    val field: String,
-    val fieldShown: Boolean,
-    val unlocked: Boolean,
-    val retentionMillis: Long,
-    val busy: Boolean,
-)
-
-private data class EntryFieldCallbacks(
-    val onUnlock: (SecretAction) -> Unit,
-    val onReveal: () -> Unit,
-    val onHide: () -> Unit,
-    val onCopy: () -> Unit,
-)
-
-@Composable
-private fun EntryFieldActions(state: EntryFieldState, callbacks: EntryFieldCallbacks) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.fieldShown) {
-            TextButton(onClick = callbacks.onHide, enabled = !state.busy) {
-                Text(stringResource(R.string.hide))
-            }
-            TextButton(
-                onClick = {
-                    if (state.retentionMillis == 0L || !state.unlocked) {
-                        callbacks.onUnlock(SecretAction.Copy(state.field))
-                    } else callbacks.onCopy()
-                }
-            ) {
-                Text(stringResource(R.string.copy))
-            }
-        } else {
-            TextButton(
-                onClick = {
-                    if (state.unlocked && state.retentionMillis > 0) callbacks.onReveal()
-                    else callbacks.onUnlock(SecretAction.Reveal(state.field))
-                },
-                enabled = !state.busy,
-            ) {
-                Text(stringResource(R.string.reveal))
-            }
-            TextButton(
-                onClick = { callbacks.onUnlock(SecretAction.Copy(state.field)) },
-                enabled = !state.busy,
-            ) {
-                Text(stringResource(R.string.copy))
-            }
-        }
-    }
-}
-
-@Composable
-private fun BiometricActions(
-    biometricEnabled: Boolean,
-    busy: Boolean,
-    onDisable: () -> Unit,
-    onSetup: () -> Unit,
-) {
-    if (biometricEnabled) {
-        TextButton(onClick = onDisable, enabled = !busy) {
-            Text(stringResource(R.string.disable_biometric))
-        }
-    } else {
-        TextButton(onClick = onSetup, enabled = !busy) {
-            Text(stringResource(R.string.enable_biometric))
-        }
+    if (code != null) {
+        Text(
+            stringResource(R.string.otp_seconds, code.secondsLeft),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

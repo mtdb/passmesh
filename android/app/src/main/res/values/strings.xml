@@ -33,7 +33,6 @@
     <string name="lock">Lock</string>
     <string name="back">Back</string>
     <string name="hide">Hide</string>
-    <string name="reveal">Reveal</string>
     <string name="unlock_title">Unlock SK</string>
     <string name="unlock">Unlock</string>
     <string name="cancel">Cancel</string>
@@ -88,9 +87,12 @@
     <string name="clear">Clear</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied to clipboard</string>
+    <string name="field_value_hidden">Value hidden</string>
+    <string name="reveal_field">Reveal %1$s</string>
+    <string name="hide_field">Hide %1$s</string>
+    <string name="copy_field">Copy %1$s</string>
     <string name="otp_seconds">Code changes in %1$d s</string>
     <string name="show_as_stored">Show as stored</string>
-    <string name="raw_secret">Raw secret</string>
     <string name="more_options">More options</string>
     <string name="copy_entry_path">Copy entry path</string>
     <string name="hide_all_fields">Hide all fields</string>
