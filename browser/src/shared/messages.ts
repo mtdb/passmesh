@@ -103,16 +103,22 @@ export function parseAuthorize(message: unknown): Authorize | null {
 export function parseFillCommand(message: unknown, allowed: readonly Field[]): FillCommand | null {
   if (!isRecord(message) || !hasExactKeys(message, ['type', 'targetId', 'values'])) return null;
   const { type, targetId, values } = message;
-  if (type !== 'passmesh:fill' || typeof targetId !== 'string' || !UUID.test(targetId) || !isRecord(values)) return null;
-  const parsed: FillValues = {};
-  for (const [field, value] of Object.entries(values)) {
-    if (!(allowed as readonly string[]).includes(field)) return null;
-    if (typeof value !== 'string' || value.length === 0 || new TextEncoder().encode(value).length > MAX_VALUE_BYTES) {
-      return null;
-    }
-    parsed[field as Field] = value;
-  }
-  return Object.keys(parsed).length > 0 ? { type, targetId, values: parsed } : null;
+  if (type !== 'passmesh:fill' || typeof targetId !== 'string' || !UUID.test(targetId)) return null;
+  const parsed = parseFillValues(values, allowed);
+  return parsed === null ? null : { type, targetId, values: parsed };
+}
+
+function parseFillValues(values: unknown, allowed: readonly Field[]): FillValues | null {
+  if (!isRecord(values)) return null;
+  const entries = Object.entries(values);
+  const valid =
+    entries.length > 0 &&
+    entries.every(([field, value]) => (allowed as readonly string[]).includes(field) && isFillValue(value));
+  return valid ? (Object.fromEntries(entries) as FillValues) : null;
+}
+
+function isFillValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && new TextEncoder().encode(value).length <= MAX_VALUE_BYTES;
 }
 
 export function isAvailability(value: unknown): value is Availability {

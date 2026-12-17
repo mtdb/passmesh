@@ -42,8 +42,8 @@ Output:
 
 | File | Bytes | Notes |
 | --- | ---: | --- |
-| `dist/extension/content.js` | 626,858 | Includes ~157 KB locales and ~109 KB password-rule data that `InterfacePrototype` imports unconditionally |
-| `dist/extension/background.js` | 10,444 | No DuckDuckGo code (enforced by the audit) |
+| `dist/extension/content.js` | 627,165 | Includes ~157 KB locales and ~109 KB password-rule data that `InterfacePrototype` imports unconditionally |
+| `dist/extension/background.js` | 11,098 | No DuckDuckGo code (enforced by the audit) |
 | `dist/extension/popup.js` | 1,667 | |
 
 Two consecutive builds produced byte-identical output (SHA-256 of every file compared).

@@ -244,13 +244,24 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
  * element's own size, own opacity and visibility.
  */
 export function isFillable(element: HTMLInputElement | HTMLSelectElement): boolean {
+  return isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element);
+}
+
+function isEditable(element: HTMLInputElement | HTMLSelectElement): boolean {
   if (!element.isConnected || element.disabled) return false;
-  if (element instanceof HTMLInputElement && element.readOnly) return false;
-  if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
-    return false;
-  }
-  if (Number.parseFloat(getComputedStyle(element).opacity) <= 0.6) return false;
-  if (isClipped(element)) return false;
+  return !(element instanceof HTMLInputElement && element.readOnly);
+}
+
+// Not display:none, visibility:hidden, content-visibility hidden, or
+// transparent through the element or any ancestor (opacity 0), and not nearly
+// transparent itself (upstream's 0.6 threshold).
+function isRendered(element: Element): boolean {
+  const visible = element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+  return visible && Number.parseFloat(getComputedStyle(element).opacity) > 0.6;
+}
+
+// At least 8x8 CSS pixels and inside the document's scrollable area.
+function isOnPage(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   if (rect.width < 8 || rect.height < 8) return false;
   const left = rect.left + window.scrollX;
