@@ -1,0 +1,20 @@
+# Supply-chain settings for the browser extension. See browser/docs/autofill-spike.md.
+
+# Never run dependency lifecycle scripts. esbuild works through its
+# platform-specific optional package and does not need its postinstall check.
+ignoreScripts: true
+strictDepBuilds: true
+allowBuilds:
+  esbuild: false
+
+# Registry packages must be at least 7 days old (upstream DuckDuckGo uses the same policy).
+minimumReleaseAge: 10080
+
+# Only direct dependencies may come from Git; both are pinned to full commit hashes.
+blockExoticSubdeps: true
+
+# Transitive runtime code bundled from @duckduckgo/content-scope-scripts,
+# pinned to the versions in upstream DuckDuckGo Autofill's lockfile.
+overrides:
+  immutable-json-patch: 6.0.2
+  urlpattern-polyfill: 10.1.0

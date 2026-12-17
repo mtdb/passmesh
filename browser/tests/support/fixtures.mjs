@@ -1,0 +1,98 @@
+// Playwright fixtures: a fresh, disposable Chromium profile per test with the
+// unpacked extension loaded, and the HTTPS fixture server.
+import { test as base, chromium, expect } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startServer } from './server.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const ALPHA = 'https://alpha.localhost:8443';
+export const BETA = 'https://beta.localhost:8443';
+export const EVIL = 'https://evil.localhost:8443';
+export const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
+
+export const test = base.extend({
+  variant: ['extension', { option: true }],
+  server: [
+    async ({}, use) => {
+      const server = await startServer();
+      await use(server);
+      await server.close();
+    },
+    { scope: 'worker' },
+  ],
+  context: async ({ server, variant }, use) => {
+    const extension = join(root, 'dist', variant);
+    const profile = await mkdtemp(join(tmpdir(), 'passmesh-spike-profile-'));
+    const context = await chromium.launchPersistentContext(profile, {
+      executablePath: process.env.PASSMESH_CHROMIUM ?? '/usr/bin/chromium',
+      headless: true,
+      args: [
+        `--disable-extensions-except=${extension}`,
+        `--load-extension=${extension}`,
+        `--ignore-certificate-errors-spki-list=${server.spki}`,
+      ],
+    });
+    context.errors = [];
+    context.on('weberror', (error) => context.errors.push(String(error.error())));
+    context.on('console', (message) => {
+      if (message.type() === 'error') context.errors.push(message.text());
+    });
+    await use(context);
+    await context.close();
+    await rm(profile, { recursive: true, force: true });
+  },
+  worker: async ({ context }, use) => {
+    let [worker] = context.serviceWorkers();
+    worker ??= await context.waitForEvent('serviceworker');
+    worker.on('console', (message) => {
+      if (message.type() === 'error') context.errors.push(`worker: ${message.text()}`);
+    });
+    await use(worker);
+  },
+  extensionId: async ({ worker }, use) => {
+    await use(new URL(worker.url()).host);
+  },
+});
+export { expect };
+
+/** Waits until upstream has decorated the field, i.e. classified it and found data available. */
+export async function decorated(locator) {
+  await expect(locator).toHaveAttribute('data-ddg-autofill', 'true');
+}
+
+/** A trusted click on the right-hand icon area of a field, where upstream draws its icon. */
+export async function clickIndicator(locator) {
+  const box = await locator.boundingBox();
+  const paddingRight = await locator.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingRight) || 0);
+  await locator.click({ position: { x: box.width - paddingRight - 12, y: box.height / 2 } });
+}
+
+/** Opens the trusted popup as an extension page. */
+export async function openPopup(context, extensionId) {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  return popup;
+}
+
+export async function pendingView(popup) {
+  return popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:get-pending' }));
+}
+
+/** Selects an entry in the trusted popup and returns the fill result text. */
+export async function choose(popup, label) {
+  await popup.getByRole('button', { name: label }).click();
+  const result = popup.locator('.result');
+  await expect(result).toHaveCount(1);
+  return result.textContent();
+}
+
+export async function stats(worker) {
+  return worker.evaluate(() => globalThis.__passmeshSpike);
+}
+
+export async function waitForRequest(worker, count = 1) {
+  await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBe(count);
+}

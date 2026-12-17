@@ -1,0 +1,26 @@
+{
+  "name": "passmesh-browser",
+  "private": true,
+  "version": "0.0.0",
+  "description": "passmesh browser extension (M0 feasibility spike, synthetic data only)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "audit:bundle": "node scripts/audit-bundle.mjs",
+    "test:e2e": "playwright test",
+    "check": "pnpm run typecheck && pnpm run build && pnpm run audit:bundle && pnpm run test:e2e",
+    "demo": "node tests/support/demo.mjs"
+  },
+  "devDependencies": {
+    "@duckduckgo/autofill": "github:duckduckgo/duckduckgo-autofill#998455fc57fc2881c6d87545e4cfd6fa980bceeb",
+    "@duckduckgo/content-scope-scripts": "github:duckduckgo/content-scope-scripts#4b7100465e1d738d472eac0a866cfd2c8c02ea35",
+    "@playwright/test": "1.65.2",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

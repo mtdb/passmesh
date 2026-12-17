@@ -2,6 +2,8 @@
 
 **Status:** direction agreed, not fully designed. Later; the [Linux CLI](linux-cli.md) and [Android app](android.md) are being developed in parallel.
 
+A feasibility spike tested DuckDuckGo Autofill as an alternative starting point to Browserpass, with synthetic data only. See [the spike results](../browser/docs/autofill-spike.md). This document still describes the agreed direction until the owner approves a change.
+
 ## Goal
 
 Adapt an existing extension so it browses entry names and fills logins from a passmesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.

@@ -1,0 +1,34 @@
+// TEST-ONLY harness background: adds a synthetic card and records capture events.
+import { CARD_FIELDS, LOGIN_FIELDS } from '../shared/messages.js';
+import { startBroker } from '../background/broker.js';
+import { ALPHA, FakeProvider, LOGIN_ENTRIES, type FakeEntry } from '../background/fake-provider.js';
+
+const CARD: FakeEntry = {
+  id: 'alpha-card',
+  label: 'spike/alpha-card',
+  origins: [ALPHA],
+  // A publicly documented test card number; never a real card.
+  values: {
+    cardName: 'Synthetic Holder',
+    cardNumber: '4111111111111111',
+    expirationMonth: '07',
+    expirationYear: '2031',
+    cardSecurityCode: '123',
+  },
+};
+
+type Capture = { origin: string | undefined; trigger: string; shape: unknown };
+const captures: Capture[] = [];
+
+const stats = startBroker({
+  provider: new FakeProvider([...LOGIN_ENTRIES, CARD]),
+  fields: [...LOGIN_FIELDS, ...CARD_FIELDS],
+  extra: (message, sender) => {
+    const m = message as { type?: unknown; trigger?: unknown; shape?: unknown };
+    if (m.type !== 'harness:store-form-data' || sender.id !== chrome.runtime.id) return undefined;
+    captures.push({ origin: sender.origin, trigger: String(m.trigger), shape: m.shape });
+    return Promise.resolve(true);
+  },
+});
+(globalThis as { __passmeshSpike?: unknown }).__passmeshSpike = stats;
+(globalThis as { __passmeshHarness?: unknown }).__passmeshHarness = { captures };

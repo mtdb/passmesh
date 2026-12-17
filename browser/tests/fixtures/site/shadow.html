@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shadow DOM sign-in</title>
+<link rel="stylesheet" href="/common.css"><script src="/common.js"></script></head>
+<body>
+<h1>Shadow DOM sign-in</h1>
+<login-box></login-box>
+<template id="tpl">
+  <link rel="stylesheet" href="/common.css">
+<form id="login" action="/signed-in" method="post">
+  <label>Email <input id="username" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Sign in</button>
+</form>
+</template>
+<script>
+customElements.define('login-box', class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'open' });
+    root.append(document.getElementById('tpl').content.cloneNode(true));
+  }
+});
+</script>
+</body></html>

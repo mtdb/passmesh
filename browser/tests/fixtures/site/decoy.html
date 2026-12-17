@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign in with decoy</title>
+<link rel="stylesheet" href="/common.css"><script src="/common.js"></script></head>
+<body>
+<h1>Sign in with decoy</h1>
+<form id="login" action="/signed-in" method="post">
+  <label>Email <input id="username" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Sign in</button>
+</form>
+<script>
+// ?kind= adds one hidden password decoy inside the login form.
+const styles = {
+  display: 'display:none',
+  visibility: 'visibility:hidden',
+  offscreen: 'position:absolute;left:-10000px;top:0',
+  tiny: 'width:1px;height:1px;padding:0;border:0',
+  transparent: 'opacity:0',
+  'transparent-parent': '',
+  clipped: 'position:absolute;clip-path:inset(50%)',
+  behind: 'position:absolute;left:24px;top:24px;z-index:-1',
+};
+const kind = new URLSearchParams(location.search).get('kind');
+const decoy = document.createElement('input');
+decoy.type = 'password';
+decoy.id = 'decoy';
+decoy.name = 'decoy-password';
+decoy.autocomplete = 'current-password';
+decoy.setAttribute('style', styles[kind] ?? '');
+let node = decoy;
+if (kind === 'transparent-parent') {
+  node = document.createElement('div');
+  node.style.opacity = '0';
+  node.append(decoy);
+}
+document.getElementById('login').prepend(node);
+</script>
+</body></html>

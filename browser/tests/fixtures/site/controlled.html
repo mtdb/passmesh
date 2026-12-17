@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Controlled sign-in</title>
+<link rel="stylesheet" href="/common.css"><script src="/common.js"></script></head>
+<body>
+<h1>Controlled sign-in</h1>
+<form id="login" action="/signed-in" method="post">
+  <label>Email <input id="username" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Sign in</button>
+</form>
+<p>State: <output id="state-username"></output> / <output id="state-password"></output></p>
+<script>
+// Emulates React's controlled inputs: the page keeps state in JS and ignores
+// "input" events whose value it already set through the value property (the
+// value tracker). A filler that sets values from the page's own JS world would
+// be ignored; one that bypasses the instance property is seen.
+const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+for (const input of document.querySelectorAll('#login input')) {
+  let tracked = '';
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get() { return native.get.call(this); },
+    set(value) { tracked = String(value); native.set.call(this, value); },
+  });
+  input.addEventListener('input', () => {
+    const actual = native.get.call(input);
+    if (actual === tracked) return;
+    tracked = actual;
+    input.value = actual; // re-render from state
+    document.getElementById('state-' + input.id).value = actual;
+  });
+}
+</script>
+</body></html>

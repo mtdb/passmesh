@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dynamic sign-in</title>
+<link rel="stylesheet" href="/common.css"><script src="/common.js"></script></head>
+<body>
+<h1>Dynamic sign-in</h1>
+<button id="open" type="button">Open sign-in</button>
+<div id="modal-root"></div>
+<script>
+document.getElementById('open').addEventListener('click', () => setTimeout(() => {
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.innerHTML = `
+<form id="login" action="/signed-in" method="post">
+  <label>Email <input id="username" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Sign in</button>
+</form>
+`;
+  document.getElementById('modal-root').append(dialog);
+}, 300));
+</script>
+</body></html>
