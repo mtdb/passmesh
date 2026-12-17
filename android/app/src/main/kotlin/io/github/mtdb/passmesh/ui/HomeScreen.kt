@@ -85,69 +85,102 @@ fun HomeScreen() {
 
     HomeLifecycle(home)
 
-    val catalogShown = home.showsCatalog
-    Scaffold(
-        topBar = {
-            when {
-                catalogShown -> CatalogTopBar(home)
-                home.showsInspector -> {
-                    InspectorToolbar(
-                        entry = home.navigation.selected!!,
-                        rawVisible = home.storedText != null,
-                        storedText = home.storedText,
-                        busy = home.busy,
-                        revealed = home.revealed,
-                        biometricEnabled = home.biometricEnabled,
-                        onBack = {
-                            if (home.storedText != null) home.hideStored()
-                            else home.navigation.closeEntry()
-                        },
-                        onLock = home::lock,
-                        onAction = { inspectorUi.requestedAction = it },
-                        onHide = home::hide,
-                        onSetupBiometric = { inspectorUi.requestBiometricSetup = true },
-                        onDisableBiometric = home::disableBiometric,
-                    )
-                }
-            }
-        }
-    ) { padding ->
-        if (catalogShown || home.showsInspector) {
-            CatalogLayout(
-                home,
-                padding,
-                busyDescription,
-                unlockTitle,
-                enableBiometricTitle,
-                inspectorUi,
+    Scaffold(topBar = { HomeTopBar(home, inspectorUi) }) { padding ->
+        HomeScaffoldContent(
+            home,
+            context,
+            padding,
+            enrollmentScroll,
+            busyDescription,
+            unlockTitle,
+            enableBiometricTitle,
+            inspectorUi,
+        )
+    }
+}
+
+@Composable
+private fun HomeTopBar(home: HomeState, inspectorUi: InspectorUiState) {
+    when {
+        home.showsCatalog -> CatalogTopBar(home)
+        home.showsInspector -> {
+            InspectorToolbar(
+                entry = home.navigation.selected!!,
+                rawVisible = home.storedText != null,
+                storedText = home.storedText,
+                busy = home.busy,
+                revealed = home.revealed,
+                biometricEnabled = home.biometricEnabled,
+                onBack = {
+                    if (home.storedText != null) home.hideStored() else home.navigation.closeEntry()
+                },
+                onLock = home::lock,
+                onAction = { inspectorUi.requestedAction = it },
+                onHide = home::hide,
+                onSetupBiometric = { inspectorUi.requestBiometricSetup = true },
+                onDisableBiometric = home::disableBiometric,
             )
-            return@Scaffold
         }
-        Column(
-            Modifier.fillMaxSize()
-                .padding(padding)
-                .then(
-                    if (home.device != null && home.index == null && !home.joined) {
-                        Modifier.verticalScroll(enrollmentScroll)
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            PassmeshName(MaterialTheme.typography.headlineMedium)
-            HomeMessage(home)
-            HomeRoute(
-                home,
-                context,
-                busyDescription,
-                unlockTitle,
-                enableBiometricTitle,
-                inspectorUi,
-            )
-            ReenrollDialog(home)
-        }
+    }
+}
+
+@Composable
+private fun HomeScaffoldContent(
+    home: HomeState,
+    context: Context,
+    padding: PaddingValues,
+    enrollmentScroll: androidx.compose.foundation.ScrollState,
+    busyDescription: String,
+    unlockTitle: String,
+    enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
+) {
+    if (home.showsCatalog || home.showsInspector) {
+        CatalogLayout(
+            home,
+            padding,
+            busyDescription,
+            unlockTitle,
+            enableBiometricTitle,
+            inspectorUi,
+        )
+    } else {
+        HomeOnboardingLayout(
+            home,
+            context,
+            padding,
+            enrollmentScroll,
+            busyDescription,
+            unlockTitle,
+            enableBiometricTitle,
+            inspectorUi,
+        )
+    }
+}
+
+@Composable
+private fun HomeOnboardingLayout(
+    home: HomeState,
+    context: Context,
+    padding: PaddingValues,
+    enrollmentScroll: androidx.compose.foundation.ScrollState,
+    busyDescription: String,
+    unlockTitle: String,
+    enableBiometricTitle: String,
+    inspectorUi: InspectorUiState,
+) {
+    val scrollForm = home.device != null && home.index == null && !home.joined
+    Column(
+        Modifier.fillMaxSize()
+            .padding(padding)
+            .then(if (scrollForm) Modifier.verticalScroll(enrollmentScroll) else Modifier)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PassmeshName(MaterialTheme.typography.headlineMedium)
+        HomeMessage(home)
+        HomeRoute(home, context, busyDescription, unlockTitle, enableBiometricTitle, inspectorUi)
+        ReenrollDialog(home)
     }
 }
 
@@ -1023,7 +1056,6 @@ private fun InspectorToolbar(
     onDisableBiometric: () -> Unit,
 ) {
     val context = LocalContext.current
-    var menuExpanded by remember { mutableStateOf(false) }
     TopAppBar(
         title = {
             Text(
@@ -1059,65 +1091,80 @@ private fun InspectorToolbar(
                     contentDescription = stringResource(R.string.lock),
                 )
             }
-            Box {
-                IconButton(onClick = { menuExpanded = true }, enabled = !busy) {
-                    Icon(
-                        painterResource(R.drawable.ic_more_vert),
-                        contentDescription = stringResource(R.string.more_options),
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (rawVisible) R.string.hide else R.string.show_as_stored
-                                )
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            if (rawVisible) onBack() else onAction(SecretAction.ShowStored)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.copy_entry_path)) },
-                        onClick = {
-                            menuExpanded = false
-                            context
-                                .getSystemService(android.content.ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText(null, entry.path))
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.hide_all_fields)) },
-                        enabled = revealed.isNotEmpty(),
-                        onClick = {
-                            menuExpanded = false
-                            revealed.keys.toList().forEach(onHide)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (biometricEnabled) R.string.disable_biometric
-                                    else R.string.enable_biometric
-                                )
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            if (biometricEnabled) onDisableBiometric() else onSetupBiometric()
-                        },
-                    )
-                }
-            }
+            InspectorOverflowMenu(
+                entry = entry,
+                busy = busy,
+                revealed = revealed,
+                rawVisible = rawVisible,
+                biometricEnabled = biometricEnabled,
+                onBack = onBack,
+                onAction = onAction,
+                onHide = onHide,
+                onSetupBiometric = onSetupBiometric,
+                onDisableBiometric = onDisableBiometric,
+            )
         },
     )
+}
+
+@Composable
+private fun InspectorOverflowMenu(
+    entry: CatalogEntry,
+    busy: Boolean,
+    revealed: Map<String, VerifiedField>,
+    rawVisible: Boolean,
+    biometricEnabled: Boolean,
+    onBack: () -> Unit,
+    onAction: (SecretAction) -> Unit,
+    onHide: (String) -> Unit,
+    onSetupBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
+) {
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = !busy) {
+            Icon(
+                painterResource(R.drawable.ic_more_vert),
+                contentDescription = stringResource(R.string.more_options),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            InspectorMenuItem(if (rawVisible) R.string.hide else R.string.show_as_stored) {
+                expanded = false
+                if (rawVisible) onBack() else onAction(SecretAction.ShowStored)
+            }
+            InspectorMenuItem(R.string.copy_entry_path) {
+                expanded = false
+                copyEntryPath(context, entry.path)
+            }
+            InspectorMenuItem(R.string.hide_all_fields, enabled = revealed.isNotEmpty()) {
+                expanded = false
+                revealed.keys.toList().forEach(onHide)
+            }
+            InspectorMenuItem(
+                if (biometricEnabled) R.string.disable_biometric else R.string.enable_biometric
+            ) {
+                expanded = false
+                if (biometricEnabled) onDisableBiometric() else onSetupBiometric()
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspectorMenuItem(label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+private fun copyEntryPath(context: Context, path: String) {
+    context
+        .getSystemService(android.content.ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText(null, path))
 }
 
 private fun copyStoredText(context: Context, value: String) {
