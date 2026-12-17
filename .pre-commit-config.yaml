@@ -30,10 +30,3 @@ repos:
         language: system
         pass_filenames: false
         stages: [pre-commit]
-      - id: quality-full
-        name: quality gate (full)
-        entry: ./scripts/quality.sh --full
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]

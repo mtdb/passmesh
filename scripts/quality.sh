@@ -24,7 +24,8 @@ Usage: scripts/quality.sh [--fast|--full] [--base REF]
            informational change-risk score.
 
 Environment:
-  BASE     Base revision for --full (default: main).
+  BASE     Base revision for --full (default: main). The installed pre-push
+           hook supplies the actual advertised remote tip explicitly.
 EOF
 }
 
@@ -152,7 +153,7 @@ run_json() {
 
 printf 'quality: mode=%s\n' "$MODE"
 
-run_text score-tests python3 -B -m unittest discover -s scripts -p test_health_scores.py
+run_text script-tests python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
 check_gofmt() {
   local files

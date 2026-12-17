@@ -19,7 +19,9 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 - Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
 - The full gate checks RepoWise's structure-only scores for changed Go files against the base: new files must score at least 9.00. Existing files may fall by at most 0.25, and files that scored at least 9.00 on the base must stay at or above 9.00. Review and fix larger regressions before finishing; report any blockers.
 - Use only the deterministic RepoWise checks as quality gates, never its model-backed commands.
-- In a new clone, run `repowise init --yes --no-prose --no-editor-setup` and `uvx pre-commit install`.
+- In a new clone, run `repowise init --yes --no-prose --no-editor-setup` and `./scripts/install-hooks.sh`. Run the latter again after changes to `scripts/pre-push-quality.py`.
+- The pre-push gate consumes Git's actual advertised remote tip, not local `main` or a potentially stale remote-tracking ref. It requires exactly one existing branch update, checked out at HEAD and fast-forwarding from a locally available remote tip. It rejects new branches, deletions, tags, multiple updates and missing or diverged history rather than silently weakening checks. Fetch and reconcile missing history before retrying. Establishing a new remote branch or deleting a ref requires a separately reviewed administrative process; this hook does not support either operation.
+- The raw-input hook is installed as pre-commit's `pre-push.legacy`, so pre-commit still runs its own pre-push hooks. The installer refuses to overwrite an unrelated hook. A plain `uvx pre-commit install` alone does not install the raw-input gate.
 
 ## Architecture
 
