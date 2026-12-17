@@ -174,24 +174,25 @@ internal fun CatalogSearchBar(
 }
 
 /**
- * The path to [folder]: a home icon for the top of the catalog, then each ancestor, which opens
- * that folder directly. The current folder is the last segment and is not clickable. The row
- * scrolls sideways for deep paths and keeps the current folder in view.
+ * The path to [path], the current folder or the open entry: a home icon for the top of the catalog,
+ * then each ancestor folder, which opens that folder directly. The current folder or entry is the
+ * last segment and is not clickable. The folder view and the entry inspector share this row, so
+ * both look the same. It scrolls sideways for deep paths and keeps the last segment in view.
  */
 @Composable
 internal fun CatalogBreadcrumbs(
-    folder: String,
+    path: String,
     onFolder: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
-    LaunchedEffect(folder, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     Row(
         modifier.fillMaxWidth().horizontalScroll(scroll),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TooltipIconButton(R.drawable.ic_home, R.string.catalog_top, { onFolder("") })
-        val ancestors = folderAncestors(folder)
+        val ancestors = folderAncestors(path)
         ancestors.forEachIndexed { position, path ->
             Icon(
                 painterResource(R.drawable.ic_chevron_right),

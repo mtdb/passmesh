@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -233,7 +232,9 @@ private fun CatalogLayout(
         if (home.navigation.selected == null || home.navigation.showStatus) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { HomeMessage(home) }
         }
-        if (home.navigation.selected != null && !home.navigation.showStatus) {
+        if (home.showsInspector) {
+            // The inspector is shown outside CatalogRoutes, so it needs the same back handler.
+            NavigationBackHandler(home.navigation)
             EntryRoute(home, unlockTitle, enableBiometricTitle, inspectorUi, Modifier.weight(1f))
         } else if (home.busy) {
             BusyIndicator(busyDescription, Modifier.padding(16.dp))
@@ -295,12 +296,18 @@ private fun CatalogRoutes(
     inspectorUi: InspectorUiState,
 ) {
     val navigation = home.navigation
-    BackHandler(enabled = navigation.canGoBack, onBack = navigation::back)
+    NavigationBackHandler(navigation)
     when {
         navigation.showStatus -> StatusRoute(home)
         navigation.selected == null -> CatalogRoute(home)
         else -> EntryRoute(home, unlockTitle, enableBiometricTitle, inspectorUi)
     }
+}
+
+/** Lets the system back button retrace [navigation]; see [HomeNavigation.back]. */
+@Composable
+private fun NavigationBackHandler(navigation: HomeNavigation) {
+    BackHandler(enabled = navigation.canGoBack, onBack = navigation::back)
 }
 
 @Composable
@@ -1174,56 +1181,6 @@ private fun copyStoredText(context: Context, value: String) {
 }
 
 @Composable
-private fun EntryBreadcrumbs(path: String, onFolder: (String) -> Unit) {
-    val scroll = rememberScrollState()
-    val paths = path.split('/')
-    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(scroll),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = { onFolder("") }, modifier = Modifier.size(48.dp)) {
-            Icon(
-                painterResource(R.drawable.ic_home),
-                contentDescription = stringResource(R.string.catalog_top),
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        paths.forEachIndexed { index, segment ->
-            Icon(
-                painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (index == paths.lastIndex) {
-                Text(
-                    segment,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            } else {
-                Text(
-                    segment,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp)
-                            .clickable(role = Role.Button) {
-                                onFolder(paths.take(index + 1).joinToString("/"))
-                            }
-                            .padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun EntryInspectorBody(
     modifier: Modifier = Modifier,
     entry: CatalogEntry,
@@ -1244,7 +1201,9 @@ private fun EntryInspectorBody(
     onError: @Composable () -> Unit,
 ) {
     LazyColumn(modifier = modifier.fillMaxSize()) {
-        item(key = "breadcrumbs") { EntryBreadcrumbs(entry.path, onFolder) }
+        item(key = "breadcrumbs") {
+            CatalogBreadcrumbs(entry.path, onFolder, Modifier.padding(horizontal = 4.dp))
+        }
         item(key = "field-count") {
             Text(
                 pluralStringResource(
