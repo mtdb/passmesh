@@ -126,15 +126,15 @@ internal class HomeState(
     var storedText by mutableStateOf<String?>(null)
         private set
 
-    /** The action waiting for the unlock dialog. */
-    var pendingUnlock by mutableStateOf<SecretAction?>(null)
-        private set
+    /** The action waiting for an SK unlock. */
+    val unlockFlow = UnlockFlow()
 
     var showBiometricSetup by mutableStateOf(false)
     var showReenrollConfirmation by mutableStateOf(false)
     val navigation = HomeNavigation(onLeaveEntry = ::lock)
     val session = SessionDeadline { SystemClock.elapsedRealtime() }
     private val operationEpoch = OperationEpoch()
+    private var cancelBiometricPrompt: (() -> Unit)? = null
 
     val route: HomeRoute
         get() = homeRoute(ready, device != null, joined, index != null, navigation)
@@ -369,12 +369,12 @@ internal class HomeState(
     fun lock() {
         val oldKey = unlocked
         operationEpoch.invalidate()
+        clearUnlock()
         unlocked = null
         session.lock()
         revealed.values.forEach(VerifiedField::forget)
         revealed = emptyMap()
         storedText = null
-        pendingUnlock = null
         if (oldKey != null) stateWorker.execute { oldKey.wipe() }
     }
 
@@ -383,7 +383,7 @@ internal class HomeState(
         val key = unlocked
         if (key == null || !session.isValid()) {
             if (key != null) lock()
-            pendingUnlock = action
+            unlockFlow.start(action, biometricEnabled)
             return
         }
         if (action is SecretAction.Copy) {
@@ -415,19 +415,24 @@ internal class HomeState(
         }
     }
 
-    fun cancelUnlock() {
-        pendingUnlock = null
+    fun cancelUnlock() = clearUnlock()
+
+    private fun clearUnlock() {
+        val request = unlockFlow.clear()
+        val cancel = cancelBiometricPrompt
+        cancelBiometricPrompt = null
+        cancel?.invoke()
+        if (request?.stage == UnlockStage.ACTIVE) busy = false
     }
 
     fun unlockWithPassphrase(passphrase: ByteArray) {
-        val action = pendingUnlock
-        if (action == null) {
+        val request = unlockFlow.takePassphrase()
+        if (request == null) {
             passphrase.fill(0)
             return
         }
-        pendingUnlock = null
         runUnlocked(
-            action,
+            request.action,
             operationEpoch.capture(),
             obtainKey = {
                 try {
@@ -439,30 +444,69 @@ internal class HomeState(
         )
     }
 
-    /** The unlock dialog stays open, with the passphrase as fallback, until the action succeeds. */
-    fun unlockWithBiometric(activity: Activity) {
-        val action = pendingUnlock ?: return
+    /** Lets the user explicitly return to biometrics from the passphrase fallback. */
+    fun retryBiometric() {
+        unlockFlow.retryBiometric()
+    }
+
+    /**
+     * Opens the system biometric prompt once for the request [requestId]. The UI calls this from a
+     * one-shot effect; a null [activity] or an unavailable prompt falls back to the passphrase.
+     */
+    fun startBiometricUnlock(requestId: Long, activity: Activity?) {
+        val request = unlockFlow.beginBiometric(requestId) ?: return
+        if (!biometricEnabled || activity == null) {
+            unlockFlow.fallBackToPassphrase(requestId)
+            return
+        }
         val token = operationEpoch.capture()
         begin()
         runWork({ biometricStore.prepareUnlock() }) { prepared ->
+            if (!unlockFlow.isActive(requestId)) return@runWork
             prepared
                 .onSuccess { cipher ->
-                    authenticateBiometric(
-                        activity,
-                        context.getString(R.string.unlock_title),
-                        cipher,
-                        onAuthenticated = { authenticated ->
-                            runUnlocked(action, token, { decryptBiometricCopy(authenticated) }) {
-                                if (it) pendingUnlock = null
+                    val cancel =
+                        authenticateBiometric(
+                            activity,
+                            context.getString(R.string.unlock_title),
+                            cipher,
+                        ) { outcome ->
+                            if (unlockFlow.isActive(requestId)) {
+                                cancelBiometricPrompt = null
+                                handleBiometricOutcome(requestId, token, outcome)
                             }
-                        },
-                        onFailure = { busy = false },
-                    )
+                        }
+                    if (unlockFlow.isActive(requestId)) cancelBiometricPrompt = cancel
                 }
                 .onFailure { error ->
                     busy = false
                     biometricFailed(error)
+                    unlockFlow.fallBackToPassphrase(requestId)
                 }
+        }
+    }
+
+    private fun handleBiometricOutcome(
+        requestId: Long,
+        token: Long,
+        outcome: BiometricOutcome,
+    ) {
+        when (outcome) {
+            is BiometricOutcome.Authenticated -> {
+                val request = unlockFlow.completeBiometric(requestId) ?: return
+                runUnlocked(
+                    request.action,
+                    token,
+                    { decryptBiometricCopy(outcome.cipher) },
+                )
+            }
+            BiometricOutcome.UsePassphrase,
+            BiometricOutcome.Unavailable -> {
+                if (unlockFlow.fallBackToPassphrase(requestId)) busy = false
+            }
+            BiometricOutcome.Cancelled -> {
+                if (unlockFlow.cancelBiometric(requestId)) busy = false
+            }
         }
     }
 
@@ -477,14 +521,12 @@ internal class HomeState(
 
     /**
      * Runs [action] on the open entry with the key from [obtainKey] on the worker. The key is kept
-     * for the retention time, or wiped at once when it is `0`. [done] learns whether the result was
-     * shown.
+     * for the retention time, or wiped at once when it is `0`.
      */
     private fun runUnlocked(
         action: SecretAction,
         token: Long,
         obtainKey: () -> UnlockedKey,
-        done: (Boolean) -> Unit = {},
     ) {
         val target = device
         val path = navigation.selected?.path
@@ -505,27 +547,22 @@ internal class HomeState(
             path?.let { checkDownloaded(it, again = true) }
             outcome
                 .onSuccess { completed ->
-                    val shown =
-                        deliverIfCurrent(
-                            operationEpoch,
-                            token,
-                            { path != null && navigation.selected?.path == path },
-                            completed,
-                            deliver = {
-                                adoptKey(it.key)
-                                showActionResult(it.result)
-                            },
-                            discard = {
-                                it.key?.wipe()
-                                forgetActionResult(it.result)
-                            },
-                        )
-                    done(shown)
+                    deliverIfCurrent(
+                        operationEpoch,
+                        token,
+                        { path != null && navigation.selected?.path == path },
+                        completed,
+                        deliver = {
+                            adoptKey(it.key)
+                            showActionResult(it.result)
+                        },
+                        discard = {
+                            it.key?.wipe()
+                            forgetActionResult(it.result)
+                        },
+                    )
                 }
-                .onFailure {
-                    showError(it)
-                    done(false)
-                }
+                .onFailure(::showError)
         }
     }
 
@@ -599,12 +636,14 @@ internal class HomeState(
                         activity,
                         context.getString(R.string.enable_biometric),
                         cipher,
-                        onAuthenticated = { saveBiometricCopy(it, serialized) },
-                        onFailure = {
+                    ) { outcome ->
+                        if (outcome is BiometricOutcome.Authenticated) {
+                            saveBiometricCopy(outcome.cipher, serialized)
+                        } else {
                             serialized.fill(0)
                             abandonBiometricSetup(null)
-                        },
-                    )
+                        }
+                    }
                 }
                 .onFailure(::abandonBiometricSetup)
         }

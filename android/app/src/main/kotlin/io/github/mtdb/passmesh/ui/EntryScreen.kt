@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.VerifiedField
@@ -171,15 +173,21 @@ internal fun EntryRoute(home: HomeState) {
 @Composable
 private fun EntryDialogs(home: HomeState) {
     val activity = LocalActivity.current
-    if (home.pendingUnlock != null) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val request = home.unlockFlow.current
+    if (request?.stage == UnlockStage.BIOMETRIC) {
+        LaunchedEffect(request.id, request.stage) {
+            val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            home.startBiometricUnlock(request.id, activity.takeIf { resumed })
+        }
+    }
+    if (request?.stage == UnlockStage.PASSPHRASE) {
         UnlockDialog(
             busy = home.busy,
             zeroRetention = home.retentionMillis == 0L,
             onUnlock = home::unlockWithPassphrase,
             onBiometricUnlock =
-                activity
-                    ?.takeIf { home.biometricEnabled }
-                    ?.let { { home.unlockWithBiometric(it) } },
+                activity?.takeIf { home.biometricEnabled }?.let { { home.retryBiometric() } },
             onDismiss = home::cancelUnlock,
         )
     }
@@ -395,7 +403,7 @@ private fun EntryValue(value: VerifiedField, nowSeconds: Long) {
     }
 }
 
-/** Asks for the SK passphrase, or a biometric when [onBiometricUnlock] is given. */
+/** Asks for the SK passphrase, with biometrics only as an explicit retry when available. */
 @Composable
 private fun UnlockDialog(
     busy: Boolean,

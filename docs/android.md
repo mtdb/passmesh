@@ -66,7 +66,7 @@ The master private key is never imported into the Android app. Device enrollment
 - does not accept the screen lock PIN, so knowing the PIN is not enough to open secrets;
 - is invalidated when biometrics are added (`setInvalidatedByBiometricEnrollment(true)`) and requires an unlocked device.
 
-The passphrase is never stored. It remains the fallback: the prompt always offers it. If the Keystore key is invalidated, the app deletes the copy, asks for the passphrase and offers to enable biometric unlock again. Disabling biometric unlock deletes the key and the copy. A successful biometric unlock gives the same access as the passphrase.
+The passphrase is never stored. It remains the fallback. When biometric unlock is enabled and an action needs SK, the system biometric prompt opens immediately, with no preliminary method-choice dialog. Its *Use passphrase* action opens the passphrase dialog, which also offers biometrics as an explicit retry; the prompt opens automatically at most once per unlock request. Cancelling the system prompt cancels the requested action. Locking SK, leaving the entry or backgrounding the app cancels an active prompt and discards its result. If biometrics are temporarily unavailable, the app falls back to the passphrase. If the Keystore key is invalidated, the app deletes the copy, asks for the passphrase and offers to enable biometric unlock again. Disabling biometric unlock deletes the key and the copy. A successful biometric unlock gives the same access as the passphrase.
 
 **Storage.** Keys, the pinned fingerprint, host keys, the highest accepted generation and catalog hash, and the Git cache are kept in `noBackupFilesDir`, so Android does not evict them. The app turns off Auto Backup and device transfer (`allowBackup="false"` and `dataExtractionRules` that exclude everything): a restored backup could bring back an older saved generation, and it would copy keys off the device.
 
@@ -134,7 +134,7 @@ For manual tests, `make android-emulator` creates an Android 13 emulator without
 | A6 | Opening one entry does not download the others. |
 | A7 | Enrollment against the CLI master and a local SSH server works from the copied command and the join code. A wrong fingerprint, another master's join code or a changed host key is rejected. |
 | A8 | SK is cleared after its timeout, on manual lock and when the device locks, and never kept when the timeout is `0`. |
-| A9 | Biometric unlock needs a strong biometric for each use; after adding a fingerprint the passphrase is asked and biometric unlock can be enabled again. |
+| A9 | Biometric unlock needs a strong biometric for each use; when enabled, the system prompt opens without a preliminary choice dialog and offers the passphrase as fallback; after adding a fingerprint the passphrase is asked and biometric unlock can be enabled again. |
 | A10 | No secret or entry name appears in logs, backups, screenshots or the recent apps screen. |
 | A11 | Listing and search over 1,000 entries respond within 100 ms on a mid-range device. |
 | A12 | The app works on a device or emulator without Google Play Services, with TalkBack, large text and both themes. |

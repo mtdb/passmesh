@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.mtdb.passmesh.R
+import io.github.mtdb.passmesh.ui.BiometricOutcome
 import io.github.mtdb.passmesh.ui.MainActivity
 import io.github.mtdb.passmesh.ui.authenticateBiometric
 import java.util.UUID
@@ -55,21 +56,18 @@ class BiometricEnrollmentInvalidationTest {
                     activity,
                     activity.getString(R.string.enable_biometric),
                     setupCipher,
-                    onAuthenticated = { authenticatedCipher ->
+                ) { outcome ->
+                    if (outcome is BiometricOutcome.Authenticated) {
                         copySaved.set(
                             runCatching {
-                                store.saveAfterAuthentication(authenticatedCipher, serializedKey)
+                                store.saveAfterAuthentication(outcome.cipher, serializedKey)
                             }
                                 .isSuccess
                         )
-                        serializedKey.fill(0)
-                        setupFinished.countDown()
-                    },
-                    onFailure = {
-                        serializedKey.fill(0)
-                        setupFinished.countDown()
-                    },
-                )
+                    }
+                    serializedKey.fill(0)
+                    setupFinished.countDown()
+                }
             }
             assertTrue(
                 "Initial biometric setup did not finish",

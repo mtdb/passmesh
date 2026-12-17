@@ -12,6 +12,8 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -54,17 +56,17 @@ class BiometricPromptTest {
                     activity,
                     activity.getString(R.string.enable_biometric),
                     cipher,
-                    onAuthenticated = { authenticatedCipher ->
+                ) { outcome ->
+                    if (outcome is BiometricOutcome.Authenticated) {
                         authorizedCipherWorked.set(
                             runCatching {
-                                    authenticatedCipher.doFinal(byteArrayOf(1, 2, 3)).isNotEmpty()
+                                    outcome.cipher.doFinal(byteArrayOf(1, 2, 3)).isNotEmpty()
                                 }
                                 .getOrDefault(false)
                         )
-                        completed.countDown()
-                    },
-                    onFailure = { completed.countDown() },
-                )
+                    }
+                    completed.countDown()
+                }
             }
 
             assertTrue("Biometric prompt did not finish", completed.await(60, TimeUnit.SECONDS))
@@ -100,7 +102,7 @@ class BiometricPromptTest {
                 "passmesh.test.prompt-cancel.$id",
             )
         val completed = CountDownLatch(1)
-        val failed = AtomicBoolean(false)
+        val outcome = AtomicReference<BiometricOutcome?>()
         try {
             val cipher = store.prepareSetup()
             activity.runOnUiThread {
@@ -108,12 +110,10 @@ class BiometricPromptTest {
                     activity,
                     activity.getString(R.string.enable_biometric),
                     cipher,
-                    onAuthenticated = { completed.countDown() },
-                    onFailure = {
-                        failed.set(true)
-                        completed.countDown()
-                    },
-                )
+                ) {
+                    outcome.set(it)
+                    completed.countDown()
+                }
             }
 
             assertTrue(
@@ -121,7 +121,7 @@ class BiometricPromptTest {
                 clickPassphraseFallback(instrumentation),
             )
             assertTrue("Fallback did not complete", completed.await(10, TimeUnit.SECONDS))
-            assertTrue("Biometric cancellation did not request passphrase fallback", failed.get())
+            assertEquals(BiometricOutcome.UsePassphrase, outcome.get())
         } finally {
             store.delete()
             activity.finish()
