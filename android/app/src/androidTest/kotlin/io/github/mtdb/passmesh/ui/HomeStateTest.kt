@@ -47,6 +47,25 @@ class HomeStateTest {
         }
     }
 
+    @Test
+    fun aRejectedJoinCodeShowsAnErrorAndNoCandidate() {
+        val id = UUID.randomUUID().toString()
+        val root = context.noBackupFilesDir.resolve("home-state-test-$id")
+        check(root.mkdirs())
+        val home = HomeState(context, root, "passmesh.test.home.$id")
+        var candidates = 0
+        try {
+            instrumentation.runOnMainSync {
+                home.readJoinCode("passmesh-join:not-a-code") { candidates++ }
+            }
+            awaitIdle(home)
+            assertNotNull(home.message)
+            assertEquals(0, candidates)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun awaitIdle(home: HomeState) {
         repeat(600) {
             var busy = true

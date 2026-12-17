@@ -25,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
+import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.ReaderDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

@@ -1,7 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
-/** An immutable snapshot of names from one accepted catalog, never field values. */
-data class CatalogEntry(val path: String, val fields: List<String>)
+import io.github.mtdb.passmesh.core.CatalogEntry
 
 /** A folder and an entry can have the same path and are represented separately. */
 data class CatalogRow(val path: String, val isFolder: Boolean)
@@ -16,6 +15,7 @@ internal fun folderAncestors(folder: String): List<String> {
     return parts.indices.map { parts.take(it + 1).joinToString("/") }
 }
 
+/** An immutable snapshot of names from one accepted catalog, never field values. */
 class CatalogIndex(entries: List<CatalogEntry>) {
     private val entries = entries.map { CatalogEntry(it.path, it.fields.toList()) }
     private val entriesByPath = this.entries.associateBy { it.path }

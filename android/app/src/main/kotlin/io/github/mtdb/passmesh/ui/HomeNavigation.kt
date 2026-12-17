@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.mtdb.passmesh.core.CatalogEntry
 
 /**
  * Where the user is in the accepted catalog. The system back button retraces it one step at a time,
@@ -46,15 +47,20 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
         currentFolder = folder
     }
 
-    /** Shows the top of the catalog, leaving the status screen as it is. */
-    fun showCatalogRoot() {
-        currentFolder = ""
-        query = ""
-        selected = null
+    /**
+     * Shows a newly accepted catalog where the user was: the open folder or its nearest ancestor
+     * that still exists, and the same search. Entries are opened from the catalog, never while it
+     * is being replaced, so there is no entry to keep.
+     */
+    fun keepWithin(index: CatalogIndex) {
+        if (selected != null) closeEntry()
+        while (currentFolder.isNotEmpty() && index.children(currentFolder).isEmpty()) up()
     }
 
     fun reset() {
-        showCatalogRoot()
+        if (selected != null) closeEntry()
+        currentFolder = ""
+        query = ""
         showStatus = false
     }
 }

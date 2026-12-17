@@ -13,11 +13,8 @@ class DeviceFiles(private val root: File, private val alias: String = "passmesh.
 
     /** Removes incomplete work after a crash, without disturbing a committed device. */
     fun recover() {
-        if (pending.exists()) {
-            if (!directory.exists()) catalogKey(pending).delete()
-            check(pending.deleteRecursively())
-        }
         if (!directory.exists()) catalogKey(pending).delete()
+        check(!pending.exists() || pending.deleteRecursively())
     }
 
     fun exists(): Boolean = Reader.isEnrolled(directory.path)

@@ -2,6 +2,7 @@ package io.github.mtdb.passmesh.ui
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.mtdb.passmesh.core.CatalogEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test

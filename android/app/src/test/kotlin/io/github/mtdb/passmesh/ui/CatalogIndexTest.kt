@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
+import io.github.mtdb.passmesh.core.CatalogEntry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -36,7 +36,6 @@
     <string name="unlock_title">Unlock SK</string>
     <string name="unlock">Unlock</string>
     <string name="cancel">Cancel</string>
-    <string name="unlock_again">Unlock again to continue.</string>
     <string name="error_passphrase">That passphrase did not unlock the key.</string>
     <string name="error_refused">The server has not registered this device key yet.</string>
     <string name="error_not_approved">The master has not approved this device yet.</string>
@@ -114,6 +113,7 @@
     <string name="use_passphrase">Use passphrase</string>
     <string name="enable_biometric">Enable biometric unlock</string>
     <string name="disable_biometric">Disable biometric unlock</string>
+    <string name="biometric_invalidated">Biometric unlock was turned off because the device\'s biometrics changed. Unlock with the passphrase, then enable it again.</string>
     <string name="unlock_biometric">Unlock with biometric</string>
     <string name="zero_retention_action">The key is cleared when this action finishes. Unlock again for another reveal or copy.</string>
     <string name="move_repository">Move repository</string>

@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
+import io.github.mtdb.passmesh.core.CatalogEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,20 +92,47 @@ class HomeNavigationTest {
     }
 
     @Test
-    fun showingTheCatalogRootKeepsStatusAndResetClearsEverything() {
-        val navigation = HomeNavigation(onLeaveEntry = {})
+    fun aNewCatalogKeepsTheFolderAndSearchThatStillExist() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.currentFolder = "mail/work"
+        navigation.query = "work"
+
+        navigation.keepWithin(CatalogIndex(listOf(entry, CatalogEntry("mail/work/old", listOf()))))
+        assertEquals("mail/work", navigation.currentFolder)
+        assertEquals("work", navigation.query)
+
+        navigation.currentFolder = "mail/work/old"
+        navigation.keepWithin(CatalogIndex(listOf(CatalogEntry("mail/home", listOf("password")))))
+        assertEquals("mail", navigation.currentFolder)
+
+        navigation.keepWithin(CatalogIndex(listOf()))
+        assertEquals("", navigation.currentFolder)
+        assertEquals(0, locks)
+    }
+
+    @Test
+    fun aNewCatalogClosesAnOpenEntryAndLocks() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.selected = entry
+
+        navigation.keepWithin(CatalogIndex(listOf(entry)))
+        assertNull(navigation.selected)
+        assertEquals(1, locks)
+    }
+
+    @Test
+    fun resetClearsEverythingAndLocksAnOpenEntry() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
         navigation.currentFolder = "mail"
         navigation.query = "work"
         navigation.selected = entry
         navigation.showStatus = true
 
-        navigation.showCatalogRoot()
-        assertTrue(navigation.showStatus)
-        assertEquals("", navigation.currentFolder)
-        assertEquals("", navigation.query)
-        assertNull(navigation.selected)
-
         navigation.reset()
         assertFalse(navigation.canGoBack)
+        assertEquals(1, locks)
     }
 }

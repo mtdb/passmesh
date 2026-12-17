@@ -6,8 +6,11 @@ import io.github.mtdb.passmesh.go.mobile.JoinCode
 import io.github.mtdb.passmesh.go.mobile.Mobile
 import io.github.mtdb.passmesh.go.mobile.SecretKey
 
-/** Values copied from a verified catalog. */
-data class EntryListing(val path: String, val fields: List<String>)
+/** The names of one entry, copied from a verified catalog. It never holds field values. */
+data class CatalogEntry(val path: String, val fields: List<String>)
+
+/** The current code of an otp field and how long it stays valid. */
+data class OneTimeCode(val code: String, val secondsLeft: Long)
 
 data class DeviceStatus(
     val name: String,
@@ -136,14 +139,14 @@ class ReaderDevice internal constructor(private val native: Device) {
         }
     }
 
-    fun catalog(): List<EntryListing> = coreCall {
+    fun catalog(): List<CatalogEntry> = coreCall {
         val count = native.entryCount()
         require(count in 0..Int.MAX_VALUE.toLong())
         (0 until count.toInt()).map { i ->
             val entry = native.entry(i.toLong())
             val fields = entry.fieldCount()
             require(fields in 0..Int.MAX_VALUE.toLong())
-            EntryListing(entry.path, (0 until fields.toInt()).map { entry.fieldName(it.toLong()) })
+            CatalogEntry(entry.path, (0 until fields.toInt()).map { entry.fieldName(it.toLong()) })
         }
     }
 

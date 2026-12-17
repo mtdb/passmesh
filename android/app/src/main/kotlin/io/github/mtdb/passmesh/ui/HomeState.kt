@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,6 +25,7 @@ import io.github.mtdb.passmesh.keys.DeviceFiles
 import io.github.mtdb.passmesh.keys.SessionDeadline
 import java.io.File
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
 
 private val stateWorker = Executors.newSingleThreadExecutor()
 private val stateMainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +39,10 @@ internal val retentionOptions =
         15 * 60 * 1000L to R.string.retention_fifteen_minutes,
     )
 
+/**
+ * Runs [block] on the single worker thread, which serializes every call on the device and its keys,
+ * then delivers its result to [done] on the main thread.
+ */
 internal fun <T> runWork(block: () -> T, done: (Result<T>) -> Unit) {
     stateWorker.execute {
         val result = runCatching(block)
@@ -44,56 +50,18 @@ internal fun <T> runWork(block: () -> T, done: (Result<T>) -> Unit) {
     }
 }
 
-internal data class RepositoryMoveResult(val device: ReaderDevice, val error: Throwable?)
-
-internal sealed interface SecretAction {
-    data class Reveal(val field: String) : SecretAction
-
-    data class Copy(val field: String) : SecretAction
-
-    data object ShowStored : SecretAction
+/** Opens the accepted catalog with CK. Runs on the worker thread. */
+private fun ReaderDevice.openCatalog(ck: ByteArray): CatalogIndex {
+    open(ck)
+    return CatalogIndex(catalog())
 }
 
-internal sealed interface SecretActionResult {
-    data class FieldValue(val field: String, val value: VerifiedField) : SecretActionResult
-
-    data class CopyValue(val value: String, val invalidOtp: Boolean) : SecretActionResult
-
-    data class StoredValue(val bytes: ByteArray) : SecretActionResult
-}
-
-internal data class UnlockedAction(val key: UnlockedKey?, val result: SecretActionResult)
-
-internal fun performSecretAction(
-    device: ReaderDevice,
-    entryPath: String,
-    key: UnlockedKey,
-    action: SecretAction,
-): SecretActionResult =
-    when (action) {
-        is SecretAction.Reveal ->
-            SecretActionResult.FieldValue(action.field, device.field(entryPath, action.field, key))
-        is SecretAction.Copy -> {
-            val field = device.field(entryPath, action.field, key)
-            try {
-                val value = field.text(System.currentTimeMillis() / 1000)
-                SecretActionResult.CopyValue(value, field.isOtp && value.isEmpty())
-            } finally {
-                field.forget()
-            }
-        }
-        SecretAction.ShowStored -> SecretActionResult.StoredValue(device.storedText(entryPath, key))
-    }
-
-internal fun forgetActionResult(result: SecretActionResult) {
-    when (result) {
-        is SecretActionResult.FieldValue -> result.value.forget()
-        is SecretActionResult.StoredValue -> result.bytes.fill(0)
-        is SecretActionResult.CopyValue -> Unit
-    }
-}
-
-/** [root] and [aliasPrefix] name the device's files and Keystore keys; tests use their own. */
+/**
+ * The app's state. Its methods run on the main thread and hand native work to [runWork]; results
+ * are assigned back on the main thread.
+ *
+ * [root] and [aliasPrefix] name the device's files and Keystore keys; tests use their own.
+ */
 @Stable
 internal class HomeState(
     context: Context,
@@ -104,27 +72,69 @@ internal class HomeState(
     val files = DeviceFiles(root, "$aliasPrefix.catalog-key")
     val biometricStore =
         BiometricUnlockStore(File(files.directory, "sk.biometric"), "$aliasPrefix.sk-biometric")
-    val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var ready by mutableStateOf(false)
+        private set
 
     var busy by mutableStateOf(true)
+        private set
+
     var message by mutableStateOf<Int?>(null)
+        private set
+
     var device by mutableStateOf<ReaderDevice?>(null)
+        private set
+
     var accessGroup by mutableStateOf("")
+        private set
+
     var joined by mutableStateOf(false)
-    var biometricEnabled by mutableStateOf(false)
+        private set
+
     var request by mutableStateOf<String?>(null)
+        private set
+
     var requestCode by mutableStateOf<String?>(null)
+        private set
+
     var index by mutableStateOf<CatalogIndex?>(null)
-    val navigation = HomeNavigation(onLeaveEntry = ::lock)
-    var showReenrollConfirmation by mutableStateOf(false)
+        private set
+
     var retiredDeviceID by mutableStateOf<String?>(null)
+        private set
+
+    /** Changes when downloaded entries may have changed. */
     var cacheEpoch by mutableIntStateOf(0)
+        private set
+
     var retentionMillis by mutableLongStateOf(readRetention())
+        private set
+
+    var biometricEnabled by mutableStateOf(false)
+        private set
+
     var unlocked by mutableStateOf<UnlockedKey?>(null)
+        private set
+
+    var revealed by mutableStateOf<Map<String, VerifiedField>>(emptyMap())
+        private set
+
+    var storedText by mutableStateOf<String?>(null)
+        private set
+
+    /** The action waiting for the unlock dialog. */
+    var pendingUnlock by mutableStateOf<SecretAction?>(null)
+        private set
+
+    var showBiometricSetup by mutableStateOf(false)
+    var showReenrollConfirmation by mutableStateOf(false)
+    val navigation = HomeNavigation(onLeaveEntry = ::lock)
     val session = SessionDeadline { SystemClock.elapsedRealtime() }
     private val operationEpoch = OperationEpoch()
-    var revealed by mutableStateOf<Map<String, VerifiedField>>(emptyMap())
-    var storedText by mutableStateOf<String?>(null)
+
+    val route: HomeRoute
+        get() = homeRoute(ready, device != null, joined, index != null, navigation)
 
     fun showError(error: Throwable) {
         message = failureMessage(error)
@@ -136,81 +146,52 @@ internal class HomeState(
         message = null
     }
 
-    fun lock() {
-        val oldKey = unlocked
-        operationEpoch.invalidate()
-        unlocked = null
-        session.lock()
-        revealed.values.forEach(VerifiedField::forget)
-        revealed = emptyMap()
-        storedText = null
-        if (oldKey != null) stateWorker.execute { oldKey.wipe() }
-    }
-
-    fun startNewEnrollment() {
-        lock()
+    /** Runs [work] on the worker as one user operation, then [onSuccess] on the main thread. */
+    private fun <T> operation(work: () -> T, onSuccess: (T) -> Unit) {
         begin()
-        runWork({
-            val oldDeviceID = device?.status()?.id.orEmpty()
-            biometricStore.delete()
-            files.delete()
-            oldDeviceID
-        }) { result ->
+        runWork(work) { result ->
             busy = false
-            result
-                .onSuccess {
-                    retiredDeviceID = it
-                    device = null
-                    accessGroup = ""
-                    joined = false
-                    biometricEnabled = false
-                    request = null
-                    requestCode = null
-                    index = null
-                    navigation.reset()
-                    message = R.string.reenroll_next_steps
-                }
-                .onFailure(::showError)
+            result.onSuccess(onSuccess).onFailure(::showError)
         }
     }
 
-    fun dispose() {
-        lock()
-    }
-
-    fun loadCatalog(target: ReaderDevice, ck: ByteArray) {
+    /** Runs [use] with CK, wiped afterwards. Runs on the worker thread. */
+    private fun <T> withCatalogKey(use: (ByteArray) -> T): T {
+        val ck = files.loadCatalogKey()
         try {
-            target.open(ck)
-            index = CatalogIndex(target.catalog().map { CatalogEntry(it.path, it.fields) })
-            navigation.showCatalogRoot()
+            return use(ck)
         } finally {
             ck.fill(0)
         }
     }
 
-    /** What startup reads from the device, all on the worker thread. */
+    private fun showCatalog(catalog: CatalogIndex) {
+        index = catalog
+        cacheEpoch++
+        navigation.keepWithin(catalog)
+    }
+
+    // Enrollment, sync and the repository.
+
+    /** What startup and enrollment read from the device, on the worker thread. */
     private class Startup(
         val device: ReaderDevice,
         val group: String,
         val joined: Boolean,
         val request: String?,
         val requestCode: String?,
-        val catalogError: Throwable?,
+        val catalog: Result<CatalogIndex>?,
     )
 
     private fun readStartup(loaded: ReaderDevice): Startup {
         val status = loaded.status()
-        val catalogError =
-            if (status.joined)
-                runCatching { loadCatalog(loaded, files.loadCatalogKey()) }.exceptionOrNull()
-            else null
         return Startup(
             loaded,
             status.group,
             status.joined,
             if (status.joined) null else runCatching { loaded.request() }.getOrNull(),
             if (status.joined) null else runCatching { loaded.requestCode() }.getOrNull(),
-            catalogError,
+            if (status.joined) runCatching { withCatalogKey { loaded.openCatalog(it) } } else null,
         )
     }
 
@@ -220,7 +201,7 @@ internal class HomeState(
         joined = startup.joined
         request = startup.request
         requestCode = startup.requestCode
-        startup.catalogError?.let(::showError)
+        startup.catalog?.onSuccess(::showCatalog)?.onFailure(::showError)
     }
 
     fun initialize() {
@@ -230,6 +211,7 @@ internal class HomeState(
             hasBiometricCopy to if (files.exists()) readStartup(files.load()) else null
         }) { result ->
             busy = false
+            ready = true
             result
                 .onSuccess { (hasBiometricCopy, startup) ->
                     biometricEnabled = hasBiometricCopy
@@ -239,217 +221,320 @@ internal class HomeState(
         }
     }
 
-    fun enroll(name: String, group: String, passphrase: ByteArray) {
-        begin()
-        runWork({ readStartup(files.enroll(name, group, passphrase)) }) { result ->
-            passphrase.fill(0)
-            busy = false
-            result.onSuccess(::showStartup).onFailure(::showError)
+    fun enroll(name: String, group: String, passphrase: ByteArray) =
+        operation(
+            {
+                try {
+                    readStartup(files.enroll(name, group, passphrase))
+                } finally {
+                    passphrase.fill(0)
+                }
+            },
+            ::showStartup,
+        )
+
+    fun startNewEnrollment() {
+        lock()
+        val old = device
+        operation({
+            val oldDeviceID = old?.status()?.id.orEmpty()
+            biometricStore.delete()
+            files.delete()
+            oldDeviceID
+        }) { oldDeviceID ->
+            device = null
+            accessGroup = ""
+            joined = false
+            biometricEnabled = false
+            request = null
+            requestCode = null
+            index = null
+            navigation.reset()
+            retiredDeviceID = oldDeviceID
+            message = R.string.reenroll_next_steps
         }
     }
 
+    fun probeHost(address: String, onHost: (ConfirmedHost) -> Unit) =
+        operation({ Reader.probeHost(address) }, onHost)
+
+    fun readJoinCode(text: String, onCandidate: (JoinCandidate) -> Unit) =
+        operation({ Reader.readJoinCode(text) }, onCandidate)
+
+    fun manualJoinCode(
+        address: String,
+        fingerprint: String,
+        host: ConfirmedHost,
+        onCandidate: (JoinCandidate) -> Unit,
+    ) = operation({ Reader.manualJoinCode(address, fingerprint, host) }, onCandidate)
+
+    /** The device stays joined even if its first catalog cannot be opened yet. */
     fun join(candidate: JoinCandidate) {
         val target = device ?: return
-        begin()
-        runWork({
-            val ck = files.loadCatalogKey()
-            try {
+        operation({
+            withCatalogKey { ck ->
                 target.join(candidate, ck)
-                target
-            } finally {
-                ck.fill(0)
+                runCatching { target.openCatalog(ck) }
             }
-        }) { result ->
-            result
-                .onSuccess { joinedDevice ->
-                    device = joinedDevice
-                    joined = true
-                    runWork({
-                        loadCatalog(joinedDevice, files.loadCatalogKey())
-                        joinedDevice
-                    }) { loaded ->
-                        busy = false
-                        loaded.onFailure(::showError)
-                    }
-                }
-                .onFailure { error ->
-                    busy = false
-                    showError(error)
-                }
+        }) { opened ->
+            joined = true
+            opened.onSuccess(::showCatalog).onFailure(::showError)
         }
     }
 
     fun sync() {
         val target = device ?: return
-        begin()
-        runWork({
-            val ck = files.loadCatalogKey()
-            try {
-                target.sync(ck)
-            } finally {
-                ck.fill(0)
-            }
-            loadCatalog(target, files.loadCatalogKey())
-        }) { result ->
-            busy = false
-            cacheEpoch++
-            result.onFailure(::showError)
-        }
+        operation(
+            {
+                withCatalogKey { ck ->
+                    target.sync(ck)
+                    target.openCatalog(ck)
+                }
+            },
+            ::showCatalog,
+        )
     }
 
+    /** Closes the catalog even if clearing fails part way, because the cache may be incomplete. */
     fun clearCache() {
         val target = device ?: return
         begin()
         runWork({ target.clearCache() }) { result ->
             busy = false
-            cacheEpoch++
             index = null
+            cacheEpoch++
+            navigation.reset()
             result.onFailure(::showError)
         }
     }
 
-    fun moveManual(address: String, host: ConfirmedHost) {
+    fun moveManual(address: String, host: ConfirmedHost) = move { target ->
+        target.setAddress(address, host)
+        withCatalogKey { ck ->
+            target.sync(ck)
+            target.openCatalog(ck)
+        }
+    }
+
+    fun moveCode(candidate: JoinCandidate) = move { target ->
+        withCatalogKey { ck ->
+            target.join(candidate, ck)
+            target.openCatalog(ck)
+        }
+    }
+
+    /** A failed move keeps the saved state, which is loaded again. */
+    private fun move(change: (ReaderDevice) -> CatalogIndex) {
         val target = device ?: return
-        begin()
-        runWork(
-            {
-                try {
-                    target.setAddress(address, host)
-                    val ck = files.loadCatalogKey()
-                    try {
-                        target.sync(ck)
-                    } finally {
-                        ck.fill(0)
-                    }
-                    loadCatalog(target, files.loadCatalogKey())
-                    RepositoryMoveResult(target, null)
-                } catch (error: Exception) {
-                    RepositoryMoveResult(runCatching { files.load() }.getOrDefault(target), error)
-                }
-            },
-            ::finishMove,
-        )
-    }
-
-    fun moveCode(candidate: JoinCandidate) {
-        val target = device ?: return
-        begin()
-        runWork(
-            {
-                try {
-                    val ck = files.loadCatalogKey()
-                    try {
-                        target.join(candidate, ck)
-                    } finally {
-                        ck.fill(0)
-                    }
-                    loadCatalog(target, files.loadCatalogKey())
-                    RepositoryMoveResult(target, null)
-                } catch (error: Exception) {
-                    RepositoryMoveResult(runCatching { files.load() }.getOrDefault(target), error)
-                }
-            },
-            ::finishMove,
-        )
-    }
-
-    private fun finishMove(outcome: Result<RepositoryMoveResult>) {
-        busy = false
-        outcome
-            .onSuccess { moved ->
-                device = moved.device
-                if (moved.error == null) {
-                    cacheEpoch++
-                    navigation.showStatus = false
-                } else showError(moved.error)
-            }
-            .onFailure(::showError)
-    }
-
-    fun passphraseAction(entryPath: String, passphrase: ByteArray, action: SecretAction) {
-        val operationToken = operationEpoch.capture()
         begin()
         runWork({
-            try {
-                val key = Reader.unlock(files.directory.path, passphrase)
-                try {
-                    val result =
-                        performSecretAction(
-                            device ?: error("Device is unavailable"),
-                            entryPath,
-                            key,
-                            action,
-                        )
-                    UnlockedAction(if (retentionMillis == 0L) null else key, result).also {
-                        if (retentionMillis == 0L) key.wipe()
-                    }
-                } catch (error: Exception) {
-                    key.wipe()
-                    throw error
-                }
-            } finally {
-                passphrase.fill(0)
-            }
+            val moved = runCatching { change(target) }
+            val current =
+                if (moved.isSuccess) target else runCatching { files.load() }.getOrDefault(target)
+            current to moved
         }) { result ->
             busy = false
-            cacheEpoch++
             result
-                .onSuccess { completed -> finishSecretAction(operationToken, entryPath, completed) }
+                .onSuccess { (current, moved) ->
+                    device = current
+                    moved
+                        .onSuccess {
+                            showCatalog(it)
+                            navigation.showStatus = false
+                        }
+                        .onFailure(::showError)
+                }
                 .onFailure(::showError)
         }
     }
 
-    private fun finishSecretAction(
-        operationToken: Long,
-        entryPath: String,
-        completed: UnlockedAction,
-    ) {
-        deliverIfCurrent(
-            operationEpoch,
-            operationToken,
-            { navigation.selected?.path == entryPath },
-            completed,
-            deliver = { action ->
-                action.key?.let { key ->
-                    unlocked?.wipe()
-                    unlocked = key
-                    session.unlock(retentionMillis)
-                }
-                showActionResult(context, action.result)
-            },
-            discard = { action ->
-                action.key?.wipe()
-                forgetActionResult(action.result)
-            },
-        )
+    // Secrets.
+
+    fun lock() {
+        val oldKey = unlocked
+        operationEpoch.invalidate()
+        unlocked = null
+        session.lock()
+        revealed.values.forEach(VerifiedField::forget)
+        revealed = emptyMap()
+        storedText = null
+        pendingUnlock = null
+        if (oldKey != null) stateWorker.execute { oldKey.wipe() }
     }
 
-    fun reveal(field: String, entryPath: String) {
+    /** Runs [action] on the open entry with the unlocked key, or asks to unlock first. */
+    fun request(action: SecretAction) {
         val key = unlocked
         if (key == null || !session.isValid()) {
-            lock()
-            message = R.string.unlock_again
+            if (key != null) lock()
+            pendingUnlock = action
             return
         }
-        val operationToken = operationEpoch.capture()
+        if (action is SecretAction.Copy) {
+            revealed[action.field]?.let { value ->
+                message = null
+                showActionResult(copyValue(value))
+                return
+            }
+        }
+        val target = device ?: return
+        val path = navigation.selected?.path ?: return
+        val token = operationEpoch.capture()
         begin()
-        runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
-            ->
+        runWork({ performSecretAction(target, path, key, action) }) { result ->
             busy = false
             cacheEpoch++
             result
                 .onSuccess { value ->
                     deliverIfCurrent(
                         operationEpoch,
-                        operationToken,
+                        token,
                         { unlocked === key && session.isValid() },
                         value,
-                        deliver = { revealed = revealed + (field to it) },
-                        discard = VerifiedField::forget,
+                        ::showActionResult,
+                        ::forgetActionResult,
                     )
-                    if (!session.isValid()) lock()
                 }
                 .onFailure(::showError)
+        }
+    }
+
+    fun cancelUnlock() {
+        pendingUnlock = null
+    }
+
+    fun unlockWithPassphrase(passphrase: ByteArray) {
+        val action = pendingUnlock
+        if (action == null) {
+            passphrase.fill(0)
+            return
+        }
+        pendingUnlock = null
+        runUnlocked(
+            action,
+            operationEpoch.capture(),
+            obtainKey = {
+                try {
+                    Reader.unlock(files.directory.path, passphrase)
+                } finally {
+                    passphrase.fill(0)
+                }
+            },
+        )
+    }
+
+    /** The unlock dialog stays open, with the passphrase as fallback, until the action succeeds. */
+    fun unlockWithBiometric(activity: Activity) {
+        val action = pendingUnlock ?: return
+        val token = operationEpoch.capture()
+        begin()
+        runWork({ biometricStore.prepareUnlock() }) { prepared ->
+            prepared
+                .onSuccess { cipher ->
+                    authenticateBiometric(
+                        activity,
+                        context.getString(R.string.unlock_title),
+                        cipher,
+                        onAuthenticated = { authenticated ->
+                            runUnlocked(action, token, { decryptBiometricCopy(authenticated) }) {
+                                if (it) pendingUnlock = null
+                            }
+                        },
+                        onFailure = { busy = false },
+                    )
+                }
+                .onFailure { error ->
+                    busy = false
+                    biometricFailed(error)
+                }
+        }
+    }
+
+    private fun decryptBiometricCopy(cipher: Cipher): UnlockedKey {
+        val serialized = biometricStore.unlockAfterAuthentication(cipher)
+        try {
+            return Reader.keyFromBytes(serialized)
+        } finally {
+            serialized.fill(0)
+        }
+    }
+
+    /**
+     * Runs [action] on the open entry with the key from [obtainKey] on the worker. The key is kept
+     * for the retention time, or wiped at once when it is `0`. [done] learns whether the result was
+     * shown.
+     */
+    private fun runUnlocked(
+        action: SecretAction,
+        token: Long,
+        obtainKey: () -> UnlockedKey,
+        done: (Boolean) -> Unit = {},
+    ) {
+        val target = device
+        val path = navigation.selected?.path
+        val keep = retentionMillis > 0
+        begin()
+        runWork({
+            val key = obtainKey()
+            try {
+                checkNotNull(target)
+                val result = performSecretAction(target, checkNotNull(path), key, action)
+                UnlockedAction(key.takeIf { keep }, result).also { if (!keep) key.wipe() }
+            } catch (error: Exception) {
+                key.wipe()
+                throw error
+            }
+        }) { outcome ->
+            busy = false
+            cacheEpoch++
+            outcome
+                .onSuccess { completed ->
+                    val shown =
+                        deliverIfCurrent(
+                            operationEpoch,
+                            token,
+                            { path != null && navigation.selected?.path == path },
+                            completed,
+                            deliver = {
+                                adoptKey(it.key)
+                                showActionResult(it.result)
+                            },
+                            discard = {
+                                it.key?.wipe()
+                                forgetActionResult(it.result)
+                            },
+                        )
+                    done(shown)
+                }
+                .onFailure {
+                    showError(it)
+                    done(false)
+                }
+        }
+    }
+
+    /** Keeps a newly unlocked key; a key it replaces is wiped on the worker. */
+    private fun adoptKey(key: UnlockedKey?) {
+        key ?: return
+        val oldKey = unlocked
+        if (oldKey != null) stateWorker.execute { oldKey.wipe() }
+        unlocked = key
+        session.unlock(retentionMillis)
+    }
+
+    private fun showActionResult(result: SecretActionResult) {
+        when (result) {
+            is SecretActionResult.FieldValue -> {
+                revealed[result.field]?.forget()
+                revealed = revealed + (result.field to result.value)
+            }
+            is SecretActionResult.CopyValue ->
+                if (result.invalidOtp) message = R.string.invalid_otp
+                else ClipboardExpiry.copy(context, result.value, sensitive = true)
+            is SecretActionResult.StoredValue -> {
+                storedText = result.bytes.toString(Charsets.UTF_8)
+                result.bytes.fill(0)
+            }
         }
     }
 
@@ -458,236 +543,68 @@ internal class HomeState(
         revealed = revealed - field
     }
 
-    fun copy(field: String, entryPath: String) {
-        val key = unlocked
-        if (key == null || !session.isValid()) {
-            lock()
-            message = R.string.unlock_again
-            return
-        }
-        revealed[field]?.let { value ->
-            message = null
-            copyVerifiedField(value)
-            return
-        }
-        val operationToken = operationEpoch.capture()
-        begin()
-        runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
-            ->
-            busy = false
-            cacheEpoch++
-            result
-                .onSuccess { value ->
-                    deliverIfCurrent(
-                        operationEpoch,
-                        operationToken,
-                        { unlocked === key && session.isValid() },
-                        value,
-                        deliver = { fetched ->
-                            try {
-                                copyVerifiedField(fetched)
-                            } finally {
-                                fetched.forget()
-                            }
-                        },
-                        discard = VerifiedField::forget,
-                    )
-                    if (!session.isValid()) lock()
-                }
-                .onFailure(::showError)
-        }
-    }
-
-    private fun copyVerifiedField(field: VerifiedField) {
-        val value = field.text(System.currentTimeMillis() / 1000)
-        if (field.isOtp && value.isEmpty()) {
-            message = R.string.invalid_otp
-        } else {
-            ClipboardExpiry.copy(context, value, sensitive = true)
-        }
-    }
-
-    fun showStored() {
-        val key = unlocked
-        if (key == null || !session.isValid()) {
-            lock()
-            message = R.string.unlock_again
-            return
-        }
-        val path = navigation.selected?.path ?: return
-        val operationToken = operationEpoch.capture()
-        begin()
-        runWork({ device?.storedText(path, key) ?: error("Device is unavailable") }) { result ->
-            busy = false
-            cacheEpoch++
-            result
-                .onSuccess { bytes ->
-                    deliverIfCurrent(
-                        operationEpoch,
-                        operationToken,
-                        { unlocked === key && session.isValid() },
-                        bytes,
-                        deliver = {
-                            storedText = it.toString(Charsets.UTF_8)
-                            it.fill(0)
-                        },
-                        discard = { it.fill(0) },
-                    )
-                    if (!session.isValid()) lock()
-                }
-                .onFailure(::showError)
-        }
-    }
+    fun hideAll() = revealed.keys.toList().forEach(::hide)
 
     fun hideStored() {
         storedText = null
     }
 
-    fun biometricUnlock(
-        activity: Activity,
-        entryPath: String,
-        action: SecretAction,
-        title: String,
-        finish: (Boolean) -> Unit,
-    ) {
-        val operationToken = operationEpoch.capture()
+    fun copyStoredText() {
+        storedText?.let { ClipboardExpiry.copy(context, it, sensitive = true) }
+    }
+
+    /** Entry names are private like values, so the path is sensitive and cleared after 30 s. */
+    fun copyEntryPath() {
+        navigation.selected?.let { ClipboardExpiry.copy(context, it.path, sensitive = true) }
+    }
+
+    // Biometric unlock.
+
+    /** An invalidated key cannot be used again: delete the copy and fall back to the passphrase. */
+    private fun biometricFailed(error: Throwable) {
+        if (
+            generateSequence(error) { it.cause }.none { it is KeyPermanentlyInvalidatedException }
+        ) {
+            showError(error)
+            return
+        }
+        biometricEnabled = false
+        message = R.string.biometric_invalidated
+        runWork({ biometricStore.delete() }) {}
+    }
+
+    fun enableBiometric(activity: Activity, passphrase: ByteArray) {
+        showBiometricSetup = false
         begin()
-        runWork({ biometricStore.prepareUnlock() }) { result ->
-            result
-                .onSuccess { cipher ->
+        runWork({ prepareBiometricSetup(passphrase) }) { prepared ->
+            prepared
+                .onSuccess { (cipher, serialized) ->
                     authenticateBiometric(
                         activity,
-                        title,
+                        context.getString(R.string.enable_biometric),
                         cipher,
-                        onAuthenticated = { authenticated ->
-                            decryptBiometricCopy(authenticated) { keyResult ->
-                                keyResult
-                                    .onSuccess { key ->
-                                        if (!operationEpoch.isCurrent(operationToken)) {
-                                            runWork({ key.wipe() }) {
-                                                busy = false
-                                                finish(false)
-                                            }
-                                        } else
-                                            performBiometricAction(
-                                                entryPath,
-                                                action,
-                                                operationToken,
-                                                key,
-                                                finish,
-                                            )
-                                    }
-                                    .onFailure { error ->
-                                        busy = false
-                                        biometricStore.delete()
-                                        biometricEnabled = false
-                                        showError(error)
-                                        finish(false)
-                                    }
-                            }
-                        },
+                        onAuthenticated = { saveBiometricCopy(it, serialized) },
                         onFailure = {
-                            busy = false
-                            finish(false)
+                            serialized.fill(0)
+                            abandonBiometricSetup(null)
                         },
                     )
                 }
-                .onFailure { error ->
-                    busy = false
-                    biometricStore.delete()
-                    biometricEnabled = false
-                    showError(error)
-                    finish(false)
-                }
+                .onFailure(::abandonBiometricSetup)
         }
     }
 
-    private fun decryptBiometricCopy(
-        cipher: javax.crypto.Cipher,
-        done: (Result<UnlockedKey>) -> Unit,
-    ) {
-        runWork(
-            {
-                val serialized = biometricStore.unlockAfterAuthentication(cipher)
-                try {
-                    Reader.keyFromBytes(serialized)
-                } finally {
-                    serialized.fill(0)
-                }
-            },
-            done,
-        )
-    }
-
-    private fun performBiometricAction(
-        entryPath: String,
-        action: SecretAction,
-        operationToken: Long,
-        key: UnlockedKey,
-        finish: (Boolean) -> Unit,
-    ) {
-        runWork({
-            try {
-                val target = device ?: error("Device is unavailable")
-                val secretResult = performSecretAction(target, entryPath, key, action)
-                UnlockedAction(if (retentionMillis == 0L) null else key, secretResult).also {
-                    if (retentionMillis == 0L) key.wipe()
-                }
-            } catch (error: Exception) {
-                key.wipe()
-                throw error
-            }
-        }) { actionResult ->
-            busy = false
-            cacheEpoch++
-            actionResult
-                .onSuccess { completed ->
-                    deliverIfCurrent(
-                        operationEpoch,
-                        operationToken,
-                        { navigation.selected?.path == entryPath },
-                        completed,
-                        deliver = { action ->
-                            action.key?.let {
-                                unlocked = it
-                                session.unlock(retentionMillis)
-                            }
-                            showActionResult(context, action.result)
-                            finish(true)
-                        },
-                        discard = { action ->
-                            action.key?.wipe()
-                            forgetActionResult(action.result)
-                            finish(false)
-                        },
-                    )
-                }
-                .onFailure { error ->
-                    showError(error)
-                    finish(false)
-                }
-        }
-    }
-
-    fun enableBiometric(activity: Activity, passphrase: ByteArray, title: String) {
-        begin()
-        runWork({ prepareBiometricSetup(passphrase) }) { setupResult ->
-            passphrase.fill(0)
-            setupResult
-                .onSuccess { (cipher, serialized) ->
-                    saveBiometricCopy(activity, cipher, serialized, title)
-                }
-                .onFailure { error -> deleteBiometricAfterFailure(error) }
-        }
-    }
-
-    private fun prepareBiometricSetup(passphrase: ByteArray): Pair<javax.crypto.Cipher, ByteArray> {
-        val key = Reader.unlock(files.directory.path, passphrase)
+    private fun prepareBiometricSetup(passphrase: ByteArray): Pair<Cipher, ByteArray> {
         val serialized =
             try {
-                key.serialize()
+                val key = Reader.unlock(files.directory.path, passphrase)
+                try {
+                    key.serialize()
+                } finally {
+                    key.wipe()
+                }
             } finally {
-                key.wipe()
+                passphrase.fill(0)
             }
         return try {
             biometricStore.prepareSetup() to serialized
@@ -697,47 +614,32 @@ internal class HomeState(
         }
     }
 
-    private fun saveBiometricCopy(
-        activity: Activity,
-        cipher: javax.crypto.Cipher,
-        serialized: ByteArray,
-        title: String,
-    ) {
-        authenticateBiometric(
-            activity,
-            title,
-            cipher,
-            onAuthenticated = { authenticated ->
-                runWork({ biometricStore.saveAfterAuthentication(authenticated, serialized) }) {
-                    saved ->
-                    serialized.fill(0)
-                    saved
-                        .onSuccess { biometricEnabled = true }
-                        .onFailure { error -> deleteBiometricAfterFailure(error) }
-                    if (saved.isSuccess) busy = false
-                }
-            },
-            onFailure = {
+    private fun saveBiometricCopy(cipher: Cipher, serialized: ByteArray) {
+        runWork({
+            try {
+                biometricStore.saveAfterAuthentication(cipher, serialized)
+            } finally {
                 serialized.fill(0)
-                runWork({ biometricStore.delete() }) { busy = false }
-            },
-        )
+            }
+        }) { saved ->
+            saved
+                .onSuccess {
+                    busy = false
+                    biometricEnabled = true
+                }
+                .onFailure(::abandonBiometricSetup)
+        }
     }
 
-    private fun deleteBiometricAfterFailure(error: Throwable) {
+    /** Deletes a half-made biometric copy. [error] is shown unless the user cancelled. */
+    private fun abandonBiometricSetup(error: Throwable?) {
         runWork({ biometricStore.delete() }) {
             busy = false
-            showError(error)
+            error?.let(::showError)
         }
     }
 
-    fun disableBiometric() {
-        begin()
-        runWork({ biometricStore.delete() }) { result ->
-            busy = false
-            result.onSuccess { biometricEnabled = false }.onFailure(::showError)
-        }
-    }
+    fun disableBiometric() = operation({ biometricStore.delete() }) { biometricEnabled = false }
 
     fun changeRetention(timeoutMillis: Long) {
         if (timeoutMillis < retentionMillis) {
@@ -746,26 +648,6 @@ internal class HomeState(
         }
         retentionMillis = timeoutMillis
         preferences.edit { putLong(RETENTION_PREFERENCE, timeoutMillis) }
-    }
-
-    fun showActionResult(context: Context, result: SecretActionResult) {
-        when (result) {
-            is SecretActionResult.FieldValue -> {
-                revealed[result.field]?.forget()
-                revealed = revealed + (result.field to result.value)
-            }
-            is SecretActionResult.CopyValue -> {
-                if (result.invalidOtp) {
-                    message = R.string.invalid_otp
-                } else {
-                    ClipboardExpiry.copy(context, result.value, sensitive = true)
-                }
-            }
-            is SecretActionResult.StoredValue -> {
-                storedText = result.bytes.toString(Charsets.UTF_8)
-                result.bytes.fill(0)
-            }
-        }
     }
 
     private fun readRetention(): Long {

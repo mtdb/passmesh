@@ -51,7 +51,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun QrScanner(onCode: (String) -> Unit, onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -62,18 +61,6 @@ fun QrScanner(onCode: (String) -> Unit, onDismiss: () -> Unit) {
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             granted = it
         }
-    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-    val delivered = remember { AtomicBoolean(false) }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            provider?.unbindAll()
-            cameraExecutor.shutdown()
-        }
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (granted) {
             CameraPreview(onCode)
@@ -95,6 +82,7 @@ private fun CameraPreview(onCode: (String) -> Unit) {
     val delivered = remember { AtomicBoolean(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val activeProvider = rememberUpdatedState(provider)
+    val currentOnCode = rememberUpdatedState(onCode)
     DisposableEffect(Unit) {
         onDispose {
             activeProvider.value?.unbindAll()
@@ -109,7 +97,7 @@ private fun CameraPreview(onCode: (String) -> Unit) {
                 cameraExecutor,
                 delivered,
                 mainHandler,
-                onCode,
+                { currentOnCode.value(it) },
                 onProvider = { provider = it },
             )
         },
