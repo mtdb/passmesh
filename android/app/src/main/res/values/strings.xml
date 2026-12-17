@@ -29,7 +29,7 @@
     <string name="empty_catalog_finish">Replace example/account with your entry path. Then return here and tap Sync.</string>
     <string name="operation_in_progress">Operation in progress</string>
     <string name="sync">Sync</string>
-    <string name="lock">Lock</string>
+    <string name="lock_unlocked_action">Unlocked, lock</string>
     <string name="back">Back</string>
     <string name="hide">Hide</string>
     <string name="unlock_title">Unlock SK</string>

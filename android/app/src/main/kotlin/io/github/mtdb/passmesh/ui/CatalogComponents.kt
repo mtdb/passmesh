@@ -62,6 +62,7 @@ import io.github.mtdb.passmesh.R
 internal fun CatalogTopAppBar(
     folder: String,
     busy: Boolean,
+    unlocked: Boolean,
     onUp: () -> Unit,
     onSync: () -> Unit,
     onLock: () -> Unit,
@@ -82,7 +83,7 @@ internal fun CatalogTopAppBar(
         },
         actions = {
             TooltipIconButton(R.drawable.ic_sync, R.string.sync, onSync, !busy)
-            TooltipIconButton(R.drawable.ic_lock, R.string.lock, onLock, !busy)
+            TooltipIconButton(lockIcon(unlocked), lockLabel(unlocked), onLock, !busy)
             OverflowMenu(busy, onStatus)
         },
     )
@@ -279,3 +280,9 @@ private fun ItemName(name: String) {
 private fun Chevron() {
     Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
 }
+
+internal fun lockIcon(unlocked: Boolean): Int =
+    if (unlocked) R.drawable.ic_lock_open else R.drawable.ic_lock
+
+internal fun lockLabel(unlocked: Boolean): Int =
+    if (unlocked) R.string.lock_unlocked_action else R.string.status_locked

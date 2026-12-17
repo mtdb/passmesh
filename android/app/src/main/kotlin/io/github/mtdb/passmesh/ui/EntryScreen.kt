@@ -72,7 +72,12 @@ internal fun EntryTopBar(home: HomeState) {
                     home.copyStoredText()
                 }
             }
-            ActionIcon(R.drawable.ic_lock, R.string.lock, !home.busy, home::lock)
+            ActionIcon(
+                lockIcon(home.unlocked != null),
+                lockLabel(home.unlocked != null),
+                !home.busy,
+                home::lock,
+            )
             EntryOverflowMenu(home, rawVisible, onBack)
         },
     )

@@ -154,6 +154,7 @@ private fun CatalogTopBar(home: HomeState) {
     CatalogTopAppBar(
         folder = navigation.currentFolder,
         busy = home.busy,
+        unlocked = home.unlocked != null,
         onUp = navigation::up,
         onSync = home::sync,
         onLock = home::lock,
