@@ -86,7 +86,6 @@
     <string name="clear_cache_warning">The vault and downloaded entries will be unavailable until the next successful sync.</string>
     <string name="clear">Clear</string>
     <string name="copy">Copy</string>
-    <string name="copied">Copied to clipboard</string>
     <string name="field_value_hidden">Value hidden</string>
     <string name="reveal_field">Reveal %1$s</string>
     <string name="hide_field">Hide %1$s</string>

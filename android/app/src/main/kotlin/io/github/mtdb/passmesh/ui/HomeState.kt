@@ -1,10 +1,10 @@
 package io.github.mtdb.passmesh.ui
 
+import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,8 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.ConfirmedHost
-import io.github.mtdb.passmesh.core.CoreException
-import io.github.mtdb.passmesh.core.CoreFailure
 import io.github.mtdb.passmesh.core.JoinCandidate
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.ReaderDevice
@@ -95,17 +93,23 @@ internal fun forgetActionResult(result: SecretActionResult) {
     }
 }
 
+/** [root] and [aliasPrefix] name the device's files and Keystore keys; tests use their own. */
 @Stable
-internal class HomeState(context: Context) {
+internal class HomeState(
+    context: Context,
+    root: File = context.noBackupFilesDir,
+    aliasPrefix: String = "passmesh",
+) {
     private val context = context.applicationContext
-    val files = DeviceFiles(context.noBackupFilesDir)
+    val files = DeviceFiles(root, "$aliasPrefix.catalog-key")
     val biometricStore =
-        BiometricUnlockStore(File(files.directory, "sk.biometric"), "passmesh.sk-biometric")
+        BiometricUnlockStore(File(files.directory, "sk.biometric"), "$aliasPrefix.sk-biometric")
     val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var busy by mutableStateOf(true)
     var message by mutableStateOf<Int?>(null)
     var device by mutableStateOf<ReaderDevice?>(null)
+    var accessGroup by mutableStateOf("")
     var joined by mutableStateOf(false)
     var biometricEnabled by mutableStateOf(false)
     var request by mutableStateOf<String?>(null)
@@ -123,21 +127,13 @@ internal class HomeState(context: Context) {
     var storedText by mutableStateOf<String?>(null)
 
     fun showError(error: Throwable) {
-        message =
-            when ((error as? CoreException)?.failure) {
-                CoreFailure.PASSPHRASE -> R.string.error_passphrase
-                CoreFailure.DEPLOY_KEY_REFUSED -> R.string.error_refused
-                CoreFailure.NOT_APPROVED -> R.string.error_not_approved
-                CoreFailure.REVOKED -> R.string.error_revoked
-                CoreFailure.HOST_KEY -> R.string.error_host_key
-                CoreFailure.OTHER_MASTER -> R.string.error_master
-                CoreFailure.VERIFICATION -> R.string.error_verification
-                CoreFailure.OFFLINE -> R.string.error_offline
-                CoreFailure.UNSUPPORTED -> R.string.error_unsupported
-                CoreFailure.CONNECTION -> R.string.error_connection
-                CoreFailure.STORED_FORMAT -> R.string.error_stored_format
-                else -> R.string.error_generic
-            }
+        message = failureMessage(error)
+    }
+
+    /** Starts a user operation; the previous operation's message no longer applies. */
+    private fun begin() {
+        busy = true
+        message = null
     }
 
     fun lock() {
@@ -153,7 +149,7 @@ internal class HomeState(context: Context) {
 
     fun startNewEnrollment() {
         lock()
-        busy = true
+        begin()
         runWork({
             val oldDeviceID = device?.status()?.id.orEmpty()
             biometricStore.delete()
@@ -165,6 +161,7 @@ internal class HomeState(context: Context) {
                 .onSuccess {
                     retiredDeviceID = it
                     device = null
+                    accessGroup = ""
                     joined = false
                     biometricEnabled = false
                     request = null
@@ -191,57 +188,69 @@ internal class HomeState(context: Context) {
         }
     }
 
+    /** What startup reads from the device, all on the worker thread. */
+    private class Startup(
+        val device: ReaderDevice,
+        val group: String,
+        val joined: Boolean,
+        val request: String?,
+        val requestCode: String?,
+        val catalogError: Throwable?,
+    )
+
+    private fun readStartup(loaded: ReaderDevice): Startup {
+        val status = loaded.status()
+        val catalogError =
+            if (status.joined)
+                runCatching { loadCatalog(loaded, files.loadCatalogKey()) }.exceptionOrNull()
+            else null
+        return Startup(
+            loaded,
+            status.group,
+            status.joined,
+            if (status.joined) null else runCatching { loaded.request() }.getOrNull(),
+            if (status.joined) null else runCatching { loaded.requestCode() }.getOrNull(),
+            catalogError,
+        )
+    }
+
+    private fun showStartup(startup: Startup) {
+        device = startup.device
+        accessGroup = startup.group
+        joined = startup.joined
+        request = startup.request
+        requestCode = startup.requestCode
+        startup.catalogError?.let(::showError)
+    }
+
     fun initialize() {
         runWork({
             files.recover()
             val hasBiometricCopy = runCatching { biometricStore.hasCopy() }.getOrDefault(false)
-            val startup =
-                if (!files.exists()) null
-                else
-                    files.load().let { loaded ->
-                        val isJoined = loaded.status().joined
-                        val catalogOpened =
-                            isJoined &&
-                                runCatching { loadCatalog(loaded, files.loadCatalogKey()) }
-                                    .isSuccess
-                        Triple(loaded, isJoined, catalogOpened)
-                    }
-            hasBiometricCopy to startup
+            hasBiometricCopy to if (files.exists()) readStartup(files.load()) else null
         }) { result ->
             busy = false
             result
                 .onSuccess { (hasBiometricCopy, startup) ->
                     biometricEnabled = hasBiometricCopy
-                    device = startup?.first
-                    joined = startup?.second == true
-                    if (startup?.first != null && !joined) {
-                        request = runCatching { startup.first.request() }.getOrNull()
-                        requestCode = runCatching { startup.first.requestCode() }.getOrNull()
-                    }
-                    if (startup?.second == true && !startup.third) message = R.string.error_offline
+                    startup?.let(::showStartup)
                 }
                 .onFailure(::showError)
         }
     }
 
     fun enroll(name: String, group: String, passphrase: ByteArray) {
-        busy = true
-        runWork({ files.enroll(name, group, passphrase) }) { result ->
+        begin()
+        runWork({ readStartup(files.enroll(name, group, passphrase)) }) { result ->
             passphrase.fill(0)
             busy = false
-            result
-                .onSuccess { enrolled ->
-                    device = enrolled
-                    request = enrolled.request()
-                    requestCode = enrolled.requestCode()
-                }
-                .onFailure(::showError)
+            result.onSuccess(::showStartup).onFailure(::showError)
         }
     }
 
     fun join(candidate: JoinCandidate) {
         val target = device ?: return
-        busy = true
+        begin()
         runWork({
             val ck = files.loadCatalogKey()
             try {
@@ -272,7 +281,7 @@ internal class HomeState(context: Context) {
 
     fun sync() {
         val target = device ?: return
-        busy = true
+        begin()
         runWork({
             val ck = files.loadCatalogKey()
             try {
@@ -290,7 +299,7 @@ internal class HomeState(context: Context) {
 
     fun clearCache() {
         val target = device ?: return
-        busy = true
+        begin()
         runWork({ target.clearCache() }) { result ->
             busy = false
             cacheEpoch++
@@ -301,7 +310,7 @@ internal class HomeState(context: Context) {
 
     fun moveManual(address: String, host: ConfirmedHost) {
         val target = device ?: return
-        busy = true
+        begin()
         runWork(
             {
                 try {
@@ -324,7 +333,7 @@ internal class HomeState(context: Context) {
 
     fun moveCode(candidate: JoinCandidate) {
         val target = device ?: return
-        busy = true
+        begin()
         runWork(
             {
                 try {
@@ -359,7 +368,7 @@ internal class HomeState(context: Context) {
 
     fun passphraseAction(entryPath: String, passphrase: ByteArray, action: SecretAction) {
         val operationToken = operationEpoch.capture()
-        busy = true
+        begin()
         runWork({
             try {
                 val key = Reader.unlock(files.directory.path, passphrase)
@@ -423,7 +432,7 @@ internal class HomeState(context: Context) {
             return
         }
         val operationToken = operationEpoch.capture()
-        busy = true
+        begin()
         runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
             ->
             busy = false
@@ -457,11 +466,12 @@ internal class HomeState(context: Context) {
             return
         }
         revealed[field]?.let { value ->
+            message = null
             copyVerifiedField(value)
             return
         }
         val operationToken = operationEpoch.capture()
-        busy = true
+        begin()
         runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
             ->
             busy = false
@@ -494,7 +504,6 @@ internal class HomeState(context: Context) {
             message = R.string.invalid_otp
         } else {
             ClipboardExpiry.copy(context, value, sensitive = true)
-            Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -507,7 +516,7 @@ internal class HomeState(context: Context) {
         }
         val path = navigation.selected?.path ?: return
         val operationToken = operationEpoch.capture()
-        busy = true
+        begin()
         runWork({ device?.storedText(path, key) ?: error("Device is unavailable") }) { result ->
             busy = false
             cacheEpoch++
@@ -535,18 +544,19 @@ internal class HomeState(context: Context) {
     }
 
     fun biometricUnlock(
+        activity: Activity,
         entryPath: String,
         action: SecretAction,
         title: String,
         finish: (Boolean) -> Unit,
     ) {
         val operationToken = operationEpoch.capture()
-        busy = true
+        begin()
         runWork({ biometricStore.prepareUnlock() }) { result ->
             result
                 .onSuccess { cipher ->
                     authenticateBiometric(
-                        context,
+                        activity,
                         title,
                         cipher,
                         onAuthenticated = { authenticated ->
@@ -659,12 +669,14 @@ internal class HomeState(context: Context) {
         }
     }
 
-    fun enableBiometric(passphrase: ByteArray, title: String) {
-        busy = true
+    fun enableBiometric(activity: Activity, passphrase: ByteArray, title: String) {
+        begin()
         runWork({ prepareBiometricSetup(passphrase) }) { setupResult ->
             passphrase.fill(0)
             setupResult
-                .onSuccess { (cipher, serialized) -> saveBiometricCopy(cipher, serialized, title) }
+                .onSuccess { (cipher, serialized) ->
+                    saveBiometricCopy(activity, cipher, serialized, title)
+                }
                 .onFailure { error -> deleteBiometricAfterFailure(error) }
         }
     }
@@ -686,12 +698,13 @@ internal class HomeState(context: Context) {
     }
 
     private fun saveBiometricCopy(
+        activity: Activity,
         cipher: javax.crypto.Cipher,
         serialized: ByteArray,
         title: String,
     ) {
         authenticateBiometric(
-            context,
+            activity,
             title,
             cipher,
             onAuthenticated = { authenticated ->
@@ -719,7 +732,7 @@ internal class HomeState(context: Context) {
     }
 
     fun disableBiometric() {
-        busy = true
+        begin()
         runWork({ biometricStore.delete() }) { result ->
             busy = false
             result.onSuccess { biometricEnabled = false }.onFailure(::showError)
@@ -746,7 +759,6 @@ internal class HomeState(context: Context) {
                     message = R.string.invalid_otp
                 } else {
                     ClipboardExpiry.copy(context, result.value, sensitive = true)
-                    Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
                 }
             }
             is SecretActionResult.StoredValue -> {

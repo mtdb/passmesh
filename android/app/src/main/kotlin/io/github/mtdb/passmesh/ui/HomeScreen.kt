@@ -1,9 +1,9 @@
 package io.github.mtdb.passmesh.ui
 
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -360,7 +360,7 @@ private fun CatalogRoute(home: HomeState) {
         onFolder = { navigation.currentFolder = it },
         onEntry = { navigation.selected = it },
         device = device,
-        accessGroup = device.status().group,
+        accessGroup = home.accessGroup,
         cacheEpoch = home.cacheEpoch,
     )
 }
@@ -387,6 +387,7 @@ private fun EntryRoute(
     modifier: Modifier = Modifier,
 ) {
     val entry = home.navigation.selected ?: return
+    val activity = LocalActivity.current
     EntryScreen(
         entry = entry,
         unlocked = home.unlocked != null,
@@ -408,10 +409,12 @@ private fun EntryRoute(
         modifier = modifier,
         errorContent = { HomeMessage(home) },
         onBiometricUnlock = { action, finish ->
-            home.biometricUnlock(entry.path, action, unlockTitle, finish)
+            if (activity == null) finish(false)
+            else home.biometricUnlock(activity, entry.path, action, unlockTitle, finish)
         },
         onEnableBiometric = { passphrase ->
-            home.enableBiometric(passphrase, enableBiometricTitle)
+            if (activity == null) passphrase.fill(0)
+            else home.enableBiometric(activity, passphrase, enableBiometricTitle)
         },
     )
 }
@@ -1168,16 +1171,13 @@ private fun InspectorMenuItem(label: Int, enabled: Boolean = true, onClick: () -
     )
 }
 
+// Entry names are private like values, so the path is sensitive and cleared after 30 seconds.
 private fun copyEntryPath(context: Context, path: String) {
-    context
-        .getSystemService(android.content.ClipboardManager::class.java)
-        .setPrimaryClip(ClipData.newPlainText(null, path))
+    ClipboardExpiry.copy(context, path, sensitive = true)
 }
 
 private fun copyStoredText(context: Context, value: String) {
     ClipboardExpiry.copy(context, value, sensitive = true)
-    android.widget.Toast.makeText(context, R.string.copied, android.widget.Toast.LENGTH_SHORT)
-        .show()
 }
 
 @Composable

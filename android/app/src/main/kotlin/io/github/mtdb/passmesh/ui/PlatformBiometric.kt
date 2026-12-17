@@ -1,7 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
 import android.app.Activity
-import android.content.Context
 import android.content.DialogInterface
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -9,20 +8,17 @@ import android.os.CancellationSignal
 import io.github.mtdb.passmesh.R
 import javax.crypto.Cipher
 
-/** Authenticates the cipher operation itself with a strong platform biometric. */
+/**
+ * Authenticates the cipher operation itself with a strong platform biometric. It needs the
+ * foreground [activity], never the application context.
+ */
 fun authenticateBiometric(
-    context: Context,
+    activity: Activity,
     title: String,
     cipher: Cipher,
     onAuthenticated: (Cipher) -> Unit,
     onFailure: () -> Unit,
 ) {
-    val activity =
-        context as? Activity
-            ?: run {
-                onFailure()
-                return
-            }
     try {
         val prompt =
             BiometricPrompt.Builder(activity)

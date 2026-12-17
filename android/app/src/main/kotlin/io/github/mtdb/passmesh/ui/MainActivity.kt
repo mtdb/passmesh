@@ -18,7 +18,12 @@ class MainActivity : ComponentActivity() {
             private set
     }
 
-    private var secureAndUnlocked by mutableStateOf(false)
+    /**
+     * Checked on each resume. A pause, such as the share sheet or a permission dialog, keeps the
+     * vault's state; SK is locked when the app stops (HomeScreen).
+     */
+    internal var secureAndUnlocked by mutableStateOf(false)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +51,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         isVisible = false
-        secureAndUnlocked = false
         super.onPause()
     }
 }
