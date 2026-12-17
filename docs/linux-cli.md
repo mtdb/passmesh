@@ -57,7 +57,8 @@ While SK is cached, other programs running as the same user could read it. On th
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
 | `append <path> <field>` | Add a field to an entry, or replace its value |
 | `edit`, `mv`, `rm` | Change, rename or delete an entry |
-| `share`, `unshare <path> --group <name>` | Change who can read an entry |
+| `share <path> --group <name>` | Share an entry, or all existing entries under a folder ending in `/` |
+| `unshare <path> --group <name>` | Remove a group from an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
 | `device add <request> --group <name>` | Approve a device. The request is a file or its text form. |
 | `device code` | Show the join code for the Android app again |
@@ -105,7 +106,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 
 - Requested data goes to stdout and everything else to stderr. `--json` is available on read commands.
 - `--no-prompt` fails instead of asking for a passphrase or a confirmation, and never connects to an unknown SSH host.
-- Commands that change access first print which devices gain or lose which entries. `share`, `unshare`, `group rm` and the `device` commands then ask for confirmation, as do `rm` and replacing an entry or the value of a field. `--force` (`-f`) skips the question.
+- Commands that change access first print which devices gain or lose which entries. `share`, `unshare`, `group rm` and the `device` commands then ask for confirmation, as do `rm` and replacing an entry or the value of a field. `share folder/` applies to every existing entry below that folder, including nested folders, in one change; entries created later must be shared separately. `--force` (`-f`) skips the question.
 - `ls`, `find` and `fields` read the version of the last `sync`, without using the network. `show` may download the entry, from that same version.
 - Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert`, `append` and `edit` accept.
 - `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line. An empty first line means that there is no password. `--stdin` reads the same format and `show --all` prints it.

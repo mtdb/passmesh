@@ -424,7 +424,25 @@ func (a *app) share(c *call) error {
 		return err
 	}
 	return a.change(unless(c.has("force"), askAccess), func(edit *vault.Edit) error {
-		return edit.Share(format.NormalizePath(c.args[0]), normalized(c.flags["group"]))
+		path := format.NormalizePath(c.args[0])
+		groups := normalized(c.flags["group"])
+		if !strings.HasSuffix(path, "/") {
+			return edit.Share(path, groups)
+		}
+		prefix := path
+		matched := false
+		for _, entry := range edit.Policy().Entries {
+			if strings.HasPrefix(entry.Path, prefix) {
+				if err := edit.Share(entry.Path, groups); err != nil {
+					return err
+				}
+				matched = true
+			}
+		}
+		if !matched {
+			return fmt.Errorf("directory %w", vault.ErrNotFound)
+		}
+		return nil
 	})
 }
 

@@ -58,6 +58,27 @@ func TestReaders(t *testing.T) {
 	equal(t, "no groups", tablet.ok("ls"), "")
 }
 
+func TestShareFolder(t *testing.T) {
+	remote, master, fingerprint := newVault(t)
+	master.ok("group", "add", "mobile")
+	master.insert("social/github", "github-secret")
+	master.insert("social/nested/forum", "forum-secret")
+	master.insert("social-media/account", "unrelated-secret")
+	reader := enroll(t, remote, master, fingerprint, "phone", "mobile")
+
+	master.ok("share", "social/", "--group", "mobile", "--force")
+	contains(t, "folder share preview", master.stderr, "phone gains social/github")
+	contains(t, "folder share preview", master.stderr, "phone gains social/nested/forum")
+	reader.ok("sync")
+	equal(t, "folder entries", reader.ok("ls"), "social/github\nsocial/nested/forum\n")
+	reader.fails(exitNotFound, "show", "social-media/account")
+
+	master.insert("social/new", "new-secret")
+	reader.ok("sync")
+	equal(t, "later entry remains private", reader.ok("ls"), "social/github\nsocial/nested/forum\n")
+	master.fails(exitNotFound, "share", "missing/", "--group", "mobile", "--force")
+}
+
 func TestDeviceAddRejects(t *testing.T) {
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")

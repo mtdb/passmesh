@@ -214,6 +214,16 @@ func completeGroupsNotOfEntry(c *completion) []string {
 	return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(entry.Groups, name) })
 }
 
+func completeShareGroups(c *completion) []string {
+	if entry := c.typedEntry(); entry != nil {
+		return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(entry.Groups, name) })
+	}
+	if len(c.call.args) > 0 && strings.HasSuffix(c.call.args[0], "/") {
+		return completeAllGroups(c)
+	}
+	return nil
+}
+
 // complete returns the candidates for word, which follows the words typed
 // after "passmesh". files asks the shell to complete file names.
 func (a *app) complete(typed []string, word string) (candidates []string, files bool) {
