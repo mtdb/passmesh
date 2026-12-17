@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
 	"passmesh/internal/git"
@@ -46,7 +48,7 @@ func main() {
 	a := &app{
 		in: os.Stdin, out: os.Stdout, err: os.Stderr,
 		prompt: terminal{}, kernel: keys.Kernel{}, secrets: keys.SecretService{},
-		dirs: locations, now: time.Now,
+		dirs: locations, now: time.Now, terminal: term.IsTerminal(int(os.Stdout.Fd())),
 	}
 	os.Exit(a.run(os.Args[1:]))
 }
@@ -60,6 +62,7 @@ type app struct {
 	secrets  secretStore
 	dirs     dirs
 	now      func() time.Time
+	terminal bool // out is a terminal
 	noPrompt bool
 }
 

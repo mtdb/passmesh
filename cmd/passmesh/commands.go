@@ -57,6 +57,8 @@ func (c *call) value(name string) string {
 var (
 	noPromptFlag = flag{long: "no-prompt"}
 	jsonFlag     = flag{long: "json"}
+	treeFlag     = flag{long: "tree"}
+	flatFlag     = flag{long: "flat"}
 	forceFlag    = flag{long: "force", short: "f"}
 	clipFlag     = flag{long: "clip", short: "c"}
 )
@@ -70,7 +72,7 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{name: "ls", usage: "[prefix]", help: "List entries", max: 1, flags: []flag{jsonFlag},
+		{name: "ls", usage: "[prefix]", help: "List entries", max: 1, flags: []flag{treeFlag, flatFlag, jsonFlag},
 			args: []completer{completeFolders}, run: (*app).list},
 		{name: "find", usage: "<text>", help: "Search entry and field names", min: 1, max: 1,
 			flags: []flag{jsonFlag}, run: (*app).find},

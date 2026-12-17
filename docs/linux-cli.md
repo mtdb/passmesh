@@ -29,7 +29,7 @@ While SK is cached, other programs running as the same user could read it. On th
 
 | Command | Action | Needs SK |
 | --- | --- | --- |
-| `ls [prefix]` | List entries | no |
+| `ls [prefix]` | List entries as a tree in a terminal, or one path per line when redirected | no |
 | `find <text>` | Search entry and field names | no |
 | `fields <path>` | List an entry's field names | no |
 | `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored and `-c` copies to the clipboard. | yes |
@@ -69,6 +69,25 @@ While SK is cached, other programs running as the same user could read it. On th
 `append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is one line and not empty. It does not change the password. Attachments are not supported.
 
 **One-time codes.** A field named `otp` holds a TOTP seed, as defined in [Core](core.md#one-time-codes). `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. `show --all` and `edit` keep the seed.
+
+**Listing entries.** In a terminal, `ls` prints a tree rooted at `Vault`; when stdout is not a terminal it prints one full path per line. `--tree` and `--flat` choose either form explicitly, and `--json` keeps the existing list of full paths and fields. These flags cannot be combined with each other, and piped output remains suitable for scripts. A prefix becomes the tree's root and matches the exact entry and its descendants, but not partial names: `ls dev` matches `dev` and `dev/...`, while `ls de` matches nothing. An entry that is also a folder is marked `[entry]`, for example `dev [entry]`. An empty vault prints only `Vault` in tree form.
+
+```text
+$ passmesh ls
+Vault
+├── dev
+│   ├── aws
+│   │   ├── deploy
+│   │   └── root
+│   ├── forgejo
+│   ├── github
+│   ├── gitlab
+│   └── registry
+│       ├── docker-hub
+│       └── ghcr
+└── email
+    └── gmail
+```
 
 Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
 

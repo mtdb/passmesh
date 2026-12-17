@@ -42,11 +42,11 @@ func (a *app) printEntries(entries []listedEntry, asJSON bool) error {
 	return nil
 }
 
-// matching lists the entries that keep returns true for.
-func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(format.CatalogEntry) bool) error {
+// matchingEntries returns the entries that keep returns true for.
+func (a *app) matchingEntries(mayBeEmpty bool, keep func(format.CatalogEntry) bool) ([]listedEntry, error) {
 	_, v, err := a.open()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	found := []listedEntry{}
 	for _, e := range v.Catalog.Entries {
@@ -55,19 +55,18 @@ func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(format.CatalogEnt
 		}
 	}
 	if len(found) == 0 && !mayBeEmpty {
-		return fmt.Errorf("entry %w", vault.ErrNotFound)
+		return nil, fmt.Errorf("entry %w", vault.ErrNotFound)
 	}
-	return a.printEntries(found, asJSON)
+	return found, nil
 }
 
-func (a *app) list(c *call) error {
-	if len(c.args) == 0 || c.args[0] == "" {
-		return a.matching(c.has("json"), true, func(format.CatalogEntry) bool { return true })
+// matching lists the entries that keep returns true for.
+func (a *app) matching(asJSON bool, mayBeEmpty bool, keep func(format.CatalogEntry) bool) error {
+	found, err := a.matchingEntries(mayBeEmpty, keep)
+	if err != nil {
+		return err
 	}
-	folder := strings.TrimSuffix(format.NormalizePath(c.args[0]), "/")
-	return a.matching(c.has("json"), false, func(e format.CatalogEntry) bool {
-		return e.Path == folder || strings.HasPrefix(e.Path, folder+"/")
-	})
+	return a.printEntries(found, asJSON)
 }
 
 func (a *app) find(c *call) error {
