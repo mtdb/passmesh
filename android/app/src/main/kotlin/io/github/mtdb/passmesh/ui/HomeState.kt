@@ -449,13 +449,43 @@ internal class HomeState(context: Context) {
         revealed = revealed - field
     }
 
-    fun copy(field: String) {
-        if (unlocked == null || !session.isValid()) {
+    fun copy(field: String, entryPath: String) {
+        val key = unlocked
+        if (key == null || !session.isValid()) {
             lock()
             message = R.string.unlock_again
             return
         }
-        revealed[field]?.let { value -> copyVerifiedField(value) }
+        revealed[field]?.let { value ->
+            copyVerifiedField(value)
+            return
+        }
+        val operationToken = operationEpoch.capture()
+        busy = true
+        runWork({ device?.field(entryPath, field, key) ?: error("Device is unavailable") }) { result
+            ->
+            busy = false
+            cacheEpoch++
+            result
+                .onSuccess { value ->
+                    deliverIfCurrent(
+                        operationEpoch,
+                        operationToken,
+                        { unlocked === key && session.isValid() },
+                        value,
+                        deliver = { fetched ->
+                            try {
+                                copyVerifiedField(fetched)
+                            } finally {
+                                fetched.forget()
+                            }
+                        },
+                        discard = VerifiedField::forget,
+                    )
+                    if (!session.isValid()) lock()
+                }
+                .onFailure(::showError)
+        }
     }
 
     private fun copyVerifiedField(field: VerifiedField) {

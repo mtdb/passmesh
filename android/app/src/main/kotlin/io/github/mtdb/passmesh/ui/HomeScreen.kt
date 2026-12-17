@@ -399,7 +399,7 @@ private fun EntryRoute(
         onUnlock = { passphrase, action -> home.passphraseAction(entry.path, passphrase, action) },
         onReveal = { field -> home.reveal(field, entry.path) },
         onHide = { field -> home.hide(field) },
-        onCopy = home::copy,
+        onCopy = { field -> home.copy(field, entry.path) },
         storedText = home.storedText,
         onStored = home::showStored,
         onHideStored = home::hideStored,
