@@ -108,13 +108,29 @@ func TestSSH(t *testing.T) {
 	}
 	url := fmt.Sprintf("ssh://%s@127.0.0.1:%d%s", me.Username, server.port, remote)
 
-	// The first run creates the SSH key and stops, because it has no access.
+	// A mismatched host key makes the first run fail without SSH asking on
+	// the controlling terminal. The reader below tests an unknown host.
 	master := newMachine(t)
+	wrongKey := filepath.Join(t.TempDir(), "host")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", wrongKey).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	wrongPublic, err := os.ReadFile(wrongKey + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(master.dirs.data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wrongHost := fmt.Sprintf("[127.0.0.1]:%d %s", server.port, wrongPublic)
+	if err := os.WriteFile(filepath.Join(master.dirs.data, "known_hosts"), []byte(wrongHost), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	out, code := master.runWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
 	if code != exitNetwork || !strings.HasPrefix(out, "ssh-ed25519 ") {
 		t.Fatalf("init without access: exit %d, %q\n%s", code, out, master.stderr)
 	}
-	contains(t, "unknown host", master.stderr, "Host key verification failed")
+	contains(t, "changed host", master.stderr, "REMOTE HOST IDENTIFICATION HAS CHANGED")
 	server.trust(master)
 	server.allow(out, "git-upload-pack*|git-receive-pack*")
 	out = master.okWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
@@ -130,6 +146,7 @@ func TestSSH(t *testing.T) {
 	server.allow(public, "git-upload-pack*")
 	master.ok("device", "add", filepath.Join(reader.home, "request.json"), "--group", "work", "--force")
 	reader.fails(exitNetwork, "--no-prompt", "join", fingerprint) // the host is not known yet
+	contains(t, "unknown host", reader.stderr, "Host key verification failed")
 	server.trust(reader)
 	start := time.Now()
 	reader.ok("--no-prompt", "join", fingerprint)
