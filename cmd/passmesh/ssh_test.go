@@ -21,6 +21,18 @@ type sshServer struct {
 	knownHosts string
 }
 
+func generateHostKey(t *testing.T, path string) []byte {
+	t.Helper()
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	public, err := os.ReadFile(path + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return public
+}
+
 func newSSHServer(t *testing.T) *sshServer {
 	t.Helper()
 	sshd := ""
@@ -34,9 +46,7 @@ func newSSHServer(t *testing.T) *sshServer {
 	}
 	s := &sshServer{t: t, dir: t.TempDir()}
 	hostKey := filepath.Join(s.dir, "host")
-	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostKey).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
+	public := generateHostKey(t, hostKey)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -52,10 +62,6 @@ func newSSHServer(t *testing.T) *sshServer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	public, err := os.ReadFile(hostKey + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
 	s.knownHosts = fmt.Sprintf("[127.0.0.1]:%d %s", s.port, public)
 	for range 50 {
 		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.port))
@@ -88,11 +94,15 @@ func (s *sshServer) allow(publicKey, commands string) {
 }
 
 func (s *sshServer) trust(m *machine) {
+	s.trustKey(m, s.knownHosts)
+}
+
+func (s *sshServer) trustKey(m *machine, knownHosts string) {
 	s.t.Helper()
 	if err := os.MkdirAll(m.dirs.data, 0o700); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(m.dirs.data, "known_hosts"), []byte(s.knownHosts), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(m.dirs.data, "known_hosts"), []byte(knownHosts), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -111,21 +121,9 @@ func TestSSH(t *testing.T) {
 	// A mismatched host key makes the first run fail without SSH asking on
 	// the controlling terminal. The reader below tests an unknown host.
 	master := newMachine(t)
-	wrongKey := filepath.Join(t.TempDir(), "host")
-	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", wrongKey).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	wrongPublic, err := os.ReadFile(wrongKey + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(master.dirs.data, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	wrongPublic := generateHostKey(t, filepath.Join(t.TempDir(), "host"))
 	wrongHost := fmt.Sprintf("[127.0.0.1]:%d %s", server.port, wrongPublic)
-	if err := os.WriteFile(filepath.Join(master.dirs.data, "known_hosts"), []byte(wrongHost), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	server.trustKey(master, wrongHost)
 	out, code := master.runWith("", []string{"", masterPass, masterPass}, "init", "--backup", "backup", url)
 	if code != exitNetwork || !strings.HasPrefix(out, "ssh-ed25519 ") {
 		t.Fatalf("init without access: exit %d, %q\n%s", code, out, master.stderr)
