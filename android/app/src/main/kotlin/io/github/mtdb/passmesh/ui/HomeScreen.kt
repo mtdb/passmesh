@@ -85,13 +85,16 @@ private fun HomeLifecycle(home: HomeState) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(home) { home.initialize() }
-    LaunchedEffect(home.unlocked) {
+    // Waits once for the deadline. A shorter retention restarts the wait; the check repeats in
+    // case the wait ran short of the deadline's clock.
+    LaunchedEffect(home.unlocked, home.retentionMillis) {
         while (home.unlocked != null) {
-            if (!home.session.isValid()) {
+            val remaining = home.session.remainingMillis()
+            if (remaining == 0L) {
                 home.lock()
                 break
             }
-            delay(250)
+            delay(remaining)
         }
     }
 }
@@ -163,7 +166,6 @@ private fun CatalogTopBar(home: HomeState) {
 @Composable
 private fun CatalogRoute(home: HomeState) {
     val index = home.index ?: return
-    val device = home.device ?: return
     val navigation = home.navigation
     HomeMessage(home, Modifier.padding(horizontal = 16.dp))
     if (home.busy) return
@@ -174,9 +176,9 @@ private fun CatalogRoute(home: HomeState) {
         onQuery = { navigation.query = it },
         onFolder = { navigation.currentFolder = it },
         onEntry = { navigation.selected = it },
-        device = device,
         accessGroup = home.accessGroup,
-        cacheEpoch = home.cacheEpoch,
+        downloaded = home.downloaded,
+        onCheckDownloaded = home::checkDownloaded,
     )
 }
 

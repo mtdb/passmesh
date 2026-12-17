@@ -36,7 +36,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
-import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
@@ -141,10 +140,11 @@ private fun createAnalysis(
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
     val reader = createReader()
+    val frame = FrameBuffer()
     analysis.setAnalyzer(cameraExecutor) { image ->
         try {
             if (!delivered.get()) {
-                decode(image, reader)?.let { text ->
+                decode(image, reader, frame)?.let { text ->
                     if (delivered.compareAndSet(false, true)) mainHandler.post { onCode(text) }
                 }
             }
@@ -155,7 +155,7 @@ private fun createAnalysis(
     return analysis
 }
 
-private fun createReader(): MultiFormatReader =
+internal fun createReader(): MultiFormatReader =
     MultiFormatReader().apply {
         setHints(
             mapOf(
@@ -185,38 +185,45 @@ private fun bindCamera(
     }
 }
 
-private fun decode(image: ImageProxy, reader: MultiFormatReader): String? {
+/** The luminance of one frame, reused for every frame on the analysis thread. */
+private class FrameBuffer {
+    var bytes = ByteArray(0)
+}
+
+private fun decode(image: ImageProxy, reader: MultiFormatReader, frame: FrameBuffer): String? {
+    // The Y plane of YUV_420_888 has a pixel stride of 1; rows may be padded to rowStride.
     val plane = image.planes.firstOrNull() ?: return null
-    val width = image.width
-    val height = image.height
-    val buffer = plane.buffer.duplicate()
-    val luminance = ByteArray(width * height)
-    for (row in 0 until height) {
-        val rowOffset = row * plane.rowStride
-        for (column in 0 until width) {
-            luminance[row * width + column] = buffer.get(rowOffset + column * plane.pixelStride)
-        }
+    val buffer = plane.buffer.duplicate().apply { rewind() }
+    val size = buffer.remaining()
+    if (frame.bytes.size < plane.rowStride * image.height) {
+        frame.bytes = ByteArray(plane.rowStride * image.height)
     }
-    var source: LuminanceSource =
-        PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)
-    when (image.imageInfo.rotationDegrees) {
-        90 -> source = source.rotateCounterClockwise()
-        180 -> source = source.rotateCounterClockwise().rotateCounterClockwise()
-        270 ->
-            source =
-                source.rotateCounterClockwise().rotateCounterClockwise().rotateCounterClockwise()
+    buffer.get(frame.bytes, 0, size)
+    return try {
+        decodeLuminance(reader, frame.bytes, plane.rowStride, image.width, image.height)
+    } finally {
+        frame.bytes.fill(0, 0, size)
     }
+}
+
+/**
+ * Decodes a QR code from a luminance plane whose rows are [rowStride] bytes apart, as it is laid
+ * out in memory. QR codes are found in any orientation, and the ALSO_INVERTED hint already retries
+ * light-on-dark codes.
+ */
+internal fun decodeLuminance(
+    reader: MultiFormatReader,
+    luminance: ByteArray,
+    rowStride: Int,
+    width: Int,
+    height: Int,
+): String? {
+    val source = PlanarYUVLuminanceSource(luminance, rowStride, height, 0, 0, width, height, false)
     return try {
         reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
     } catch (_: Exception) {
-        reader.reset()
-        try {
-            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text
-        } catch (_: Exception) {
-            null
-        }
+        null
     } finally {
         reader.reset()
-        luminance.fill(0)
     }
 }

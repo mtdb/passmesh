@@ -29,7 +29,7 @@ internal fun StatusRoute(home: HomeState) {
     var status by remember(device) { mutableStateOf<DeviceStatus?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var showMove by remember { mutableStateOf(false) }
-    LaunchedEffect(device, home.cacheEpoch) {
+    LaunchedEffect(device) {
         runWork({ device.status() }) { result -> status = result.getOrNull() }
     }
     BackHandler(enabled = showMove) { showMove = false }

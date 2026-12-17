@@ -27,7 +27,6 @@
     <string name="empty_catalog_title">Nothing is shared with this device yet</string>
     <string name="empty_catalog_instructions">This device belongs to the “%1$s” group. On your master computer, add a secret to it or share an existing secret with it:</string>
     <string name="empty_catalog_finish">Replace example/account with your entry path. Then return here and tap Sync.</string>
-    <string name="searching">Searching…</string>
     <string name="operation_in_progress">Operation in progress</string>
     <string name="sync">Sync</string>
     <string name="lock">Lock</string>

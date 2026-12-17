@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.keys
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,6 +14,21 @@ class SessionDeadlineTest {
         now += 299_999
         assertTrue(session.isValid())
         now++
+        assertFalse(session.isValid())
+    }
+
+    @Test
+    fun remainingTimeCountsDownToTheDeadlineAndFollowsTightening() {
+        var now = 1_000L
+        val session = SessionDeadline { now }
+        assertEquals(0, session.remainingMillis())
+        session.unlock(60_000)
+        now += 15_000
+        assertEquals(45_000, session.remainingMillis())
+        session.tighten(20_000)
+        assertEquals(5_000, session.remainingMillis())
+        now += 5_000
+        assertEquals(0, session.remainingMillis())
         assertFalse(session.isValid())
     }
 

@@ -8,8 +8,8 @@ import android.os.SystemClock
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -104,9 +104,12 @@ internal class HomeState(
     var retiredDeviceID by mutableStateOf<String?>(null)
         private set
 
-    /** Changes when downloaded entries may have changed. */
-    var cacheEpoch by mutableIntStateOf(0)
-        private set
+    /**
+     * Whether each entry's file for the current catalog is cached, looked up as its row appears and
+     * kept until the catalog changes.
+     */
+    val downloaded = mutableStateMapOf<String, Boolean>()
+    private val checkingDownloads = mutableSetOf<String>()
 
     var retentionMillis by mutableLongStateOf(readRetention())
         private set
@@ -165,10 +168,24 @@ internal class HomeState(
         }
     }
 
-    private fun showCatalog(catalog: CatalogIndex) {
+    private fun showCatalog(catalog: CatalogIndex?) {
         index = catalog
-        cacheEpoch++
-        navigation.keepWithin(catalog)
+        downloaded.clear()
+        checkingDownloads.clear()
+        if (catalog != null) navigation.keepWithin(catalog)
+    }
+
+    /** Looks up whether [path] is downloaded, once per catalog unless [again]. */
+    fun checkDownloaded(path: String, again: Boolean = false) {
+        val target = device ?: return
+        val catalog = index ?: return
+        if (!again && path in downloaded) return
+        if (!checkingDownloads.add(path)) return
+        runWork({ target.isDownloaded(path) }) { result ->
+            if (index !== catalog) return@runWork
+            checkingDownloads.remove(path)
+            downloaded[path] = result.getOrDefault(false)
+        }
     }
 
     // Enrollment, sync and the repository.
@@ -248,7 +265,7 @@ internal class HomeState(
             biometricEnabled = false
             request = null
             requestCode = null
-            index = null
+            showCatalog(null)
             navigation.reset()
             retiredDeviceID = oldDeviceID
             message = R.string.reenroll_next_steps
@@ -301,8 +318,7 @@ internal class HomeState(
         begin()
         runWork({ target.clearCache() }) { result ->
             busy = false
-            index = null
-            cacheEpoch++
+            showCatalog(null)
             navigation.reset()
             result.onFailure(::showError)
         }
@@ -383,7 +399,7 @@ internal class HomeState(
         begin()
         runWork({ performSecretAction(target, path, key, action) }) { result ->
             busy = false
-            cacheEpoch++
+            checkDownloaded(path, again = true)
             result
                 .onSuccess { value ->
                     deliverIfCurrent(
@@ -486,7 +502,7 @@ internal class HomeState(
             }
         }) { outcome ->
             busy = false
-            cacheEpoch++
+            path?.let { checkDownloaded(it, again = true) }
             outcome
                 .onSuccess { completed ->
                     val shown =

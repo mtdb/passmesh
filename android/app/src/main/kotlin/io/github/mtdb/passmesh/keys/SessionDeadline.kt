@@ -28,6 +28,9 @@ class SessionDeadline(private val nowMillis: () -> Long) {
         return true
     }
 
+    /** How long the unlock remains valid; `0` once it has expired or when locked. */
+    fun remainingMillis(): Long = if (isValid()) deadline - nowMillis() else 0
+
     fun lock() {
         unlockedAt = null
         deadline = 0
