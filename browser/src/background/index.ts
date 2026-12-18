@@ -16,7 +16,7 @@ import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
 import { OriginMappingStore } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
 import { type ResetResult, resetLocalEnrollment } from './reset.js';
-import { downloadSiteIcon } from './site-icon.js';
+import { downloadSiteIcon, storeEntryIcon } from './site-icon.js';
 import {
   currentReadEpoch,
   lockVault,
@@ -276,44 +276,48 @@ async function handleOriginMappingChange(
   }
 }
 
+function knownEntry(entryId: string): boolean {
+  return syncedCatalog()?.entries.some((entry) => entry.id === entryId) === true;
+}
+
+function validIconImage(image: unknown): image is string | null {
+  return (
+    image === null ||
+    (typeof image === 'string' && image.length <= 65536 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image))
+  );
+}
+
+async function writeEntryIcon(entryId: string, image: string | null, requestEpoch: number): Promise<void> {
+  await runSerialized(async () => {
+    if (resetting || requestEpoch !== resetEpoch) throw new Error('reset in progress');
+    if (!knownEntry(entryId)) throw new Error('entry unavailable');
+    await storeEntryIcon(entryId, image);
+  });
+}
+
 async function handleSetEntryIcon(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type', 'entryId', 'image'])) return undefined;
   const { entryId, image } = message;
-  if (typeof entryId !== 'string' || !syncedCatalog()?.entries.some((entry) => entry.id === entryId))
-    return { ok: false };
-  if (
-    image !== null &&
-    (typeof image !== 'string' || image.length > 65536 || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image))
-  )
-    return { ok: false };
+  if (typeof entryId !== 'string' || !knownEntry(entryId) || !validIconImage(image)) return { ok: false };
   try {
-    await runSerialized(async () => {
-      if (resetting || requestEpoch !== resetEpoch) throw new Error('reset in progress');
-      if (!syncedCatalog()?.entries.some((entry) => entry.id === entryId)) throw new Error('entry unavailable');
-      const key = 'passmesh.entry-icons.v1';
-      const stored: unknown = (await chrome.storage.local.get(key))[key];
-      if (stored !== undefined && (typeof stored !== 'object' || stored === null || Array.isArray(stored)))
-        throw new Error('invalid icons');
-      const icons = { ...(stored as Record<string, unknown> | undefined) };
-      if (image === null) delete icons[entryId];
-      else icons[entryId] = image;
-      await chrome.storage.local.set({ [key]: icons });
-    });
+    await writeEntryIcon(entryId, image, requestEpoch);
     return { ok: true };
   } catch {
     return { ok: false };
   }
 }
 
+async function linkedEntry(origin: string, entryId: string): Promise<boolean> {
+  return (await mappings.list()).some((row) => row.origin === origin && row.entryId === entryId);
+}
+
 async function handleSiteIcon(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type', 'origin', 'entryId'])) return undefined;
   const request = parseMappingRequest(message);
-  if (!request || !syncedCatalog()?.entries.some((entry) => entry.id === request.entryId)) return { ok: false };
+  if (!request || !knownEntry(request.entryId)) return { ok: false };
   try {
-    const linked = (await mappings.list()).some(
-      (row) => row.origin === request.origin && row.entryId === request.entryId,
-    );
-    if (!linked || resetting || requestEpoch !== resetEpoch) return { ok: false };
+    if (!(await linkedEntry(request.origin, request.entryId))) return { ok: false };
+    if (resetting || requestEpoch !== resetEpoch) return { ok: false };
     const result = await downloadSiteIcon(request.origin);
     if (resetting || requestEpoch !== resetEpoch) return { ok: false };
     return result;

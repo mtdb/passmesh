@@ -28,13 +28,17 @@ export async function saveEntryIcon(id: string, value: string | null): Promise<v
     throw new Error('Could not save icon');
 }
 
+function validateDimensions(bitmap: ImageBitmap): void {
+  if (bitmap.width > 4096 || bitmap.height > 4096 || bitmap.width === 0 || bitmap.height === 0)
+    throw new Error('Invalid image size');
+}
+
 export async function prepareIcon(blob: Blob): Promise<string> {
   if (!ALLOWED.has(blob.type.toLowerCase()) || blob.size === 0 || blob.size > MAX_INPUT)
     throw new Error('Invalid image');
   const bitmap = await createImageBitmap(blob);
   try {
-    if (bitmap.width > 4096 || bitmap.height > 4096 || bitmap.width === 0 || bitmap.height === 0)
-      throw new Error('Invalid image size');
+    validateDimensions(bitmap);
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
