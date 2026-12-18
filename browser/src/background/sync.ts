@@ -8,6 +8,7 @@ import { type PendingEnrollment, readPendingEnrollment, replaceRepositoryToken }
 import { SecretSession } from './session.js';
 
 const ROLLBACK_KEY = 'passmesh.rollback.v1';
+const CATALOG_CACHE_KEY = 'passmesh.catalog-cache.v1';
 const SESSION_TIMEOUT_KEY = 'passmesh.secret.timeout.v1';
 let core: ReaderCore | null = null;
 let lastCatalog: Catalog | null = null;
@@ -114,16 +115,43 @@ export async function syncVault(): Promise<
       secretSession = createSession(enrollment, await configuredTimeout());
     }
     if (!core) core = await createCore(enrollment, enrollment.masterFingerprint);
+    await restoreCatalog(core);
     lastCatalog = await core.sync();
     return { ok: true, status: 'synced' };
   } catch (error) {
-    lastCatalog = null;
+    if (syncFailure(error) === 'github-network' && core) await restoreCatalog(core).catch(() => undefined);
+    else lastCatalog = null;
     secretSession?.lock();
     return { ok: false, status: 'error', reason: syncFailure(error) };
   } finally {
     syncsInProgress--;
     release();
   }
+}
+
+async function restoreCatalog(target: ReaderCore): Promise<void> {
+  if (lastCatalog !== null) return;
+  try {
+    lastCatalog = await target.restore();
+  } catch {
+    lastCatalog = null;
+  }
+}
+
+/** Rehydrates the encrypted cache without contacting GitHub; it is reverified by ReaderCore. */
+export async function restoreCachedCatalog(): Promise<Catalog | null> {
+  const enrollment = await readPendingEnrollment();
+  if (!enrollment?.masterFingerprint) return null;
+  const identity = enrollmentIdentity(enrollment);
+  if (identity !== activeIdentity) {
+    secretSession?.lock();
+    core = null;
+    activeIdentity = identity;
+    secretSession = createSession(enrollment, await configuredTimeout());
+  }
+  core ??= await createCore(enrollment, enrollment.masterFingerprint);
+  await restoreCatalog(core);
+  return lastCatalog;
 }
 
 export function syncedCatalog(): Catalog | null {
@@ -348,7 +376,7 @@ export class RollbackStore implements StateStore {
     return raw.repository.name === this.repository.name;
   }
 
-  async write(state: ReaderState): Promise<void> {
+  async write(state: ReaderState, encryptedCatalog: Uint8Array): Promise<void> {
     const record: RollbackRecord = {
       repository: state.repository,
       deviceId: state.deviceId,
@@ -362,9 +390,50 @@ export class RollbackStore implements StateStore {
     if (!stored || typeof stored !== 'object') throw new Error('enrollment missing');
     await chrome.storage.local.set({
       [ROLLBACK_KEY]: record,
+      [CATALOG_CACHE_KEY]: { ...record, ciphertext: bytesToBase64(encryptedCatalog) },
       'passmesh.enrollment.v1': { ...stored, syncInitialized: true },
     });
   }
+
+  async readCatalog(): Promise<{ state: ReaderState; encryptedCatalog: Uint8Array } | null> {
+    const raw = (await chrome.storage.local.get(CATALOG_CACHE_KEY))[CATALOG_CACHE_KEY];
+    if (raw === undefined) return null;
+    if (!isRecord(raw) || typeof raw.ciphertext !== 'string')
+      throw new Error('cached catalog invalid; re-enrollment required');
+    const ciphertext = raw.ciphertext;
+    const state = await this.read();
+    if (!state || !isRollbackRecord(raw)) throw new Error('cached catalog invalid; re-enrollment required');
+    if (!sameRollbackRecord(raw, state)) throw new Error('cached catalog invalid; re-enrollment required');
+    return { state, encryptedCatalog: base64ToBytes(ciphertext) };
+  }
+}
+
+function sameRollbackRecord(a: RollbackRecord, b: RollbackRecord): boolean {
+  return (
+    a.repository.owner === b.repository.owner &&
+    a.repository.name === b.repository.name &&
+    a.deviceId === b.deviceId &&
+    a.masterFingerprint === b.masterFingerprint &&
+    a.generation === b.generation &&
+    a.catalogHash === b.catalogHash &&
+    a.commit === b.commit &&
+    a.masterPublicKey === b.masterPublicKey
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(value: string): Uint8Array {
+  if (
+    value.length > 14 * 1024 * 1024 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+  )
+    throw new Error('cached catalog invalid; re-enrollment required');
+  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

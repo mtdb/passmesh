@@ -22,6 +22,7 @@ import {
   quiesceVault,
   readEntry,
   readFieldValue,
+  restoreCachedCatalog,
   runSerialized,
   secretSessionState,
   setSessionTimeout,
@@ -38,13 +39,38 @@ const readerProvider = new PassmeshCredentialProvider({ syncedCatalog, readEntry
 const stats = startBroker({
   provider: __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : readerProvider,
   fields: LOGIN_FIELDS,
+  linkPending: linkPendingOrigin,
   extra: handleExtensionMessage,
 });
 (globalThis as { __passmeshSpike?: unknown }).__passmeshSpike = stats;
+// MV3 has no persistent timer here: sync on browser startup/install, and restore
+// the encrypted cache on demand when a trusted UI asks for catalog state.
+chrome.runtime.onStartup.addListener(() => {
+  void syncVault()
+    .then(async () => readerProvider.refresh())
+    .catch(() => {});
+});
+chrome.runtime.onInstalled.addListener(() => {
+  void syncVault()
+    .then(async () => readerProvider.refresh())
+    .catch(() => {});
+});
 
 const extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
 let resetting = false;
 let resetEpoch = 0;
+
+async function linkPendingOrigin(origin: string, entryId: string): Promise<boolean> {
+  const catalog = syncedCatalog();
+  const entry = catalog?.entries.find((item) => item.id === entryId);
+  if (!catalog || !entry || resetting) return false;
+  await runSerialized(async () => {
+    if (resetting || syncedCatalog() !== catalog) throw new Error('catalog changed');
+    await mappings.set(origin, entryId, entry.path);
+    await readerProvider.refresh(catalog);
+  });
+  return true;
+}
 
 async function handleExtensionMessage(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
   if (!isTrustedPageSender(sender)) return undefined;
@@ -247,7 +273,7 @@ async function handleOriginMappingChange(
 
 async function handleCatalog(message: Record<string, unknown>): Promise<unknown> {
   if (!exactKeys(message, ['type'])) return undefined;
-  const catalog = syncedCatalog();
+  const catalog = syncedCatalog() ?? (await restoreCachedCatalog().catch(() => null));
   if (catalog === null) return { ok: false };
   return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
 }

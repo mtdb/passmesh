@@ -132,9 +132,15 @@ test('real provider syncs, links an exact origin, unlocks inline, fills, and fai
     const otherOriginPage = await context.newPage();
     await otherOriginPage.goto(`${ALPHA_OTHER_PORT}/login.html`);
     await decorated(otherOriginPage.locator('#password'));
-    const rejectedBefore = (await stats(worker)).rejected['no-candidates'] ?? 0;
-    await clickIndicator(otherOriginPage.locator('#password'));
-    await expect.poll(async () => (await stats(worker)).rejected['no-candidates'] ?? 0).toBeGreaterThan(rejectedBefore);
+    const otherPopup = await requestFill(context, extensionId, worker, otherOriginPage, 0);
+    await expect(otherPopup.getByRole('button', { name: `Link ${descriptor.path}` })).toBeVisible();
+    await otherPopup.getByRole('button', { name: `Link ${descriptor.path}` }).click();
+    await expect(otherPopup.getByRole('button', { name: descriptor.path, exact: true })).toBeVisible();
+    await otherPopup.getByRole('button', { name: descriptor.path, exact: true }).click();
+    await otherPopup.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
+    await otherPopup.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(otherOriginPage.locator('#password')).toHaveValue('value of dev/github');
+    await options.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:lock' }));
 
     // Selecting an entry while locked asks for the passphrase before any request.
     const locked = await requestFill(context, extensionId, worker, page, 1);

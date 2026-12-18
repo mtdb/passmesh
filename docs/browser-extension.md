@@ -26,9 +26,9 @@ Setup runs on the extension's options page, which opens in a tab so it survives 
 3. The extension creates its CK and SK. The user chooses a passphrase for SK.
 4. The extension shows a request file and code. The user approves it on the master and chooses the groups for this browser.
 5. The user enters the master fingerprint and checks for approval, which synchronizes the verified catalog. The first verified sync marks the device as approved. "Start over" removes the local enrollment during steps 4 and 5.
-6. To fill a login, the user links an entry to the site's exact HTTPS origin, clicks the passmesh icon in a login field, and selects the entry in the trusted popup. If the secret key is locked, the popup asks for the passphrase inline and sends it with that fill.
+6. To fill a login, the user clicks the passmesh icon in a login field and selects an entry in the trusted popup. If no entry is linked yet, that popup lets the user explicitly link one to the exact HTTPS origin derived from the browser's pending document, then select it to fill. If the secret key is locked, the popup asks for the passphrase inline and sends it with that fill.
 
-After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup shows the catalog held in worker memory and syncs only when the user asks.
+After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup uses a reverified encrypted catalog cache when available; sync also runs on browser startup and extension installation.
 
 The options page then holds settings: vault details and manual sync, the secret key timeout, every linked site, token replacement, and device removal.
 
@@ -46,7 +46,7 @@ The token only gives access to encrypted files. Steps 4 and 5 are what allow thi
 
 | Item | Where it is kept | Protection |
 | --- | --- | --- |
-| CK, GitHub token, saved generation, master fingerprint | Extension storage on disk | The user's system login only |
+| CK, GitHub token, saved generation, master fingerprint, encrypted catalog cache | Extension storage on disk | The user's system login only; catalog ciphertext is reverified against the pinned master whenever restored |
 | SK | Extension storage on disk | Its passphrase |
 | Unlocked SK | Service worker memory | Removed after the selected absolute timeout (5 minutes by default; 1, 15 minutes, or one-time use), on lock, or when the worker stops |
 
@@ -54,7 +54,7 @@ CK therefore unlocks automatically. Someone who copies the browser profile can r
 
 ## Autofill integration
 
-The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection, and the popup and options page control exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout in worker memory; worker suspension can lock earlier. Catalog names are held in memory and require another sync after the worker stops.
+The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and can create an exact-origin binding using only the origin derived from the pending browser document, never a page-supplied origin. The popup and options page also manage exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout in worker memory; worker suspension can lock earlier. Only encrypted catalog bytes are persisted; restoring them always repeats decryption, signature, fingerprint, format and rollback checks. A failed network sync is not reported as a successful sync.
 
 ## Constraints
 

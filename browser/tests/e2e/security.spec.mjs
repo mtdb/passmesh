@@ -21,14 +21,21 @@ for (const [name, origin] of [
   ['unmapped host', EVIL],
   ['same host, different port', ALPHA_OTHER_PORT],
 ]) {
-  test(`generic indicator reveals no entry availability on an ${name}`, async ({ context, worker }) => {
+  test(`indicator opens trusted selection without exposing availability on an ${name}`, async ({
+    context,
+    worker,
+    extensionId,
+  }) => {
     const page = await context.newPage();
     await page.goto(`${origin}/login.html`);
     await decorated(page.locator('#username'));
     await clickIndicator(page.locator('#username'));
     await page.waitForTimeout(300);
     expect((await stats(worker)).messages['passmesh:availability']).toBeUndefined();
-    expect((await stats(worker)).rejected['no-candidates']).toBeGreaterThan(0);
+    expect((await stats(worker)).messages['passmesh:request-fill']).toBeGreaterThan(0);
+    const popup = await openPopup(context, extensionId);
+    await expect(popup.getByText('FILL LOGIN', { exact: true })).toBeVisible();
+    expect((await pendingView(popup)).candidates).toEqual([]);
   });
 }
 

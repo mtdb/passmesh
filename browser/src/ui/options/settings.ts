@@ -64,7 +64,14 @@ async function syncNow(page: Page, sync: HTMLButtonElement, status: HTMLParagrap
   sync.disabled = true;
   status.textContent = 'Checking the catalog…';
   const outcome = await syncCatalog();
-  await renderSettings(page, outcome.ok ? 'Catalog verified.' : outcome.message);
+  const cached = await loadCatalog();
+  const message =
+    outcome.ok || cached === null
+      ? outcome.ok
+        ? 'Catalog verified.'
+        : outcome.message
+      : `Using previously verified catalog. ${outcome.message}`;
+  await renderSettings(page, message);
 }
 
 async function securitySection(): Promise<HTMLElement> {

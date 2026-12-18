@@ -80,6 +80,10 @@ export class PassmeshCredentialProvider {
     return this.entriesForOrigin(origin).map(({ id, path }) => ({ entryId: id, label: path }));
   }
 
+  allEntries(): Candidate[] {
+    return (this.catalog?.entries ?? []).map(({ id, path }) => ({ entryId: id, label: path }));
+  }
+
   async resolve(
     entryId: string,
     origin: string,

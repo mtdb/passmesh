@@ -14,6 +14,7 @@ import {
   parseAuthorize,
   parseAvailabilityRequest,
   parseFillRequest,
+  parseLinkPending,
   parsePendingQuery,
 } from '../shared/messages.js';
 
@@ -37,6 +38,7 @@ export type SpikeStats = { messages: Record<string, number>; rejected: Record<st
 export type BrokerOptions = {
   provider: CredentialProvider;
   fields: readonly Field[];
+  linkPending?: (origin: string, entryId: string) => Promise<boolean>;
   // Extra message handlers for the test-only harness build.
   extra?: (message: unknown, sender: Sender) => Promise<unknown> | undefined;
 };
@@ -45,6 +47,7 @@ export type BrokerOptions = {
 export type CredentialProvider = {
   availability(origin: string): Availability;
   candidates(origin: string): Candidate[];
+  allEntries(): Candidate[];
   resolve(
     entryId: string,
     origin: string,
@@ -69,6 +72,9 @@ class Broker {
     if (request !== null) return this.requestFill(request, sender);
     if (parsePendingQuery(message) !== null)
       return this.trusted(sender) ? this.pendingView() : this.reject('untrusted-ui');
+    const link = parseLinkPending(message);
+    if (link !== null)
+      return this.trusted(sender) ? this.linkPending(link.requestId, link.entryId) : this.reject('untrusted-ui');
     const authorize = parseAuthorize(message);
     if (authorize !== null) {
       return this.trusted(sender)
@@ -121,7 +127,7 @@ class Broker {
     if (
       !(await this.hasSitePermission(context.origin)) ||
       epoch !== this.authorizationEpoch ||
-      this.options.provider.candidates(context.origin).length === 0
+      this.options.provider.allEntries().length === 0
     ) {
       return this.reject('no-candidates');
     }
@@ -166,8 +172,21 @@ class Broker {
       inFrame: current.frameId !== 0,
       fields: current.fields,
       candidates: this.options.provider.candidates(current.origin),
+      entries: this.options.provider.allEntries(),
       popupOpened: current.popupOpened,
     };
+  }
+
+  private async linkPending(requestId: string, entryId: string): Promise<{ ok: boolean }> {
+    const current = this.live();
+    if (
+      !current ||
+      current.requestId !== requestId ||
+      !this.options.provider.allEntries().some((entry) => entry.entryId === entryId) ||
+      !(await this.grantIsValid(current.origin, current.epoch))
+    )
+      return { ok: false };
+    return { ok: (await this.options.linkPending?.(current.origin, entryId)) === true };
   }
 
   private async authorize(requestId: string, entryId: string, passphrase: string | null): Promise<FillResult> {

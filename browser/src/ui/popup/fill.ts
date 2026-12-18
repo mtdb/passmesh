@@ -35,11 +35,54 @@ export function renderFill(view: PendingView, hasSecretKey: boolean, onBrowse: (
     list.append(item);
   }
   if (view.candidates.length === 0)
-    card.append(paragraph('No entry is linked to this site. Link one in the This site tab.', 'hint'));
+    card.append(paragraph('No entry is linked to this site. Choose one to link it to this exact origin.', 'hint'));
+  const linkList = element('ul', 'choices');
+  if (view.candidates.length === 0) {
+    for (const entry of view.entries) {
+      const link = createButton(`Link ${entry.label}`, 'choice');
+      link.addEventListener(
+        'click',
+        () => void linkPendingEntry(view, entry, linkList, list, unlockHost, status, hasSecretKey),
+      );
+      const item = element('li');
+      item.append(link);
+      linkList.append(item);
+    }
+  }
   const browse = createButton('Show all entries', 'link');
   browse.addEventListener('click', onBrowse);
-  card.append(list, unlockHost, status, browse);
+  card.append(list, linkList, unlockHost, status, browse);
   return card;
+}
+
+async function linkPendingEntry(
+  view: PendingView,
+  entry: { entryId: string; label: string },
+  links: HTMLUListElement,
+  list: HTMLUListElement,
+  unlockHost: HTMLElement,
+  status: HTMLParagraphElement,
+  hasSecretKey: boolean,
+): Promise<void> {
+  for (const button of links.querySelectorAll('button')) button.disabled = true;
+  const result = await send({ type: 'passmesh:link-pending', requestId: view.requestId, entryId: entry.entryId }).catch(
+    () => null,
+  );
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
+    status.textContent = 'Could not link this entry. The request may have expired.';
+    return;
+  }
+  status.textContent = `Linked ${entry.label}. Select it below to fill.`;
+  const button = createButton(entry.label, 'choice');
+  button.dataset.entryId = entry.entryId;
+  button.addEventListener(
+    'click',
+    () => void authorizeCandidate({ view, entryId: entry.entryId, list, unlockHost, status, hasSecretKey }),
+  );
+  const item = element('li');
+  item.append(button);
+  list.append(item);
+  links.replaceChildren();
 }
 
 type Selection = {

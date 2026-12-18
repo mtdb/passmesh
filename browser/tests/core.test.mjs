@@ -823,6 +823,7 @@ test('broker drops in-flight authorization after a newer request or sync invalid
     const provider = {
       availability: () => ({ username: true, password: false, totp: false }),
       candidates: () => [{ entryId: 'entry-one', label: 'example/login' }],
+      allEntries: () => [{ entryId: 'entry-one', label: 'example/login' }],
       resolve: () => {
         const index = resolveCount++;
         starts[index].resolve();
@@ -899,6 +900,7 @@ test('broker rejects provider values outside the fields requested by the user', 
     const provider = {
       availability: () => ({ username: true, password: true, totp: false }),
       candidates: () => [{ entryId: 'entry-one', label: 'example/login' }],
+      allEntries: () => [{ entryId: 'entry-one', label: 'example/login' }],
       resolve: async () => ({ username: 'synthetic-user', password: 'synthetic-password' }),
     };
     broker.startBroker({ provider, fields: ['username', 'password', 'totp'] });

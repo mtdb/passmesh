@@ -19,6 +19,7 @@ export type FillRequest = { type: 'passmesh:request-fill'; targetId: string; fie
 // Trusted popup -> background.
 export type PendingQuery = { type: 'passmesh:get-pending' };
 export type Authorize = { type: 'passmesh:authorize'; requestId: string; entryId: string; passphrase?: string };
+export type LinkPending = { type: 'passmesh:link-pending'; requestId: string; entryId: string };
 
 // Background -> one content script document.
 export type FillCommand = { type: 'passmesh:fill'; targetId: string; values: FillValues };
@@ -43,6 +44,7 @@ export type PendingView = {
   inFrame: boolean;
   fields: Field[];
   candidates: Candidate[];
+  entries: Candidate[];
   popupOpened: boolean;
 };
 
@@ -91,6 +93,13 @@ export function parsePendingQuery(message: unknown): PendingQuery | null {
   return isRecord(message) && hasExactKeys(message, ['type']) && message.type === 'passmesh:get-pending'
     ? { type: 'passmesh:get-pending' }
     : null;
+}
+
+export function parseLinkPending(message: unknown): LinkPending | null {
+  if (!isRecord(message) || !hasExactKeys(message, ['type', 'requestId', 'entryId'])) return null;
+  if (message.type !== 'passmesh:link-pending' || !isUuidString(message.requestId) || !isEntryId(message.entryId))
+    return null;
+  return { type: 'passmesh:link-pending', requestId: message.requestId, entryId: message.entryId };
 }
 
 function hasAuthorizeKeys(message: Record<string, unknown>): boolean {

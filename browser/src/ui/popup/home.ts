@@ -86,11 +86,13 @@ async function synchronize(home: Home, sync: HTMLButtonElement): Promise<void> {
   home.panel.replaceChildren(paragraph('Checking the catalog…', 'hint'));
   home.status.textContent = 'Syncing…';
   const outcome = await syncCatalog();
-  home.catalog = outcome.ok ? await loadCatalog() : null;
+  home.catalog = await loadCatalog();
   sync.disabled = false;
   // A sync always locks the secret key.
   announceSessionChange();
   describeCatalog(home);
-  if (!outcome.ok) home.status.textContent = outcome.message;
+  if (!outcome.ok)
+    home.status.textContent =
+      home.catalog === null ? outcome.message : `Using previously verified catalog. ${outcome.message}`;
   await showTab(home, home.active);
 }

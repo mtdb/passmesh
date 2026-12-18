@@ -58,10 +58,18 @@ test('rollback storage persists metadata only and rejects a missing record after
       entries: [{ id: 'secret-name', path: 'private/name', sha256: 'x', fields: [] }],
     },
   };
-  await store.write(state);
+  await store.write(state, new Uint8Array([1, 2, 3]));
   const persisted = values.get('passmesh.rollback.v1');
   assert.equal(Object.hasOwn(persisted, 'catalog'), false);
   assert.equal(JSON.stringify(persisted).includes('secret-name'), false);
+  const cached = values.get('passmesh.catalog-cache.v1');
+  assert.equal(cached.ciphertext, 'AQID');
+  assert.equal(JSON.stringify(cached).includes('secret-name'), false);
+  const restored = await store.readCatalog();
+  assert.deepEqual([...restored.encryptedCatalog], [1, 2, 3]);
+  values.set('passmesh.catalog-cache.v1', { ...cached, generation: 3 });
+  await assert.rejects(store.readCatalog(), /cached catalog invalid/);
+  values.set('passmesh.catalog-cache.v1', cached);
   values.delete('passmesh.rollback.v1');
   const restarted = new RollbackStore(state.repository, state.deviceId, state.masterFingerprint);
   await assert.rejects(restarted.read(), /rollback state missing/);

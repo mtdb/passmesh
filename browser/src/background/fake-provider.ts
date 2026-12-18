@@ -62,6 +62,10 @@ export class FakeProvider {
     return this.forOrigin(origin).map((entry) => ({ entryId: entry.id, label: entry.label }));
   }
 
+  allEntries(): Candidate[] {
+    return this.entries.map((entry) => ({ entryId: entry.id, label: entry.label }));
+  }
+
   // Releases only the requested fields of one entry, and only for its own origins.
   async resolve(entryId: string, origin: string, fields: readonly Field[]): Promise<FillValues | null> {
     const entry = this.forOrigin(origin).find((candidate) => candidate.id === entryId);

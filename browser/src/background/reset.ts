@@ -3,6 +3,7 @@ import { initializeEnrollmentStorage } from './enrollment-store.js';
 const LOCAL_KEYS = [
   'passmesh.enrollment.v1',
   'passmesh.rollback.v1',
+  'passmesh.catalog-cache.v1',
   'passmesh.secret.timeout.v1',
   'passmesh.origin-mappings.v1',
 ] as const;

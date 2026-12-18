@@ -49,6 +49,7 @@ test('local reset requires confirmation and quiesces before removing enrollment 
     assert.deepEqual(calls.find(([name]) => name === 'remove')[1], [
       'passmesh.enrollment.v1',
       'passmesh.rollback.v1',
+      'passmesh.catalog-cache.v1',
       'passmesh.secret.timeout.v1',
       'passmesh.origin-mappings.v1',
     ]);

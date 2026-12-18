@@ -71,7 +71,8 @@ remain. Do not weaken the gate to pass.
 - Standalone OTP pages and some formless or closed-shadow-root forms are not
   established as supported. No credential capture, vault publishing, or
   automatic submission is provided.
-- The catalog and unlocked key live in worker memory; worker suspension can
-  require another manual sync and unlock. Clipboard clearing is not guaranteed.
+- Unlocked key material lives in worker memory; worker suspension can require
+  another unlock. The encrypted catalog is cached and reverified on restore.
+  Clipboard clearing is not guaranteed.
 - Browser profile access can expose the token, catalog key and local metadata.
   The current work is not an independent security review or production approval.

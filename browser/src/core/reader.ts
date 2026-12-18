@@ -47,7 +47,8 @@ export type ReaderState = {
 export interface StateStore {
   read(): Promise<ReaderState | null>;
   // Implementations must atomically replace the complete record.
-  write(state: ReaderState): Promise<void>;
+  write(state: ReaderState, encryptedCatalog: Uint8Array): Promise<void>;
+  readCatalog(): Promise<{ state: ReaderState; encryptedCatalog: Uint8Array } | null>;
 }
 
 function identityChanged(
@@ -110,8 +111,29 @@ export class ReaderCore {
       commit: snapshot.commit,
       catalog,
     };
-    await classified('storage', () => this.store.write(next));
+    await classified('storage', () => this.store.write(next, snapshot.catalog));
     this.accepted = next;
+    return catalog;
+  }
+
+  /** Restore only encrypted bytes; decrypt and verify them again before acceptance. */
+  async restore(): Promise<Catalog | null> {
+    const cached = await this.store.readCatalog();
+    if (!cached) return null;
+    const { state, encryptedCatalog } = cached;
+    if (state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinnedFingerprint.toLowerCase())
+      throw new ReaderSyncError('rollback');
+    const hash = await sha256(encryptedCatalog);
+    if (hash !== state.catalogHash) throw new ReaderSyncError('rollback');
+    const master = await classified('master', async () => {
+      const key = await parsePublicKey(state.masterPublicKey);
+      if ((await fingerprint(key)) !== this.pinnedFingerprint.toLowerCase()) throw new ReaderSyncError('master');
+      return key;
+    });
+    const plaintext = await this.decryptCatalog(encryptedCatalog, master);
+    const catalog = await classified('catalog-format', async () => parseCatalog(plaintext, this.deviceId));
+    if (catalog.generation !== state.generation) throw new ReaderSyncError('rollback');
+    this.accepted = { ...state, catalog };
     return catalog;
   }
 

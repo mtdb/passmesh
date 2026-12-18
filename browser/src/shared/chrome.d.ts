@@ -25,6 +25,8 @@ declare namespace chrome {
         ) => boolean | undefined,
       ): void;
     };
+    const onStartup: { addListener(callback: () => void): void };
+    const onInstalled: { addListener(callback: () => void): void };
   }
   namespace storage {
     namespace session {
