@@ -11,14 +11,13 @@ function parseAlgorithm(value: string | null): OtpParams['algorithm'] {
   return ALGORITHMS[algorithm as keyof typeof ALGORITHMS];
 }
 
-function integerParam(params: URLSearchParams, name: string, fallback: number, min: number, max: number): number {
+function integerParam(params: URLSearchParams, name: string, fallback: number, bounds: readonly [number, number]): number {
   const text = params.get(name);
   if (text === null) return fallback;
   if (!/^[0-9]+$/.test(text)) throw INVALID;
   const value = Number(text);
   if (!Number.isSafeInteger(value)) throw INVALID;
-  if (value < min) throw INVALID;
-  if (value > max) throw INVALID;
+  if (value < bounds[0] || value > bounds[1]) throw INVALID;
   return value;
 }
 
@@ -51,8 +50,8 @@ function parseOtpUri(value: string): OtpParams {
   if (uri.hostname.toLowerCase() !== 'totp') throw INVALID;
   const params = uri.searchParams;
   const algorithm = parseAlgorithm(params.get('algorithm'));
-  const digits = integerParam(params, 'digits', 6, 6, 8);
-  const period = integerParam(params, 'period', 30, 1, 3600);
+  const digits = integerParam(params, 'digits', 6, [6, 8]);
+  const period = integerParam(params, 'period', 30, [1, 3600]);
   return decodeSecret(params.get('secret') ?? '', algorithm, digits, period);
 }
 

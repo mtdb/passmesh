@@ -1,5 +1,6 @@
 """Package the built extension with stable order and timestamps."""
 
+from functools import partial
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -18,5 +19,5 @@ def add_file(archive: ZipFile, path: Path, root: Path) -> None:
 
 
 with ZipFile(dist / "passmesh-extension.zip", "w", compression=ZIP_DEFLATED) as archive:
-    for path in sorted(extension.rglob("*")):
-        add_file(archive, path, extension)
+    paths = sorted(extension.rglob("*"))
+    list(map(partial(add_file, archive, root=extension), paths))

@@ -144,8 +144,9 @@ async function handleOriginMappings(message: Record<string, unknown>): Promise<u
 }
 
 type MappingChange = 'set' | 'remove';
+type MappingRequest = { origin: string; entryId: string };
 
-function parseMappingRequest(message: Record<string, unknown>): { origin: string; entryId: string } | null {
+function parseMappingRequest(message: Record<string, unknown>): MappingRequest | null {
   const origin = message['origin'];
   const entryId = message['entryId'];
   if (typeof origin !== 'string') return null;
@@ -153,12 +154,12 @@ function parseMappingRequest(message: Record<string, unknown>): { origin: string
   return { origin, entryId };
 }
 
-async function applyMappingChange(change: MappingChange, origin: string, entryId: string, entryPath: string, requestEpoch: number): Promise<void> {
+async function applyMappingChange(change: MappingChange, request: MappingRequest, entryPath: string, requestEpoch: number): Promise<void> {
   await runSerialized(async () => {
     if (resetting) throw new Error('reset in progress');
     if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
-    if (change === 'set') await mappings.set(origin, entryId, entryPath);
-    else await mappings.remove(origin, entryId);
+    if (change === 'set') await mappings.set(request.origin, request.entryId, entryPath);
+    else await mappings.remove(request.origin, request.entryId);
   });
 }
 
@@ -172,7 +173,7 @@ async function handleOriginMappingChange(change: MappingChange, message: Record<
   invalidatePendingAuthorization();
   readerProvider.invalidate();
   try {
-    await applyMappingChange(change, request.origin, request.entryId, entry.path, requestEpoch);
+    await applyMappingChange(change, request, entry.path, requestEpoch);
     if (syncedCatalog() !== catalog) return { ok: false };
     return { ok: true };
   } finally {

@@ -10,6 +10,8 @@ export type ProviderReader = {
 
 type VerifiedEntry = Pick<Entry, 'id' | 'path' | 'fields'>;
 type FieldResult = { ok: true; value?: string } | { ok: false };
+type LookupContext = { canonical: string; entryId: string; epoch: number; catalogBinding: string };
+type ResolveContext = LookupContext & { entryPath: string };
 const EMPTY: Availability = { username: false, password: false, totp: false };
 const LOGIN_FIELDS = new Set<string>(['username', 'password', 'totp']);
 
@@ -82,42 +84,41 @@ export class PassmeshCredentialProvider {
     if (canonical === null) return null;
     if (catalog === null) return null;
     if (!validRequestedFields(fields)) return null;
-    const epoch = this.epoch;
-    const catalogBinding = catalogKey(catalog);
-    const descriptor = await this.boundDescriptor(canonical, entryId, catalog, epoch, catalogBinding);
+    const context: LookupContext = { canonical, entryId, epoch: this.epoch, catalogBinding: catalogKey(catalog) };
+    const descriptor = await this.boundDescriptor(context, catalog);
     if (descriptor === null) return null;
-    const entry = await this.verifiedEntry(entryId, descriptor, passphrase, epoch, catalogBinding);
+    const entry = await this.verifiedEntry(context, descriptor, passphrase);
     if (entry === null) return null;
     const byName = new Map(entry.fields.map(({ name, value }) => [name, value]));
-    return this.collectValues(byName, fields, canonical, entryId, descriptor.path, epoch, catalogBinding);
+    return this.collectValues(byName, fields, { ...context, entryPath: descriptor.path });
   }
 
-  private async boundDescriptor(canonical: string, entryId: string, catalog: Catalog, epoch: number, catalogBinding: string): Promise<CatalogEntry | null> {
+  private async boundDescriptor(context: LookupContext, catalog: Catalog): Promise<CatalogEntry | null> {
     // Re-read trusted storage at selection time so removal/revocation takes
     // effect even if a popup was open while the mapping changed.
     let mappings: OriginMapping[];
     try { mappings = await this.store.list(); } catch { return null; }
-    if (!this.isCurrent(epoch, catalogBinding)) return null;
-    const descriptor = catalog.entries.find((entry) => entry.id === entryId);
+    if (!this.isCurrent(context)) return null;
+    const descriptor = catalog.entries.find((entry) => entry.id === context.entryId);
     if (!descriptor) return null;
-    const binding = mappings.find((item) => item.origin === canonical && item.entryId === entryId);
+    const binding = mappings.find((item) => item.origin === context.canonical && item.entryId === context.entryId);
     if (!binding) return null;
     if (binding.entryPath !== descriptor.path) return null;
     return descriptor;
   }
 
-  private async verifiedEntry(entryId: string, descriptor: CatalogEntry, passphrase: string | null, epoch: number, catalogBinding: string): Promise<VerifiedEntry | null> {
+  private async verifiedEntry(context: LookupContext, descriptor: CatalogEntry, passphrase: string | null): Promise<VerifiedEntry | null> {
     let entry: VerifiedEntry | null;
-    try { entry = await this.reader.readEntry(entryId, passphrase); } catch { return null; }
-    if (!this.isCurrent(epoch, catalogBinding)) return null;
+    try { entry = await this.reader.readEntry(context.entryId, passphrase); } catch { return null; }
+    if (!this.isCurrent(context)) return null;
     return matchesDescriptor(entry, descriptor) ? entry : null;
   }
 
-  private async collectValues(byName: ReadonlyMap<string, string>, fields: readonly Field[], canonical: string, entryId: string, entryPath: string, epoch: number, catalogBinding: string): Promise<FillValues | null> {
+  private async collectValues(byName: ReadonlyMap<string, string>, fields: readonly Field[], context: ResolveContext): Promise<FillValues | null> {
     const values: FillValues = {};
     for (const field of fields) {
       if (field === 'totp') {
-        const result = await this.totpValue(byName, canonical, entryId, entryPath, epoch, catalogBinding);
+        const result = await this.totpValue(byName, context);
         if (!result.ok) return null;
         if (result.value !== undefined) values.totp = result.value;
         continue;
@@ -125,33 +126,34 @@ export class PassmeshCredentialProvider {
       const value = byName.get(field);
       if (value !== undefined) values[field] = value;
     }
-    if (!(await this.stillBound(epoch, catalogBinding, canonical, entryId, entryPath))) return null;
+    if (!(await this.stillBound(context))) return null;
     return Object.keys(values).length > 0 ? values : null;
   }
 
-  private async totpValue(byName: ReadonlyMap<string, string>, canonical: string, entryId: string, entryPath: string, epoch: number, catalogBinding: string): Promise<FieldResult> {
+  private async totpValue(byName: ReadonlyMap<string, string>, context: ResolveContext): Promise<FieldResult> {
     const seed = byName.get('otp');
     if (seed === undefined) return { ok: true };
     let code: string;
     try { code = await otpCode(seed, new Date()); } catch { return { ok: false }; }
-    if (!(await this.stillBound(epoch, catalogBinding, canonical, entryId, entryPath))) return { ok: false };
+    if (!(await this.stillBound(context))) return { ok: false };
     return { ok: true, value: code };
   }
 
-  private async stillBound(epoch: number, catalogBinding: string, canonical: string, entryId: string, entryPath: string): Promise<boolean> {
-    if (!this.isCurrent(epoch, catalogBinding)) return false;
-    return this.bindingStillExists(canonical, entryId, entryPath);
+  private async stillBound(context: ResolveContext): Promise<boolean> {
+    if (!this.isCurrent(context)) return false;
+    return this.bindingStillExists(context);
   }
 
-  private isCurrent(epoch: number, expectedCatalog: string): boolean {
+  private isCurrent(context: LookupContext): boolean {
     const liveCatalog = this.reader.syncedCatalog();
-    return epoch === this.epoch && this.catalog !== null && catalogKey(this.catalog) === expectedCatalog &&
-      liveCatalog !== null && catalogKey(liveCatalog) === expectedCatalog;
+    return context.epoch === this.epoch && this.catalog !== null && catalogKey(this.catalog) === context.catalogBinding &&
+      liveCatalog !== null && catalogKey(liveCatalog) === context.catalogBinding;
   }
 
-  private async bindingStillExists(origin: string, entryId: string, entryPath: string): Promise<boolean> {
+  private async bindingStillExists(context: ResolveContext): Promise<boolean> {
     try {
-      return (await this.store.list()).some((item) => item.origin === origin && item.entryId === entryId && item.entryPath === entryPath);
+      return (await this.store.list()).some((item) =>
+        item.origin === context.canonical && item.entryId === context.entryId && item.entryPath === context.entryPath);
     } catch { return false; }
   }
 
