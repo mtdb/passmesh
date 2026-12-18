@@ -27,7 +27,7 @@ for (const input of document.querySelectorAll('#login input')) {
     if (actual === tracked) return;
     tracked = actual;
     input.value = actual; // re-render from state
-    document.getElementById('state-' + input.id).value = actual;
+    document.getElementById(`state-${input.id}`).value = actual;
   });
 }
 </script>

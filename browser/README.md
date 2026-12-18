@@ -53,8 +53,12 @@ The repository field is retained for the current browser session when the popup
 closes; the token and passphrase are not retained as setup drafts. The setup
 screen links to GitHub's fine-grained token creation page.
 
+Use Node 24 and pnpm 12.18.0. `./scripts/quality.sh --fast` from the repository
+root runs the same checks as `pnpm run check`.
+
 ```sh
 pnpm install --frozen-lockfile   # dependency install scripts are disabled
+pnpm run lint                    # Biome lint and format check
 pnpm run typecheck
 pnpm run build                   # dist/extension, dist/test and dist/harness (TEST ONLY)
 pnpm run audit:bundle            # import boundaries, forbidden APIs, manifest

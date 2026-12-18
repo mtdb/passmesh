@@ -19,6 +19,9 @@ Usage: scripts/quality.sh [--fast|--full] [--base REF]
   --fast   Score policy tests, gofmt, go vet and go test (default).
            Go checks are skipped until go.mod exists. The ktfmt check,
            Android unit tests and Android Lint run once android/gradlew exists.
+           Browser Biome lint/format, typecheck, unit tests, build, bundle audit and Chromium
+           E2E run once browser/package.json exists; E2E is skipped when no
+           Chromium binary is found.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
            and the Go file score policy against REF...HEAD, plus an
            informational change-risk score.
@@ -190,6 +193,22 @@ if [[ -x android/gradlew ]]; then
   run_text android check_android
 else
   printf 'skip %-14s no android/gradlew yet\n' "android"
+fi
+
+if [[ -f browser/package.json ]]; then
+  run_text browser-lint pnpm --dir browser run lint
+  run_text browser-types pnpm --dir browser run typecheck
+  run_text browser-unit pnpm --dir browser run test:core
+  run_text browser-build pnpm --dir browser run build
+  run_text browser-audit pnpm --dir browser run audit:bundle
+  # The E2E fixtures launch this binary; see browser/README.md.
+  if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
+    run_text browser-e2e pnpm --dir browser run test:e2e
+  else
+    printf 'skip %-14s no Chromium; set PASSMESH_CHROMIUM to run browser E2E\n' "browser-e2e"
+  fi
+else
+  printf 'skip %-14s no browser/package.json\n' "browser"
 fi
 
 if [[ $MODE == full ]]; then

@@ -84,12 +84,12 @@ class StrictJsonParser {
   }
 
   private skipEscape(): void {
-    const escape = this.text[this.index++];
-    if (escape === 'u') {
+    const marker = this.text[this.index++];
+    if (marker === 'u') {
       this.skipUnicodeEscape();
       return;
     }
-    if (JSON_ESCAPES.has(escape ?? '')) return;
+    if (JSON_ESCAPES.has(marker ?? '')) return;
     invalid();
   }
 

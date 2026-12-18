@@ -17,7 +17,7 @@ declare namespace chrome {
     }
     const onMessage: {
       addListener(
-        callback: (message: unknown, sender: MessageSender, sendResponse: (response?: unknown) => void) => boolean | void,
+        callback: (message: unknown, sender: MessageSender, sendResponse: (response?: unknown) => void) => boolean | undefined,
       ): void;
     };
   }

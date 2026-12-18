@@ -22,7 +22,9 @@ test('strict JSON rejects duplicate keys, malformed UTF-8 and trailing data', as
   assert.throws(() => parseStrictJson(new Uint8Array([0xff]), 100));
   assert.throws(() => parseStrictJson(new TextEncoder().encode('{} true'), 100));
   assert.throws(() => parseStrictJson(new TextEncoder().encode('{"x":"\\ud800"}'), 100));
-  assert.equal(parseStrictJson(new TextEncoder().encode('{"__proto__":{"polluted":true}}'), 100)['__proto__'].polluted, true);
+  const parsed = parseStrictJson(new TextEncoder().encode('{"__proto__":{"polluted":true}}'), 100);
+  assert.equal(Object.getPrototypeOf(parsed), null);
+  assert.equal(Object.getOwnPropertyDescriptor(parsed, '__proto__')?.value.polluted, true);
 });
 
 test('catalog and entry validate Core bindings and rollback tuple', async () => {
@@ -145,7 +147,7 @@ test('GitHub transport pins every read to one commit and keeps credentials out o
       assert.equal(url.href.includes('synthetic-token'), false);
     }
     assert.equal(requests[0].url.searchParams.get('ref'), null, 'ref is resolved before Contents requests');
-    for (const { url, init } of requests.slice(1)) assert.equal(url.searchParams.get('ref'), sha);
+    for (const { url } of requests.slice(1)) assert.equal(url.searchParams.get('ref'), sha);
     assert.equal(requests[1].init.headers.Accept, 'application/vnd.github.raw+json');
   } finally { globalThis.fetch = originalFetch; }
 });

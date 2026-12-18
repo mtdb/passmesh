@@ -61,7 +61,7 @@ async function verifyRequest(popup) {
   await popup.getByRole('button', { name: 'Copy command' }).click();
   await expect(popup.getByRole('button', { name: 'Command copied' })).toBeVisible();
   expect(await popup.evaluate(() => window.copiedCommand)).toBe(`passmesh device add ${text}`);
-  const status = await popup.locator('#app').innerText();
+  const status = await popup.locator('#app').textContent();
   expect(status).toContain('compare code');
   expect(status).not.toContain(TOKEN);
   expect(status).not.toContain(PASSPHRASE);
@@ -134,7 +134,7 @@ async function verifyPendingSync(popup) {
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
   await expect(popup.getByText('No published catalog is ready yet. Try again after the master publishes.')).toBeVisible();
   expect(await popup.evaluate(() => window.mockState.syncMessages)).toEqual([{ type: 'passmesh:sync' }]);
-  expect(await popup.locator('#app').innerText()).not.toContain('secret entry name');
+  expect(await popup.locator('#app').textContent()).not.toContain('secret entry name');
 }
 
 async function verifySyncedCatalog(popup) {
@@ -172,7 +172,7 @@ async function verifySessionLifecycle(popup) {
   await expect(popup.getByLabel('Secret key passphrase to unlock')).toHaveValue('');
   await popup.getByRole('button', { name: 'Lock' }).click();
   expect(await popup.evaluate(() => window.mockState.lockMessages)).toEqual([{ type: 'passmesh:lock' }]);
-  expect(await popup.locator('#app').innerText()).not.toContain('synthetic-unlock-passphrase');
+  expect(await popup.locator('#app').textContent()).not.toContain('synthetic-unlock-passphrase');
 
   await popup.getByLabel('Exact HTTPS origin').fill('https://example.com');
   await popup.getByRole('button', { name: 'Map entry to this origin' }).click();

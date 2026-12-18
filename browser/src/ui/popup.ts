@@ -65,7 +65,7 @@ function createButton(text: string, className?: string): HTMLButtonElement {
   return button;
 }
 
-function describe(result: FillResult): string {
+function describeResult(result: FillResult): string {
   return result.ok ? `Filled: ${result.filled.join(', ')}.` : `Not filled (${result.reason}).`;
 }
 
@@ -135,7 +135,7 @@ async function renderFillRequest(): Promise<void> {
 
 function createCandidateItem(view: PendingView, candidate: PendingView['candidates'][number], list: HTMLUListElement): HTMLLIElement {
   const button = createButton(candidate.label);
-  button.dataset['entryId'] = candidate.entryId;
+  button.dataset.entryId = candidate.entryId;
   button.addEventListener('click', () => { void authorizeCandidate(view, candidate, list); });
   const item = document.createElement('li');
   item.append(button);
@@ -156,7 +156,13 @@ async function authorizeCandidate(view: PendingView, candidate: PendingView['can
     entryId: candidate.entryId,
     ...(passphrase === null ? {} : { passphrase }),
   })) as FillResult;
-  app.append(paragraph(describe(result), 'result'));
+  app.append(paragraph(describeResult(result), 'result'));
+}
+
+function fieldsPanel(): HTMLDivElement {
+  const panel = document.createElement('div');
+  panel.className = 'fields';
+  return panel;
 }
 
 async function renderEnrollment(): Promise<void> {
@@ -186,12 +192,12 @@ async function createEnrollmentForm(section: HTMLElement): Promise<EnrollmentFor
   const next = createButton('Continue', 'primary');
   const error = paragraph('', 'error');
   error.setAttribute('role', 'status');
-  const panels = Array.from({ length: 3 }, () => document.createElement('div'));
-  for (const panel of panels) panel.className = 'fields';
-  const connection = addConnectionInputs(panels[0]!);
+  const [connectionPanel, devicePanel, passphrasePanel] = [fieldsPanel(), fieldsPanel(), fieldsPanel()];
+  const panels = [connectionPanel, devicePanel, passphrasePanel];
+  const connection = addConnectionInputs(connectionPanel);
   await loadRepositoryDraft(connection.repository, error);
-  const device = addDeviceInputs(panels[1]!);
-  const passphrase = addPassphraseInputs(panels[2]!);
+  const device = addDeviceInputs(devicePanel);
+  const passphrase = addPassphraseInputs(passphrasePanel);
   steps.append(...panels);
   actions.append(back, next);
   section.append(progress, heading, intro, steps, error, actions);
@@ -294,8 +300,8 @@ function updateEnrollmentStep(form: EnrollmentForm): void {
   ];
   const step = form.step;
   form.progress.textContent = `READER SETUP  /  ${step + 1} OF 3`;
-  form.heading.textContent = titles[step]!;
-  form.intro.textContent = descriptions[step]!;
+  form.heading.textContent = titles[step] ?? '';
+  form.intro.textContent = descriptions[step] ?? '';
   form.panels.forEach((panel, index) => { panel.hidden = index !== step; });
   form.back.hidden = step === 0;
   form.next.textContent = step === 2 ? 'Create enrollment request' : 'Continue';
@@ -511,7 +517,7 @@ function createCatalogSearch(): HTMLInputElement {
 function bindCatalogSearch(search: HTMLInputElement, list: HTMLUListElement): void {
   search.addEventListener('input', () => {
     const query = search.value.trim().toLowerCase();
-    for (const item of list.querySelectorAll<HTMLLIElement>('li')) item.hidden = !item.dataset['entryPath']?.includes(query);
+    for (const item of list.querySelectorAll<HTMLLIElement>('li')) item.hidden = !item.dataset.entryPath?.includes(query);
   });
 }
 
@@ -522,7 +528,7 @@ function createCatalogItem(view: SyncView, entry: CatalogEntryView): HTMLLIEleme
   const detail = document.createElement('div');
   for (const fieldName of entry.fields) detail.append(createFieldRow(view, entry, fieldName));
   item.append(detail);
-  item.dataset['entryPath'] = entry.path.toLowerCase();
+  item.dataset.entryPath = entry.path.toLowerCase();
   return item;
 }
 
@@ -829,10 +835,10 @@ function exactHttpsOrigin(value: string): string | null {
 
 function parseOriginMappings(value: unknown, catalog: CatalogEntryView[]): OriginMappingView[] | null {
   if (!isRecord(value)) return null;
-  if (value['ok'] !== true) return null;
-  if (!Array.isArray(value['mappings'])) return null;
-  if (value['mappings'].length > 10000) return null;
-  return parseOriginMappingRows(value['mappings'], catalog);
+  if (value.ok !== true) return null;
+  if (!Array.isArray(value.mappings)) return null;
+  if (value.mappings.length > 10000) return null;
+  return parseOriginMappingRows(value.mappings, catalog);
 }
 
 function parseOriginMappingRows(candidates: unknown[], catalog: CatalogEntryView[]): OriginMappingView[] | null {
@@ -849,9 +855,9 @@ function parseOriginMappingRows(candidates: unknown[], catalog: CatalogEntryView
 
 function parseOriginMappingRow(candidate: unknown): OriginMappingView | null {
   if (!isRecord(candidate)) return null;
-  const origin = candidate['origin'];
-  const entryId = candidate['entryId'];
-  const entryPath = candidate['entryPath'];
+  const origin = candidate.origin;
+  const entryId = candidate.entryId;
+  const entryPath = candidate.entryPath;
   if (typeof origin !== 'string') return null;
   if (exactHttpsOrigin(origin) !== origin) return null;
   if (typeof entryId !== 'string') return null;
@@ -861,10 +867,10 @@ function parseOriginMappingRow(candidate: unknown): OriginMappingView | null {
 
 function parseCatalogView(value: unknown): CatalogEntryView[] | null {
   if (!isRecord(value)) return null;
-  if (value['ok'] !== true) return null;
-  if (!Array.isArray(value['entries'])) return null;
-  if (value['entries'].length > 10000) return null;
-  return parseCatalogEntries(value['entries']);
+  if (value.ok !== true) return null;
+  if (!Array.isArray(value.entries)) return null;
+  if (value.entries.length > 10000) return null;
+  return parseCatalogEntries(value.entries);
 }
 
 function parseCatalogEntries(candidates: unknown[]): CatalogEntryView[] | null {
@@ -882,13 +888,13 @@ function parseCatalogEntries(candidates: unknown[]): CatalogEntryView[] | null {
 
 function parseCatalogEntryView(candidate: unknown): CatalogEntryView | null {
   if (!isRecord(candidate)) return null;
-  const id = candidate['id'];
-  const path = candidate['path'];
+  const id = candidate.id;
+  const path = candidate.path;
   if (typeof id !== 'string') return null;
   if (!UUID.test(id)) return null;
   if (typeof path !== 'string') return null;
   if (path.length === 0 || path.length > 1024) return null;
-  const fields = parseCatalogFields(candidate['fields']);
+  const fields = parseCatalogFields(candidate.fields);
   if (fields === null) return null;
   return { id, path, fields };
 }

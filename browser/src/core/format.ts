@@ -24,7 +24,7 @@ function validIssuedAt(value: string): boolean {
   const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return day <= days[month - 1]! && Number.isFinite(Date.parse(value));
+  return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(value));
 }
 
 function boundedName(v: unknown): v is string {

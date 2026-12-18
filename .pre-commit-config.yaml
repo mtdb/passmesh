@@ -18,6 +18,20 @@ repos:
         pass_filenames: false
         files: (\.go|^go\.(mod|sum))$|^(android|testdata)/
         stages: [pre-commit]
+      - id: browser-lint
+        name: browser Biome
+        entry: pnpm --dir browser run lint
+        language: system
+        files: ^browser/
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: browser-typecheck
+        name: browser TypeScript
+        entry: pnpm --dir browser run typecheck
+        language: system
+        files: ^browser/
+        pass_filenames: false
+        stages: [pre-commit]
       - id: repowise-security
         name: repowise security
         entry: repowise security check --staged --fail-on high

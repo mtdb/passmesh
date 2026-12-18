@@ -1,7 +1,7 @@
 import type { Availability, Candidate, Field, FillValues } from '../shared/messages.js';
 import { otpCode } from '../core/otp.js';
 import type { Catalog, CatalogEntry, Entry } from '../core/format.js';
-import { canonicalHttpsOrigin, OriginMappingStore, type OriginMapping } from './origin-mappings.js';
+import { canonicalHttpsOrigin, type OriginMappingStore, type OriginMapping } from './origin-mappings.js';
 
 export type ProviderReader = {
   syncedCatalog(): Catalog | null;
@@ -12,7 +12,6 @@ type VerifiedEntry = Pick<Entry, 'id' | 'path' | 'fields'>;
 type FieldResult = { ok: true; value?: string } | { ok: false };
 type LookupContext = { canonical: string; entryId: string; epoch: number; catalogBinding: string };
 type ResolveContext = LookupContext & { entryPath: string };
-const EMPTY: Availability = { username: false, password: false, totp: false };
 const LOGIN_FIELDS = new Set<string>(['username', 'password', 'totp']);
 
 function parseOrigin(origin: string): string | null {

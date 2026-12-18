@@ -11,7 +11,7 @@
 | DuckDuckGo Autofill | `998455fc57fc2881c6d87545e4cfd6fa980bceeb` (2026-12-16), Apache-2.0, unmodified |
 | Content Scope Scripts | `4b7100465e1d738d472eac0a866cfd2c8c02ea35`, the revision upstream's lockfile pins |
 | Transitive runtime code | immutable-json-patch 6.0.2 (ISC), urlpattern-polyfill 10.1.0 (MIT) |
-| Build/test tools | esbuild 0.28.2, TypeScript 7.0.2, @playwright/test 1.65.2 |
+| Build/test tools | esbuild 0.28.2, TypeScript 7.0.2, @playwright/test 1.65.2, @biomejs/biome 2.6.9 (lint/format only, not bundled) |
 | Browser | Chromium 158.0.8127.88 (Arch Linux), headless, disposable profile per test |
 | Toolchain | Node 24.16.0, pnpm 12.18.0 |
 

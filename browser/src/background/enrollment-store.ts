@@ -70,9 +70,9 @@ function hasStringFields(record: Record<string, unknown>, fields: readonly strin
 
 function isPendingEnrollment(value: unknown): value is PendingEnrollment {
   if (!isRecord(value)) return false;
-  if (value['state'] !== 'pending') return false;
+  if (value.state !== 'pending') return false;
   if (!hasStringFields(value, STRING_FIELDS)) return false;
-  const fingerprint = value['masterFingerprint'];
+  const fingerprint = value.masterFingerprint;
   if (fingerprint === null) return true;
   return typeof fingerprint === 'string';
 }

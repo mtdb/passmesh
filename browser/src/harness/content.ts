@@ -32,7 +32,7 @@ class HarnessTransport extends PassmeshTransport {
       for (const [group, value] of Object.entries(params)) {
         if (typeof value === 'object' && value !== null) shape[group] = Object.keys(value).sort();
       }
-      await chrome.runtime.sendMessage({ type: 'harness:store-form-data', trigger: String(params['trigger']), shape });
+      await chrome.runtime.sendMessage({ type: 'harness:store-form-data', trigger: String(params.trigger), shape });
       return { success: {} };
     }
     return super.send(call);

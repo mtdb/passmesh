@@ -32,11 +32,11 @@ function createSession(enrollment: PendingEnrollment, timeoutMs: number): Secret
   return new SecretSession((value) => unlockPrivateKey(enrollment.secretPrivateKey, value), timeoutMs, Date.now, wipeKey);
 }
 
-async function createCore(enrollment: PendingEnrollment): Promise<ReaderCore> {
+async function createCore(enrollment: PendingEnrollment, masterFingerprint: string): Promise<ReaderCore> {
   const repo = parseRepository(enrollment.repository);
-  const store = new RollbackStore(repo, enrollment.deviceId, enrollment.masterFingerprint!);
+  const store = new RollbackStore(repo, enrollment.deviceId, masterFingerprint);
   const github = new GitHubReader(repo, enrollment.token);
-  return new ReaderCore(github, store, enrollment.deviceId, enrollment.masterFingerprint!,
+  return new ReaderCore(github, store, enrollment.deviceId, masterFingerprint,
     async () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
     async () => { throw new Error('secret unlock required'); });
 }
@@ -59,7 +59,7 @@ export async function syncVault(): Promise<{ ok: boolean; status: 'synced' | 'pe
       activeIdentity = identity;
       secretSession = createSession(enrollment, await configuredTimeout());
     }
-    if (!core) core = await createCore(enrollment);
+    if (!core) core = await createCore(enrollment, enrollment.masterFingerprint);
     lastCatalog = await core.sync();
     return { ok: true, status: 'synced' };
   } catch {
@@ -230,7 +230,7 @@ export class RollbackStore implements StateStore {
   private async readMissingRollback(): Promise<ReaderState | null> {
     const enrollment = (await chrome.storage.local.get('passmesh.enrollment.v1'))['passmesh.enrollment.v1'];
     if (!enrollment || typeof enrollment !== 'object') return null;
-    if ((enrollment as Record<string, unknown>)['syncInitialized'] !== true) return null;
+    if ((enrollment as Record<string, unknown>).syncInitialized !== true) return null;
     throw new Error('rollback state missing; re-enrollment required');
   }
 
@@ -259,19 +259,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isRepository(value: unknown): value is { owner: string; name: string } {
   if (!isRecord(value)) return false;
-  if (typeof value['owner'] !== 'string') return false;
-  return typeof value['name'] === 'string';
+  if (typeof value.owner !== 'string') return false;
+  return typeof value.name === 'string';
 }
 
 const ROLLBACK_STRING_FIELDS = ['deviceId', 'masterFingerprint', 'masterPublicKey', 'catalogHash', 'commit'] as const;
 
 function hasRollbackFields(value: Record<string, unknown>): boolean {
-  if (!Number.isSafeInteger(value['generation'])) return false;
+  if (!Number.isSafeInteger(value.generation)) return false;
   return ROLLBACK_STRING_FIELDS.every((field) => typeof value[field] === 'string');
 }
 
 function isRollbackRecord(value: unknown): value is RollbackRecord {
   if (!isRecord(value)) return false;
-  if (!isRepository(value['repository'])) return false;
+  if (!isRepository(value.repository)) return false;
   return hasRollbackFields(value);
 }

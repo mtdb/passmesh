@@ -271,5 +271,5 @@ function topOrigin(url: string | undefined): string | null {
 function isFillResult(value: unknown): value is FillResult {
   if (typeof value !== 'object' || value === null) return false;
   const result = value as Record<string, unknown>;
-  return result['ok'] === true ? Array.isArray(result['filled']) : typeof result['reason'] === 'string';
+  return result.ok === true ? Array.isArray(result.filled) : typeof result.reason === 'string';
 }

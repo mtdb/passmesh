@@ -1,6 +1,6 @@
 import { decryptVerified, fingerprint, parsePublicKey } from './crypto.js';
 import { checkRollback, parseCatalog, parseEntry, parseVault, sha256, type Catalog, type CatalogEntry } from './format.js';
-import { GitHubReader, type Repository } from './github.js';
+import type { GitHubReader, Repository } from './github.js';
 import type { PrivateKey } from 'openpgp';
 
 export type ReaderState = {

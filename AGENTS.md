@@ -16,6 +16,8 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 ## Quality checks
 
 - After substantial edits, run `./scripts/quality.sh --fast` and fix failures. It runs `gofmt`, `go vet` and `go test`, and skips them until `go.mod` exists.
+- The fast gate also runs the browser extension's Biome lint and format check, typecheck, unit tests, build, bundle audit and Chromium E2E tests. E2E is skipped only when no Chromium binary is found; report that skip. Pre-commit hooks run Biome and the typecheck when `browser/` changes.
+- Browser code uses pnpm 12.18.0, Node 24, TypeScript strict mode and Biome (`browser/biome.json`); do not disable a Biome rule without a `biome-ignore` comment that gives the reason. Install with `pnpm install --frozen-lockfile` and keep the supply-chain settings in `browser/pnpm-workspace.yaml`.
 - Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
 - The full gate checks RepoWise's structure-only scores for changed Go files against the base: new files must score at least 9.00. Existing files may fall by at most 0.25, and files that scored at least 9.00 on the base must stay at or above 9.00. Review and fix larger regressions before finishing; report any blockers.
 - Use only the deterministic RepoWise checks as quality gates, never its model-backed commands.

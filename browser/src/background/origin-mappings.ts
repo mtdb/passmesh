@@ -87,7 +87,9 @@ function hasStringKeys(record: Record<string, unknown>, keys: readonly string[])
   return keys.every((key) => typeof record[key] === 'string');
 }
 
-function isMappingRecord(value: unknown): value is Record<string, string> {
+type MappingRecord = { origin: string; entryId: string; entryPath: string };
+
+function isMappingRecord(value: unknown): value is MappingRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   if (Object.keys(record).length !== 3) return false;
@@ -96,9 +98,8 @@ function isMappingRecord(value: unknown): value is Record<string, string> {
 
 function parseMapping(value: unknown): OriginMapping {
   if (!isMappingRecord(value)) return invalidMappings();
-  const origin = canonicalHttpsOrigin(value['origin']!);
-  const entryId = value['entryId']!;
-  const entryPath = value['entryPath']!;
+  const origin = canonicalHttpsOrigin(value.origin);
+  const { entryId, entryPath } = value;
   if (!UUID.test(entryId)) invalidMappings();
   if (!validPath(entryPath)) invalidMappings();
   return { origin, entryId, entryPath };

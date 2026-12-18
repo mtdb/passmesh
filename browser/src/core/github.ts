@@ -1,7 +1,6 @@
 declare const __PASSMESH_GITHUB_API__: string;
 const API = typeof __PASSMESH_GITHUB_API__ === 'string' ? __PASSMESH_GITHUB_API__ : 'https://api.github.com';
 const API_VERSION = '2022-11-28';
-const MAX_BODY = 11 * 1024 * 1024;
 
 export type Repository = { owner: string; name: string };
 export type SyncSnapshot = { repository: Repository; commit: string; vault: Uint8Array; catalog: Uint8Array };
@@ -164,7 +163,7 @@ function parseCommitSha(bytes: Uint8Array): string {
   }
   if (!body || typeof body !== 'object') throw new GitHubError('invalid-response');
   const object = (body as { object?: { type?: unknown; sha?: unknown } }).object;
-  if (!object || object.type !== 'commit') throw new GitHubError('invalid-response');
+  if (object?.type !== 'commit') throw new GitHubError('invalid-response');
   if (typeof object.sha !== 'string') throw new GitHubError('invalid-response');
   if (!/^[0-9a-f]{40,64}$/.test(object.sha)) throw new GitHubError('invalid-response');
   return object.sha;

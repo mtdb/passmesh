@@ -46,7 +46,7 @@ async function handleReset(): Promise<ResetResult | { ok: false; reason: 'reset-
 }
 
 async function routeExtensionMessage(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
-  switch (message['type']) {
+  switch (message.type) {
     case 'passmesh:enrollment-state': return handleEnrollmentState();
     case 'passmesh:replace-token': return handleReplaceToken(message, requestEpoch);
     case 'passmesh:sync': return handleSync(message, requestEpoch);
@@ -73,7 +73,7 @@ async function handleEnrollmentState(): Promise<unknown> {
 
 async function handleReplaceToken(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type', 'token'])) return undefined;
-  const token = message['token'];
+  const token = message.token;
   if (typeof token !== 'string') return { ok: false };
   const replaced = await runSerialized(async () => requestEpoch === resetEpoch && await replaceRepositoryToken(token));
   if (!replaced) return { ok: false };
@@ -110,15 +110,15 @@ async function handleSessionState(message: Record<string, unknown>): Promise<unk
 
 async function handleSetTimeout(message: Record<string, unknown>): Promise<unknown> {
   if (!exactKeys(message, ['type', 'timeoutMs'])) return undefined;
-  return setSessionTimeout(message['timeoutMs'] as number);
+  return setSessionTimeout(message.timeoutMs as number);
 }
 
 function parseReadFieldMessage(message: Record<string, unknown>): { entryId: string; fieldName: string; passphrase: string | null } | null {
-  if (typeof message['entryId'] !== 'string') return null;
-  if (typeof message['fieldName'] !== 'string') return null;
-  const passphrase = message['passphrase'];
+  if (typeof message.entryId !== 'string') return null;
+  if (typeof message.fieldName !== 'string') return null;
+  const passphrase = message.passphrase;
   if (passphrase !== null && typeof passphrase !== 'string') return null;
-  return { entryId: message['entryId'], fieldName: message['fieldName'], passphrase };
+  return { entryId: message.entryId, fieldName: message.fieldName, passphrase };
 }
 
 async function handleReadField(message: Record<string, unknown>): Promise<unknown> {
@@ -134,7 +134,7 @@ async function handleReadField(message: Record<string, unknown>): Promise<unknow
 
 async function handleUnlock(message: Record<string, unknown>): Promise<unknown> {
   if (!exactKeys(message, ['type', 'passphrase'])) return undefined;
-  const passphrase = message['passphrase'];
+  const passphrase = message.passphrase;
   if (typeof passphrase !== 'string' || passphrase.length > 4096) return { ok: false };
   invalidatePendingAuthorization();
   return unlockVault(passphrase);
@@ -159,8 +159,8 @@ type MappingChange = 'set' | 'remove';
 type MappingRequest = { origin: string; entryId: string };
 
 function parseMappingRequest(message: Record<string, unknown>): MappingRequest | null {
-  const origin = message['origin'];
-  const entryId = message['entryId'];
+  const origin = message.origin;
+  const entryId = message.entryId;
   if (typeof origin !== 'string') return null;
   if (typeof entryId !== 'string') return null;
   return { origin, entryId };
@@ -320,12 +320,12 @@ function isEnrollmentStringFields(value: Record<string, unknown>): boolean {
 
 function isPinMessage(value: unknown): value is { type: 'passmesh:pin-master'; fingerprint: string } {
   if (!isExactMessage(value, 'passmesh:pin-master', ['type', 'fingerprint'])) return false;
-  return typeof (value as Record<string, unknown>)['fingerprint'] === 'string';
+  return typeof (value as Record<string, unknown>).fingerprint === 'string';
 }
 
 function isExactMessage(value: unknown, type: string, keys: readonly string[]): boolean {
   if (!isRecord(value)) return false;
-  return value['type'] === type && exactKeys(value, keys);
+  return value.type === type && exactKeys(value, keys);
 }
 
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
@@ -345,7 +345,7 @@ chrome.permissions.onRemoved.addListener(({ origins = [] }) => {
 function isAccessMessage(value: unknown): value is { type: 'passmesh:site-access'; origin: string } {
   if (!isRecord(value)) return false;
   if (Object.keys(value).length !== 2) return false;
-  return value['type'] === 'passmesh:site-access' && typeof value['origin'] === 'string';
+  return value.type === 'passmesh:site-access' && typeof value.origin === 'string';
 }
 
 function isPopupSender(sender: chrome.runtime.MessageSender): boolean {

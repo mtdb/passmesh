@@ -74,7 +74,7 @@ export function newId(): string {
 }
 
 export function parseAvailabilityRequest(message: unknown): AvailabilityRequest | null {
-  return isRecord(message) && hasExactKeys(message, ['type']) && message['type'] === 'passmesh:availability'
+  return isRecord(message) && hasExactKeys(message, ['type']) && message.type === 'passmesh:availability'
     ? { type: 'passmesh:availability' }
     : null;
 }
@@ -88,7 +88,7 @@ export function parseFillRequest(message: unknown, allowed: readonly Field[]): F
 }
 
 export function parsePendingQuery(message: unknown): PendingQuery | null {
-  return isRecord(message) && hasExactKeys(message, ['type']) && message['type'] === 'passmesh:get-pending'
+  return isRecord(message) && hasExactKeys(message, ['type']) && message.type === 'passmesh:get-pending'
     ? { type: 'passmesh:get-pending' }
     : null;
 }
@@ -116,7 +116,7 @@ function validPassphrase(value: unknown): value is string {
 
 function parseAuthorizePassphrase(message: Record<string, unknown>): string | null | undefined {
   if (!Object.hasOwn(message, 'passphrase')) return undefined;
-  const value = message['passphrase'];
+  const value = message.passphrase;
   if (!validPassphrase(value)) return null;
   return value;
 }
@@ -124,10 +124,10 @@ function parseAuthorizePassphrase(message: Record<string, unknown>): string | nu
 export function parseAuthorize(message: unknown): Authorize | null {
   if (!isRecord(message)) return null;
   if (!hasAuthorizeKeys(message)) return null;
-  if (message['type'] !== 'passmesh:authorize') return null;
-  const requestId = message['requestId'];
+  if (message.type !== 'passmesh:authorize') return null;
+  const requestId = message.requestId;
   if (!isUuidString(requestId)) return null;
-  const entryId = message['entryId'];
+  const entryId = message.entryId;
   if (!isEntryId(entryId)) return null;
   const passphrase = parseAuthorizePassphrase(message);
   if (passphrase === null) return null;

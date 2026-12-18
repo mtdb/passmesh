@@ -16,6 +16,7 @@ export const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 export const test = base.extend({
   variant: ['test', { option: true }],
   server: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads fixture dependencies from this destructuring.
     async ({}, use) => {
       const server = await startServer();
       await use(server);
