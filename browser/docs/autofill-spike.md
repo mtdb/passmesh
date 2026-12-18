@@ -51,10 +51,18 @@ Two consecutive builds produced byte-identical output (SHA-256 of every file com
 
 ## Patches
 
-**None.** No upstream file is modified, and the classifier is untouched. The only
-build-time transformation is the one upstream's production build also applies:
-`*.zod.js` validator modules are replaced with `export const x = null` so zod is
-not bundled (`DeviceApiCall` skips validation for a null validator).
+**None.** No upstream file is modified, and the classifier is untouched. Two
+build-time transformations apply:
+
+- As in upstream's production build, `*.zod.js` validator modules are replaced
+  with `export const x = null` so zod is not bundled (`DeviceApiCall` skips
+  validation for a null validator).
+- `Form.js`'s import of `./inputStyles.js` resolves to
+  `src/autofill/duckduckgo/input-styles.ts`. It keeps upstream's exports,
+  icon layout and click area, and still asks upstream's input type config
+  whether a field gets an icon, but it draws the passmesh mark instead of
+  DuckDuckGo's key and TOTP icons. The bundle audit fails if the upstream module
+  is bundled instead.
 
 ## Adapter design
 

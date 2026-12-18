@@ -21,7 +21,11 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   const content = await inputs(variant, 'content');
   for (const path of content) {
     if (/^src\/(background|ui|core)\//.test(path)) fail(`${variant}/content imports privileged code: ${path}`);
+    if (path.endsWith('/@duckduckgo/autofill/src/Form/inputStyles.js'))
+      fail(`${variant}/content bundles upstream field icons instead of the passmesh mark`);
   }
+  if (!content.includes('src/autofill/duckduckgo/input-styles.ts'))
+    fail(`${variant}/content lacks the passmesh field icon styles`);
   const background = await inputs(variant, 'background');
   for (const path of background) {
     if (path.includes('@duckduckgo')) fail(`${variant}/background imports DuckDuckGo code: ${path}`);
@@ -90,6 +94,11 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   if (!notices.includes('OpenPGP.js') || !openpgpLicense.includes('GNU LESSER GENERAL PUBLIC LICENSE'))
     fail(`${variant}: OpenPGP.js license or notice missing`);
   if (manifest.manifest_version !== 3) fail(`${variant}: not MV3`);
+  const iconPaths = [...Object.values(manifest.icons ?? {}), ...Object.values(manifest.action?.default_icon ?? {})];
+  if (!manifest.icons?.['128']) fail(`${variant}: no 128 px icon`);
+  for (const path of new Set(iconPaths)) {
+    await readFile(join(root, 'dist', variant, path)).catch(() => fail(`${variant}: missing icon ${path}`));
+  }
   if (JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'storage'])) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }

@@ -30,6 +30,8 @@ Setup runs on the extension's options page, which opens in a tab so it survives 
 
 After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup uses a reverified encrypted catalog cache when available; sync also runs on browser startup and extension installation.
 
+The extension and field icons use the passmesh mark. The toolbar icon is a graphite tile, so it reads on light and dark toolbars; Chrome has no light or dark manifest icons. A field shows the light mark (graphite strokes) or the dark mark (warm-white strokes), chosen from the field's opaque background color or, if that is transparent or unknown, its text color. It defaults to the light mark. The choice reads only the page's own styles.
+
 The options page then holds settings: vault details and manual sync, the secret key timeout, every linked site, token replacement, and device removal.
 
 The token only gives access to encrypted files. Steps 4 and 5 are what allow this device to open entries.

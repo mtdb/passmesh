@@ -56,6 +56,18 @@ declare module '@duckduckgo/autofill/src/Form/Form.js' {
   }
 }
 
+// Used by input-styles.ts only to ask whether upstream would draw an icon.
+declare module '@duckduckgo/autofill/src/Form/inputTypeConfig.js' {
+  import type { Form } from '@duckduckgo/autofill/src/Form/Form.js';
+  export type IconInput = HTMLInputElement | HTMLSelectElement;
+  type IconGetter = (input: IconInput, form: Form) => string;
+  export function getInputConfig(input: IconInput): {
+    getIconBase: IconGetter;
+    getIconFilled: IconGetter;
+    getIconAlternate: IconGetter;
+  };
+}
+
 declare module '@duckduckgo/autofill/src/UI/controllers/UIController.js' {
   import type { Form } from '@duckduckgo/autofill/src/Form/Form.js';
   export type AttachTooltipArgs = {

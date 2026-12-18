@@ -76,6 +76,11 @@ They bind ports 8443 and 8444 on 127.0.0.1 and serve fixtures on
 `https://alpha.localhost:8443`, `https://beta.localhost:8443` and
 `https://evil.localhost:8443`. Chromium accepts only the run's throwaway certificate.
 
+Brand assets live in `src/brand`. Chrome does not accept SVG extension icons,
+so the PNGs in `src/brand/icons` are committed. After changing
+`passmesh-icon.svg`, run `scripts/render-icons.sh` to render them again; it
+needs `rsvg-convert` and ImageMagick.
+
 `dist/harness` re-enables upstream form capture and its unmodified fill routine
 in order to observe them. Never load it for anything but tests.
 

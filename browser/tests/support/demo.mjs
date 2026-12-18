@@ -25,7 +25,7 @@ const context = await chromium.launchPersistentContext(profile, {
 const page = context.pages()[0] ?? (await context.newPage());
 await page.goto('https://alpha.localhost:8443/');
 console.log('Demo running. Fixtures: https://alpha.localhost:8443/ and https://beta.localhost:8443/otp-login.html');
-console.log('Click the key icon inside a login field, then pick an entry in the passmesh popup.');
+console.log('Click the passmesh icon inside a login field, then pick an entry in the passmesh popup.');
 await new Promise((resolve) => context.on('close', resolve));
 await server.close();
 await rm(profile, { recursive: true, force: true });
