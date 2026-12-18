@@ -34,6 +34,8 @@ The site link picker opens on request. Entry details show masked fields and a si
 
 Entry icons default to a generated initial and color. From entry details, the user can choose a local raster image or explicitly import `/favicon.ico` from a linked HTTPS origin; importing contacts that site without credentials and rejects redirects. Images are size-limited, converted to small PNGs and stored in this browser profile by entry ID. Users can restore the generated icon. Icons are device-local and are removed with local enrollment reset; they are not stored in the vault.
 
+The site tab shows each linked entry's icon. When exactly one entry is linked, its icon also appears beside the site name; otherwise the site heading uses a generic icon.
+
 The extension and field icons use the passmesh mark. The toolbar icon is a graphite tile, so it reads on light and dark toolbars; Chrome has no light or dark manifest icons. A field shows the light mark (graphite strokes) or the dark mark (warm-white strokes), chosen from the field's opaque background color or, if that is transparent or unknown, its text color. It defaults to the light mark. The choice reads only the page's own styles.
 
 The options page then holds settings: vault details and manual sync, the secret key timeout, every linked site, token replacement, and device removal.

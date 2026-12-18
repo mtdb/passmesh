@@ -3,7 +3,8 @@
 
 import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
-import { icon, setIcon } from '../icons.js';
+import { type EntryIcons, loadEntryIcons } from '../entry-icons.js';
+import { entryIcon, icon, setIcon } from '../icons.js';
 
 type SiteContext = { panel: HTMLElement; catalog: CatalogEntryView[]; origin: string; status: HTMLParagraphElement };
 
@@ -34,11 +35,22 @@ export async function renderSiteTab(
   const context = { panel, catalog, origin, status: statusLine() };
   const linked = mappings.filter((row) => row.origin === origin);
   const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
-  panel.append(site, linkedHeading, linkedList(context, linked), linkForm(context, linked), context.status);
+  let images: EntryIcons = {};
+  try {
+    images = await loadEntryIcons();
+  } catch {
+    context.status.textContent = 'Could not load saved entry icons.';
+  }
+  if (linked.length === 1 && linked[0]) {
+    const artwork = entryIcon(linked[0].entryPath, images[linked[0].entryId]);
+    artwork.classList.add('site-icon');
+    tile.replaceWith(artwork);
+  }
+  panel.append(site, linkedHeading, linkedList(context, linked, images), linkForm(context, linked), context.status);
   panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
 }
 
-function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
+function linkedList(context: SiteContext, linked: OriginMappingView[], images: EntryIcons): HTMLElement {
   if (linked.length === 0) return paragraph('No entry is linked to this site yet.', 'hint');
   const list = element('ul', 'rows');
   for (const row of linked) {
@@ -48,7 +60,7 @@ function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElem
     unlink.addEventListener('click', () => {
       void changeLink(context, 'passmesh:remove-origin-mapping', row.entryId, unlink);
     });
-    item.append(icon('key'), paragraph(row.entryPath, 'grow'), unlink);
+    item.append(entryIcon(row.entryPath, images[row.entryId]), paragraph(row.entryPath, 'grow'), unlink);
     list.append(item);
   }
   return list;

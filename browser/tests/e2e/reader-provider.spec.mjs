@@ -117,15 +117,24 @@ test('real provider syncs, links an exact origin, unlocks inline, fills, and fai
 
     // The popup's This site tab manages links for the active HTTPS tab.
     const sitePopup = await openPopup(context, extensionId);
+    await sitePopup.evaluate(async (id) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      canvas.getContext('2d').fillRect(0, 0, 8, 8);
+      await chrome.storage.local.set({ 'passmesh.entry-icons.v1': { [id]: canvas.toDataURL('image/png') } });
+    }, entryId);
     await page.bringToFront();
     await sitePopup.reload();
     await expect(sitePopup.getByText(ALPHA, { exact: true })).toBeVisible();
+    await expect(sitePopup.locator('.site-card .site-icon img')).toBeVisible();
+    await expect(sitePopup.locator('.rows .entry-icon img')).toBeVisible();
     await sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` }).click();
     await expect(sitePopup.getByText('No entry is linked to this site yet.')).toBeVisible();
     await sitePopup.getByRole('button', { name: 'Link an entry' }).click();
     await sitePopup.getByRole('combobox', { name: 'Entry to link' }).selectOption(entryId);
     await sitePopup.getByRole('button', { name: 'Link to this site' }).click();
     await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();
+    await expect(sitePopup.locator('.rows .entry-icon img')).toBeVisible();
     await sitePopup.close();
 
     // A same host with a different port shares browser host permission but has
