@@ -17,16 +17,21 @@ The branch is `feature/browser-reader`; the main implementation is commit
 this handoff.
 
 The full browser check passed 17 core tests and 45 Chromium scenarios before
-the final field-lifetime fix. That fix needs the focused reader-provider test
-and a fresh package; consult the final execution report for their results.
-The repository fast quality gate passed. The full gate must pass on the final
-committed tree: `./scripts/quality.sh --full --base main`.
+the final field-lifetime fix. The focused reader-provider test passed again
+after that fix. The repository fast quality gate passed. The full gate failed
+on RepoWise health: 37 introduced findings and 17 warnings, including critical
+complexity in `handleExtensionMessage` and high complexity in
+`isPendingEnrollment`. Go race tests, Android, health-score policy, security,
+and doc-drift checks passed. Regenerate the detailed report with
+`./scripts/quality.sh --full --base main` and fix the health findings without
+lowering the gate.
 
 ## Resume checklist
 
 1. Check `git status`, the latest commit, and the final reported test results.
-   Run `cd browser && pnpm run check`, `make browser-pack` from the repository
-   root, and the full repository gate on a clean committed feature branch.
+   Refactor the RepoWise health findings, then run `cd browser && pnpm run check`,
+   `make browser-pack` from the repository root, and the full repository gate on
+   a clean committed feature branch.
 2. Verify reset end-to-end in Chromium, including confirmation, re-enrollment,
    and races with pending sync, enrollment and mapping writes. Current reset
    tests cover the helper; they do not prove the entire browser reset flow.
