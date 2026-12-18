@@ -142,8 +142,8 @@ export function lockVault(): { ok: boolean } {
   return { ok: true };
 }
 
-export async function secretSessionState(): Promise<{ ok: true; unlocked: boolean; timeoutMs: number }> {
-  return { ok: true, unlocked: secretSession?.unlocked ?? false, timeoutMs: await configuredTimeout() };
+export async function secretSessionState(): Promise<{ ok: true; unlocked: boolean; timeoutMs: number; remainingMs: number; expiresAt: number }> {
+  return { ok: true, unlocked: secretSession?.unlocked ?? false, timeoutMs: await configuredTimeout(), remainingMs: secretSession?.remainingMs ?? 0, expiresAt: secretSession?.deadline ?? 0 };
 }
 
 export async function readEntry(entryId: string, passphrase: string | null = null): Promise<{ id: string; path: string; fields: { name: string; value: string }[] } | null> {

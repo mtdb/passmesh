@@ -32,6 +32,14 @@ export class SecretSession<Key> {
     return this.timeoutMs > 0 && this.key !== null && this.now() < this.expiresAt;
   }
 
+  get remainingMs(): number {
+    return this.key === null ? 0 : Math.max(0, this.expiresAt - this.now());
+  }
+
+  get deadline(): number {
+    return this.key === null ? 0 : this.expiresAt;
+  }
+
   async unlock(passphrase: string): Promise<void> {
     if (this.timeoutMs === 0) throw new SessionError('invalid-timeout');
     if (passphrase.length === 0) throw new SessionError('invalid-passphrase');

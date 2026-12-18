@@ -340,18 +340,31 @@ function addSyncControls(section: HTMLElement): void {
             const reveal = document.createElement('button'); reveal.type = 'button'; reveal.textContent = 'Reveal';
             const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = 'Copy'; copy.disabled = true;
             reveal.addEventListener('click', async () => {
+              if (value.value) {
+                value.type = value.type === 'password' ? 'text' : 'password';
+                reveal.textContent = value.type === 'password' ? 'Reveal' : 'Hide';
+                return;
+              }
               reveal.disabled = true;
               const secret = timeoutSelect.value === '0' ? window.prompt('Enter the secret key passphrase for this one-time reveal:') : null;
               if (timeoutSelect.value === '0' && secret === null) { reveal.disabled = false; return; }
               const response = await chrome.runtime.sendMessage({ type: 'passmesh:read-field', entryId: entry.id, fieldName, passphrase: secret }) as { name?: string; value?: string } | null;
               if (response?.name === fieldName && typeof response.value === 'string') {
+                const session = await chrome.runtime.sendMessage({ type: 'passmesh:session-state' }) as { timeoutMs?: number; expiresAt?: number };
+                const expiresAt = session.timeoutMs === 0 ? Date.now() + 15_000 : (session.expiresAt ?? 0);
+                const lifetime = Math.max(0, expiresAt - Date.now());
+                if (lifetime === 0) {
+                  status.textContent = 'The secret key session expired. Unlock again and retry.';
+                  reveal.disabled = false;
+                  return;
+                }
                 value.value = response.value; value.disabled = false; copy.disabled = false;
-                reveal.textContent = value.type === 'password' ? 'Reveal' : 'Hide';
-                armValueCleanup(value, Number(timeoutSelect.value) || 15_000);
+                value.type = 'text';
+                reveal.textContent = 'Hide';
+                armValueCleanup(value, lifetime, reveal, copy);
               } else { status.textContent = 'Unlock the secret key or enter a valid passphrase to reveal this field.'; }
               reveal.disabled = false;
             });
-            reveal.addEventListener('click', () => { if (value.value) { value.type = value.type === 'password' ? 'text' : 'password'; reveal.textContent = value.type === 'password' ? 'Reveal' : 'Hide'; } });
             copy.addEventListener('click', async () => { await navigator.clipboard.writeText(value.value); copy.textContent = 'Copied'; });
             row.append(value, reveal, copy); detail.append(row);
           }
@@ -612,8 +625,11 @@ function clearRevealedValues(parent: HTMLElement): void {
   for (const button of parent.querySelectorAll('button')) if (button.textContent === 'Copied') button.textContent = 'Copy';
 }
 
-function armValueCleanup(value: HTMLInputElement, timeoutMs: number): void {
-  window.setTimeout(() => { value.value = ''; value.disabled = true; value.type = 'password'; }, Math.min(timeoutMs, 15 * 60_000));
+function armValueCleanup(value: HTMLInputElement, timeoutMs: number, reveal: HTMLButtonElement, copy: HTMLButtonElement): void {
+  window.setTimeout(() => {
+    value.value = ''; value.disabled = true; value.type = 'password';
+    reveal.textContent = 'Reveal'; copy.disabled = true; copy.textContent = 'Copy';
+  }, Math.min(timeoutMs, 15 * 60_000));
 }
 
 type EnrollmentView = {

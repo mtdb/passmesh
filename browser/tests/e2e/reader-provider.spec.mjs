@@ -15,6 +15,8 @@ const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 const SAMPLE_PASSPHRASE = 'passmesh-test';
 
 test('real provider syncs, binds exact origin, unlocks, fills, and fails closed while locked', async ({ context, extensionId, server, worker }) => {
+  // This integration generates a Go vault with a fresh build cache and keys.
+  test.setTimeout(90_000);
   const work = await mkdtemp(join(tmpdir(), 'passmesh-reader-provider-'));
   const sampleDir = join(work, 'sample');
   await mkdir(join(work, 'gocache'));
@@ -148,9 +150,17 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
     await expect(searchableItem).toBeHidden();
     await search.fill(descriptor.path);
     const field = 'password';
-    const reveal = locked.locator('li').filter({ hasText: descriptor.path }).getByLabel(`${field} value`).locator('..').getByRole('button', { name: 'Reveal' });
+    const reveal = locked.locator('li').filter({ hasText: descriptor.path }).getByLabel(`${field} value`).locator('..').getByRole('button').first();
+    const entryReadsBeforeReveal = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
     await reveal.click();
-    await expect(locked.getByLabel(`${field} value`)).toHaveValue('value of dev/github');
+    const revealedField = locked.getByLabel(`${field} value`);
+    await expect(revealedField).toHaveValue('value of dev/github');
+    await expect(revealedField).toHaveAttribute('type', 'text');
+    const entryReadsAfterReveal = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
+    await reveal.click();
+    await expect(revealedField).toHaveAttribute('type', 'password');
+    expect(apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length).toBe(entryReadsAfterReveal);
+    expect(entryReadsAfterReveal).toBeGreaterThanOrEqual(entryReadsBeforeReveal);
   } finally {
     server.setApiResponder(null);
     await rm(work, { recursive: true, force: true });

@@ -70,12 +70,19 @@ test('secret session enforces absolute expiry, one-use timeout and operation inv
   await assert.rejects(session.unlock(''), (error) => error.code === 'invalid-passphrase');
   await session.unlock('synthetic-passphrase');
   assert.equal(session.unlocked, true);
+  assert.equal(session.remainingMs, 60_000);
+  assert.equal(session.deadline, time + 60_000);
   assert.equal(await session.withKey(null, async (key) => key.key), 'synthetic-key');
-  time += 60_001;
+  time += 30_000;
+  assert.equal(session.remainingMs, 30_000);
+  time += 30_001;
   assert.equal(session.unlocked, false);
+  assert.equal(session.remainingMs, 0);
+  assert.equal(session.deadline, time - 1);
   await assert.rejects(session.withKey(null, async () => 'secret'), (error) => error.code === 'locked');
 
   const oneUse = new SecretSession(async () => ({ key: 'ephemeral' }), 0, () => time);
+  assert.equal(oneUse.remainingMs, 0);
   await assert.rejects(oneUse.withKey(null, async () => 'secret'), (error) => error.code === 'locked');
   assert.equal(await oneUse.withKey('pass', async (key) => key.key), 'ephemeral');
   assert.equal(unlocks, 1);
@@ -265,7 +272,7 @@ test('OpenPGP.js reads Go sample vault and rejects every adversarial crypto fixt
   assert.deepEqual(await raceBackground.syncVault(), { ok: true, status: 'synced' });
   releaseEnrollmentRead(); enrollmentReadGate = null; enrollmentReadStarted = null;
   assert.deepEqual(await lateUnlock, { ok: false }, 'unlock started before sync cannot install a key after sync');
-  assert.deepEqual(await raceBackground.secretSessionState(), { ok: true, unlocked: false, timeoutMs: 300_000 });
+  assert.deepEqual(await raceBackground.secretSessionState(), { ok: true, unlocked: false, timeoutMs: 300_000, remainingMs: 0, expiresAt: 0 });
   await rm(raceModule, { force: true });
   for (const signer of ['signed-by-ck', 'signed-by-sk']) {
     currentCatalog = new Uint8Array(await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)));
