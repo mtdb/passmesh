@@ -30,6 +30,7 @@ const LOCAL_KEYS = [
   'passmesh.rollback.v1',
   'passmesh.secret.timeout.v1',
   'passmesh.origin-mappings.v1',
+  'passmesh.entry-icons.v1',
 ];
 
 let work;
@@ -138,6 +139,7 @@ async function prepopulateState(popup) {
         },
         'passmesh.secret.timeout.v1': 60000,
         'passmesh.origin-mappings.v1': [{ origin, entryId, entryPath }],
+        'passmesh.entry-icons.v1': { [entryId]: 'data:image/png;base64,c3ludGhldGlj' },
       });
       await chrome.storage.session.set({ 'passmesh.enrollment.repositoryDraft': 'https://github.com/example/vault' });
       return localKeys;

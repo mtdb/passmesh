@@ -143,6 +143,14 @@ async function installRuntimeMock(popup) {
         state.sessionUnlocked = false;
         return { ok: true };
       }
+      if (message?.type === 'passmesh:set-entry-icon') {
+        const key = 'passmesh.entry-icons.v1';
+        const icons = (await chrome.storage.local.get(key))[key] ?? {};
+        if (message.image === null) delete icons[message.entryId];
+        else icons[message.entryId] = message.image;
+        await chrome.storage.local.set({ [key]: icons });
+        return { ok: true };
+      }
       if (message?.type === 'passmesh:origin-mappings') return { ok: true, mappings: state.mappings };
       if (message?.type === 'passmesh:set-origin-mapping') {
         state.mappingMessages.push(message);
@@ -297,8 +305,36 @@ async function verifyPopupStates(context, extensionId) {
   expect(await popup.locator('#app img').count()).toBe(0);
   await entry.click();
   await expect(popup.getByRole('button', { name: /Unlock to view or copy/ })).toBeVisible();
-  await expect(popup.locator('.detail-title .entry-icon svg')).toBeVisible();
+  await expect(popup.locator('.detail-title .entry-icon')).toBeVisible();
   await expect(popup.getByRole('button', { name: /Unlock to view or copy/ }).locator('svg')).toBeVisible();
+  await popup.getByText('Change entry icon').click();
+  const png = await popup.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await popup.getByLabel('Choose icon image').setInputFiles({
+    name: 'synthetic.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
+  await expect(popup.locator('.detail-title .entry-icon img')).toBeVisible();
+  await popup.getByRole('button', { name: 'Back to all entries' }).click();
+  await expect(entry.locator('img')).toBeVisible();
+  await entry.click();
+  await popup.getByText('Change entry icon').click();
+  await popup.getByRole('button', { name: 'Use generated icon' }).click();
+  await expect(popup.locator('.detail-title .entry-icon img')).toHaveCount(0);
+  await popup.getByLabel('Choose icon image').setInputFiles({
+    name: 'synthetic.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  });
+  await expect(
+    popup.getByText('Could not save this icon. Choose a supported image or try another site.'),
+  ).toBeVisible();
+  await expect(popup.locator('.detail-title .entry-icon img')).toHaveCount(0);
 }
 
 test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({

@@ -6,6 +6,7 @@ const LOCAL_KEYS = [
   'passmesh.catalog-cache.v1',
   'passmesh.secret.timeout.v1',
   'passmesh.origin-mappings.v1',
+  'passmesh.entry-icons.v1',
 ] as const;
 
 export type ResetResult =

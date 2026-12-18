@@ -20,8 +20,8 @@ export async function renderSiteTab(
   const site = element('section', 'site-card');
   const tile = element('span', 'site-icon');
   const hostname = new URL(origin).hostname;
-  tile.append(icon(hostname === 'sendgrid.com' || hostname.endsWith('.sendgrid.com') ? 'send' : 'key'));
-  site.append(tile, paragraph(new URL(origin).hostname, 'heading-sm'), paragraph(origin, 'hint'));
+  tile.append(icon('key'));
+  site.append(tile, paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
   if (catalog === null) {
     panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
     return;

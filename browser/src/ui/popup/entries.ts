@@ -3,8 +3,10 @@
 
 import { type CatalogEntryView, isRecord, send, sendOk, sessionState } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
+import { loadEntryIcons } from '../entry-icons.js';
 import { entryIcon, icon, setIcon } from '../icons.js';
 import { announceSessionChange, authorizeSecret, SESSION_CHANGED, unlockSession } from '../unlock.js';
+import { iconSettings } from './icon-settings.js';
 
 const ONE_TIME_REVEAL_MS = 15_000;
 const MAX_REVEAL_MS = 15 * 60_000;
@@ -31,6 +33,16 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[]
       item.hidden = !item.dataset.entryPath?.includes(query);
   });
   panel.append(search, list);
+  void loadEntryIcons()
+    .then((images) => {
+      for (const tile of list.querySelectorAll<HTMLElement>('[data-icon-entry]')) {
+        const image = images[tile.dataset.iconEntry ?? ''];
+        if (image) tile.replaceWith(entryIcon(tile.dataset.iconPath ?? '', image));
+      }
+    })
+    .catch(() => {
+      panel.append(paragraph('Could not load saved entry icons.', 'error'));
+    });
   search.focus();
 }
 
@@ -41,7 +53,9 @@ function entryItem(panel: HTMLElement, catalog: CatalogEntryView[], entry: Catal
   open.setAttribute('aria-label', entry.path);
   const parts = entry.path.split('/');
   const name = parts.pop() ?? entry.path;
-  const tile = entryIcon(entry.path, entry.fields);
+  const tile = entryIcon(entry.path);
+  tile.dataset.iconEntry = entry.id;
+  tile.dataset.iconPath = entry.path;
   const label = element('span', 'entry-label');
   if (parts.length) label.append(element('span', 'entry-path', `${parts.join('/')}/`));
   label.append(element('strong', undefined, name));
@@ -69,10 +83,22 @@ function renderEntryDetail(panel: HTMLElement, catalog: CatalogEntryView[], entr
   const name = entry.path.split('/').pop() ?? entry.path;
   const labels = element('div');
   labels.append(paragraph(name.charAt(0).toUpperCase() + name.slice(1), 'heading-sm'), paragraph(entry.path, 'hint'));
-  title.append(entryIcon(entry.path, entry.fields), labels);
+  const tile = entryIcon(entry.path);
+  title.append(tile, labels);
+  const updateIcon = (image: string | null): void => {
+    const replacement = entryIcon(entry.path, image ?? undefined);
+    title.firstElementChild?.replaceWith(replacement);
+  };
+  void loadEntryIcons()
+    .then((images) => {
+      if (title.firstElementChild === tile && images[entry.id]) updateIcon(images[entry.id] ?? null);
+    })
+    .catch(() => {
+      status.textContent = 'Could not load the saved entry icon.';
+    });
   const action = createButton('', 'primary detail-unlock');
   mountDetailAction(panel, fields, action, unlockHost);
-  panel.replaceChildren(back, title, fields, action, unlockHost, status);
+  panel.replaceChildren(back, title, fields, action, unlockHost, status, iconSettings(entry, catalog, updateIcon));
 }
 
 function mountDetailAction(

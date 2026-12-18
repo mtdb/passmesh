@@ -52,6 +52,7 @@ test('local reset requires confirmation and quiesces before removing enrollment 
       'passmesh.catalog-cache.v1',
       'passmesh.secret.timeout.v1',
       'passmesh.origin-mappings.v1',
+      'passmesh.entry-icons.v1',
     ]);
     assert.ok(calls.some(([name]) => name === 'session-clear'));
   } finally {

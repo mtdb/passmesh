@@ -78,8 +78,8 @@ for (const file of ['content.js', 'background.js', 'popup.js', 'options.js']) {
     if (pattern.test(body)) fail(`dist/extension/${file} contains ${label}`);
   }
   if (file !== 'background.js' && /\bfetch\s*\(/.test(body)) fail(`dist/extension/${file} contains fetch(`);
-  if (file === 'background.js' && [...body.matchAll(/\bfetch\s*\(/g)].length !== 1)
-    fail('background must contain exactly the GitHub transport fetch');
+  if (file === 'background.js' && [...body.matchAll(/\bfetch\s*\(/g)].length !== 2)
+    fail('background must contain exactly the GitHub and site-icon transport fetches');
   for (const match of body.matchAll(/https?:\/\/[a-z0-9.-]+[^\s'"`)]*/gi)) {
     const key = `${file}: ${match[0].slice(0, 80)}`;
     urls.set(key, (urls.get(key) ?? 0) + 1);

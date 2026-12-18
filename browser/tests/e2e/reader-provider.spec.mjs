@@ -185,6 +185,17 @@ test('real provider syncs, links an exact origin, unlocks inline, fills, and fai
     await sync.click();
     await expect(sync).toBeEnabled();
     await expect(home.getByText(/^Catalog verified · \d+ entr/)).toBeVisible();
+    expect(
+      await home.evaluate(
+        ({ id }) =>
+          chrome.runtime.sendMessage({
+            type: 'passmesh:fetch-site-icon',
+            entryId: id,
+            origin: 'https://unlinked.example',
+          }),
+        { id: entryId },
+      ),
+    ).toEqual({ ok: false });
     await home.getByRole('tab', { name: 'All entries' }).click();
     const search = home.getByRole('searchbox', { name: 'Search entries by name' });
     await search.fill('no-such-entry');

@@ -1,5 +1,4 @@
-// Decorative popup icons, based on the local UI preview. Shapes are static;
-// entry names are only used to select from this fixed set.
+// Decorative popup controls based on the local UI preview, plus generated entry tiles.
 const paths = {
   lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
   open: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/>',
@@ -16,10 +15,6 @@ const paths = {
   hide: '<path d="m3 3 18 18M10 5q7-1 12 7l-3 4M6 6q-2 2-4 6 6 10 15 6M9 9a4 4 0 0 0 6 6"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2"/>',
   note: '<path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/>',
-  spotify:
-    '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="M5.5 9q7-2.5 13 1M6.5 12.5q6-2 11 1M7.5 16q5-1.5 9 .5" stroke="#14281e" stroke-width="1.7"/>',
-  netflix: '<path d="M6 21V3h4l4 10V3h4v18h-4L10 11v10Z" fill="currentColor" stroke="none"/>',
-  send: '<path fill="#3ba8e9" stroke="none" d="M2 8h7V1h7v7h6v8h-7v7H8v-7H2z"/><path fill="#86d8ff" stroke="none" d="M9 8h7v8H9z"/><path fill="#2273c2" stroke="none" d="M2 16h7v7H2zM16 1h6v7h-6z"/>',
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -37,12 +32,20 @@ export function icon(name: IconName): SVGElement {
   return svg;
 }
 
-export function entryIcon(path: string, fields: string[]): HTMLElement {
-  const name = path.split('/').pop()?.toLowerCase();
-  const kind = name === 'spotify' || name === 'netflix' ? name : fields.includes('password') ? 'key' : 'note';
+export function entryIcon(path: string, image?: string): HTMLElement {
+  const name = path.split('/').pop() || '?';
+  let hash = 0;
+  for (const char of name.toLowerCase()) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
   const tile = document.createElement('span');
-  tile.className = `entry-icon icon-${kind}`;
-  tile.append(icon(kind));
+  tile.className = `entry-icon entry-color-${hash % 6}`;
+  if (image) {
+    const artwork = document.createElement('img');
+    artwork.src = image;
+    artwork.alt = '';
+    tile.append(artwork);
+  } else {
+    tile.textContent = Array.from(name)[0]?.toLocaleUpperCase() ?? '?';
+  }
   return tile;
 }
 
