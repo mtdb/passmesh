@@ -42,8 +42,17 @@ class HealthScoresTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check({"status": "unavailable"}, [])
 
-    def test_deleted_and_non_go_files_are_ignored(self):
-        self.assertFalse(check(report(), [("D", "a.go"), ("A", "notes.md")]))
+    def test_deleted_and_unscored_files_are_ignored(self):
+        changes = [("D", "a.go"), ("A", "notes.md"), ("A", "browser/src/ui/popup.css"), ("A", "tools/x.ts")]
+        self.assertFalse(check(report(), changes))
+
+    def test_browser_scripts_are_scored(self):
+        for path in ("browser/src/core/reader.ts", "browser/tests/core.test.mjs", "browser/tests/fixtures/site/common.js"):
+            with self.subTest(path=path):
+                self.assertTrue(check(report(row(path, None, 8.99)), [("A", path)]))
+                self.assertFalse(check(report(row(path, None, 9.0)), [("A", path)]))
+                self.assertTrue(check(report(row(path, 9.5, 8.99)), [("M", path)]))
+                self.assertTrue(check(report(), [("M", path)]))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce RepoWise's structure-only scores for changed Go files."""
+"""Enforce RepoWise's structure-only scores for changed Go and browser TS/JS files."""
 
 import json
 import math
@@ -9,6 +9,7 @@ from pathlib import Path
 
 FLOOR = 9.0
 TOLERANCE = 0.25
+BROWSER_SUFFIXES = (".ts", ".mjs", ".js")
 
 
 def score(value):
@@ -32,6 +33,10 @@ def existing_file_error(path, base, head):
     return None
 
 
+def scored(path):
+    return path.endswith(".go") or (path.startswith("browser/") and path.endswith(BROWSER_SUFFIXES))
+
+
 def check_file(status, path, row):
     """Return what is wrong with the scores of one changed file, or None."""
     if row is None or not score(row.get("head_score")):
@@ -52,7 +57,7 @@ def check(report, changes):
     errors = [
         check_file(status, path, rows.get(path))
         for status, path in changes
-        if path.endswith(".go") and status != "D"
+        if scored(path) and status != "D"
     ]
     return [error for error in errors if error]
 
@@ -79,7 +84,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Changed Go files meet the structure score policy.")
+    print("Changed Go and browser TS/JS files meet the structure score policy.")
     return 0
 
 

@@ -23,7 +23,7 @@ Usage: scripts/quality.sh [--fast|--full] [--base REF]
            E2E run once browser/package.json exists; E2E is skipped when no
            Chromium binary is found.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
-           and the Go file score policy against REF...HEAD, plus an
+           and the Go and browser TS/JS file score policy against REF...HEAD, plus an
            informational change-risk score.
 
 Environment:
