@@ -16,9 +16,10 @@ export async function renderSiteTab(
     panel.append(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
     return;
   }
-  panel.append(paragraph(origin, 'origin heading-sm'));
+  const site = element('section', 'site-card');
+  site.append(paragraph('Current site', 'eyebrow'), paragraph(origin, 'origin heading-sm'));
   if (catalog === null) {
-    panel.append(paragraph('Sync to see and link entries for this site.', 'hint'));
+    panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
     return;
   }
   const mappings = await loadMappings(catalog);
@@ -28,7 +29,8 @@ export async function renderSiteTab(
   }
   const context = { panel, catalog, origin, status: statusLine() };
   const linked = mappings.filter((row) => row.origin === origin);
-  panel.append(linkedList(context, linked), linkForm(context, linked), context.status);
+  const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
+  panel.append(site, linkedHeading, linkedList(context, linked), linkForm(context, linked), context.status);
   panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
 }
 

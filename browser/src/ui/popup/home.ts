@@ -64,7 +64,7 @@ async function showTab(home: Home, tab: Tab): Promise<void> {
 
 function catalogBar(home: Home): HTMLElement {
   const bar = element('div', 'catalog-bar');
-  const sync = createButton('Sync', 'secondary small');
+  const sync = createButton('↻  Sync', 'secondary small');
   sync.setAttribute('aria-label', 'Sync verified catalog');
   sync.addEventListener('click', () => {
     void synchronize(home, sync);

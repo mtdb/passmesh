@@ -27,6 +27,8 @@ body {
 }
 body.popup {
   width: 380px;
+  background: #151619;
+  color: #f2f3f5;
 }
 
 /* Header */
@@ -35,7 +37,7 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 16px 18px 12px;
   border-bottom: 1px solid var(--line);
 }
 body.page header {
@@ -335,12 +337,22 @@ button.choice {
   text-align: left;
   overflow-wrap: anywhere;
 }
+button.entry-choice {
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 550;
+}
+button.entry-choice:hover {
+  background: #25262c;
+}
 .choices {
   margin: 12px 0;
 }
 .entry-list {
-  margin-top: 10px;
-  max-height: 300px;
+  margin: 10px -6px 0;
+  max-height: 260px;
   overflow-y: auto;
 }
 .inline-form {
@@ -350,6 +362,41 @@ button.choice {
 }
 .inline-form select {
   flex: 1;
+}
+.site-card {
+  padding: 12px;
+  margin-bottom: 20px;
+  border-radius: 10px;
+  background: #202126;
+  border: 1px solid #2e3037;
+}
+.site-card .eyebrow {
+  margin-bottom: 4px;
+}
+.site-card .origin {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.section-label {
+  color: #b1b4be;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.rows .row {
+  background: #202126;
+  border-color: #2e3037;
+}
+.inline-form {
+  margin-top: 10px;
+}
+.inline-form button {
+  border-color: #554329;
+  background: #2c271f;
+  color: var(--accent);
+}
+.tab-panel > .hint {
+  margin-top: 18px;
 }
 
 /* Popup home */
@@ -372,15 +419,15 @@ button.tab[aria-selected="true"] {
   color: #f5f5f4;
 }
 .tab-panel {
-  padding: 14px 0;
-  min-height: 160px;
+  padding: 18px 0;
+  min-height: 210px;
 }
 .catalog-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 10px;
+  padding: 12px 0 2px;
   border-top: 1px solid var(--line);
 }
 .catalog-status {
@@ -400,15 +447,46 @@ button.tab[aria-selected="true"] {
 }
 .field-row {
   display: grid;
-  grid-template-columns: 76px 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  padding: 11px 9px;
+  border-bottom: 1px solid var(--line);
 }
 .field-name {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.field-row .field-name {
+  grid-column: 1 / -1;
+}
+.field-row input {
+  grid-column: 1;
+  background: transparent;
+  padding: 7px 8px;
+  font-family: ui-monospace, monospace;
+}
+.field-row .field-action {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: #a6a9b3;
+  font-size: 16px;
+}
+.field-row .field-action:hover {
+  background: #303137;
+  color: #fff;
+}
+.field-rows {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
 }
 .unlock-host {
   padding: 12px 16px 0;

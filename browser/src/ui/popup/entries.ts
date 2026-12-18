@@ -36,7 +36,7 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[]
 function entryItem(panel: HTMLElement, catalog: CatalogEntryView[], entry: CatalogEntryView): HTMLLIElement {
   const item = element('li');
   item.dataset.entryPath = entry.path.toLowerCase();
-  const open = createButton(entry.path, 'choice');
+  const open = createButton(entry.path, 'choice entry-choice');
   open.addEventListener('click', () => renderEntryDetail(panel, catalog, entry));
   item.append(open);
   return item;
@@ -66,8 +66,12 @@ function fieldRow(context: FieldContext, name: string): HTMLDivElement {
   value.readOnly = true;
   value.disabled = true;
   value.setAttribute('aria-label', `${name} value`);
-  const reveal = createButton('Reveal', 'secondary small');
-  const copy = createButton('Copy', 'secondary small');
+  const reveal = createButton('◉', 'secondary small field-action');
+  reveal.setAttribute('aria-label', `Reveal ${name}`);
+  reveal.title = `Reveal ${name}`;
+  const copy = createButton('▢', 'secondary small field-action');
+  copy.setAttribute('aria-label', `Copy ${name}`);
+  copy.title = `Copy ${name}`;
   copy.disabled = true;
   const controls = { value, reveal, copy };
   reveal.addEventListener('click', () => {
@@ -84,7 +88,8 @@ async function toggleReveal(context: FieldContext, name: string, controls: Field
   const { value, reveal } = controls;
   if (value.value) {
     value.type = value.type === 'password' ? 'text' : 'password';
-    reveal.textContent = value.type === 'password' ? 'Reveal' : 'Hide';
+    reveal.textContent = value.type === 'password' ? '◉' : '◉̸';
+    reveal.setAttribute('aria-label', `${value.type === 'password' ? 'Reveal' : 'Hide'} ${name}`);
     return;
   }
   reveal.disabled = true;
@@ -130,7 +135,11 @@ function showValue(controls: FieldControls, text: string, lifetime: number): voi
   controls.value.value = text;
   controls.value.disabled = false;
   controls.value.type = 'text';
-  controls.reveal.textContent = 'Hide';
+  controls.reveal.textContent = '◉̸';
+  controls.reveal.setAttribute(
+    'aria-label',
+    `Hide ${controls.value.getAttribute('aria-label')?.replace(/ value$/, '') ?? 'field'}`,
+  );
   controls.copy.disabled = false;
   window.setTimeout(() => hideValue(controls), lifetime);
 }
@@ -139,7 +148,11 @@ function hideValue(controls: FieldControls): void {
   controls.value.value = '';
   controls.value.disabled = true;
   controls.value.type = 'password';
-  controls.reveal.textContent = 'Reveal';
+  controls.reveal.textContent = '◉';
+  controls.reveal.setAttribute(
+    'aria-label',
+    `Reveal ${controls.value.getAttribute('aria-label')?.replace(/ value$/, '') ?? 'field'}`,
+  );
   controls.copy.disabled = true;
   controls.copy.textContent = 'Copy';
 }
