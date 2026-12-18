@@ -70,18 +70,28 @@ class Broker {
     if (parseAvailabilityRequest(message) !== null) return this.availability(sender);
     const request = parseFillRequest(message, this.options.fields);
     if (request !== null) return this.requestFill(request, sender);
-    if (parsePendingQuery(message) !== null)
-      return this.trusted(sender) ? this.pendingView() : this.reject('untrusted-ui');
-    const link = parseLinkPending(message);
-    if (link !== null)
-      return this.trusted(sender) ? this.linkPending(link.requestId, link.entryId) : this.reject('untrusted-ui');
-    const authorize = parseAuthorize(message);
-    if (authorize !== null) {
-      return this.trusted(sender)
-        ? this.authorize(authorize.requestId, authorize.entryId, authorize.passphrase ?? null)
-        : this.reject('untrusted-ui');
-    }
+    const trustedResult = await this.handleTrustedRequest(message, sender);
+    if (trustedResult.handled) return trustedResult.value;
     return this.options.extra?.(message, sender) ?? this.reject('unknown-message');
+  }
+
+  private async handleTrustedRequest(
+    message: unknown,
+    sender: Sender,
+  ): Promise<{ handled: true; value: unknown } | { handled: false }> {
+    if (parsePendingQuery(message) !== null) return this.trustedValue(sender, () => this.pendingView());
+    const link = parseLinkPending(message);
+    if (link !== null) return this.trustedValue(sender, () => this.linkPending(link.requestId, link.entryId));
+    const authorize = parseAuthorize(message);
+    if (authorize !== null)
+      return this.trustedValue(sender, () =>
+        this.authorize(authorize.requestId, authorize.entryId, authorize.passphrase ?? null),
+      );
+    return { handled: false };
+  }
+
+  private trustedValue(sender: Sender, operation: () => unknown): { handled: true; value: unknown } {
+    return { handled: true, value: this.trusted(sender) ? operation() : this.reject('untrusted-ui') };
   }
 
   private reject(reason: string): null {
