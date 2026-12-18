@@ -81,27 +81,32 @@ function mountDetailAction(
   action: HTMLButtonElement,
   unlockHost: HTMLElement,
 ): void {
-  const refresh = async (): Promise<void> => {
-    const session = await sessionState();
-    if (!panel.contains(action)) return;
-    const unlocked = session?.unlocked === true && session.timeoutMs !== 0;
-    const oneTime = session?.timeoutMs === 0;
-    fields.classList.toggle('locked-fields', !unlocked && !oneTime);
-    setIcon(action, unlocked ? 'lock' : 'open', unlocked ? 'Lock now' : 'Unlock to view or copy');
-    action.className = unlocked ? 'secondary detail-unlock detail-lock' : 'primary detail-unlock';
-    action.hidden = oneTime;
-    action.onclick = () => {
-      void (unlocked
-        ? sendOk({ type: 'passmesh:lock' }).then(() => announceSessionChange())
-        : unlockSession(unlockHost));
-    };
-  };
+  const refresh = (): Promise<void> => refreshDetailAction(panel, fields, action, unlockHost);
   const onSessionChange = (): void => {
     if (!panel.contains(action)) document.removeEventListener(SESSION_CHANGED, onSessionChange);
     else void refresh();
   };
   document.addEventListener(SESSION_CHANGED, onSessionChange);
   void refresh();
+}
+
+async function refreshDetailAction(
+  panel: HTMLElement,
+  fields: HTMLElement,
+  action: HTMLButtonElement,
+  unlockHost: HTMLElement,
+): Promise<void> {
+  const session = await sessionState();
+  if (!panel.contains(action)) return;
+  const unlocked = session?.unlocked === true && session.timeoutMs !== 0;
+  const oneTime = session?.timeoutMs === 0;
+  fields.classList.toggle('locked-fields', !unlocked && !oneTime);
+  setIcon(action, unlocked ? 'lock' : 'open', unlocked ? 'Lock now' : 'Unlock to view or copy');
+  action.className = unlocked ? 'secondary detail-unlock detail-lock' : 'primary detail-unlock';
+  action.hidden = oneTime;
+  action.onclick = () => {
+    void (unlocked ? sendOk({ type: 'passmesh:lock' }).then(() => announceSessionChange()) : unlockSession(unlockHost));
+  };
 }
 
 type FieldContext = { entryId: string; unlockHost: HTMLElement; status: HTMLParagraphElement };
