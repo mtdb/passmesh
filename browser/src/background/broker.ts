@@ -11,12 +11,10 @@ import {
   type FillValues,
   newId,
   type PendingView,
-  parseAuthorize,
   parseAvailabilityRequest,
   parseFillRequest,
-  parseLinkPending,
-  parsePendingQuery,
 } from '../shared/messages.js';
+import { dispatchTrustedRequest } from './broker-trusted.js';
 
 const REQUEST_TTL_MS = 60_000;
 
@@ -70,28 +68,14 @@ class Broker {
     if (parseAvailabilityRequest(message) !== null) return this.availability(sender);
     const request = parseFillRequest(message, this.options.fields);
     if (request !== null) return this.requestFill(request, sender);
-    const trustedResult = await this.handleTrustedRequest(message, sender);
+    const trustedResult = dispatchTrustedRequest(message, sender, (source) => this.trusted(source), {
+      pending: () => this.pendingView(),
+      link: (requestId, entryId) => this.linkPending(requestId, entryId),
+      authorize: (requestId, entryId, passphrase) => this.authorize(requestId, entryId, passphrase),
+      reject: () => this.reject('untrusted-ui'),
+    });
     if (trustedResult.handled) return trustedResult.value;
     return this.options.extra?.(message, sender) ?? this.reject('unknown-message');
-  }
-
-  private async handleTrustedRequest(
-    message: unknown,
-    sender: Sender,
-  ): Promise<{ handled: true; value: unknown } | { handled: false }> {
-    if (parsePendingQuery(message) !== null) return this.trustedValue(sender, () => this.pendingView());
-    const link = parseLinkPending(message);
-    if (link !== null) return this.trustedValue(sender, () => this.linkPending(link.requestId, link.entryId));
-    const authorize = parseAuthorize(message);
-    if (authorize !== null)
-      return this.trustedValue(sender, () =>
-        this.authorize(authorize.requestId, authorize.entryId, authorize.passphrase ?? null),
-      );
-    return { handled: false };
-  }
-
-  private trustedValue(sender: Sender, operation: () => unknown): { handled: true; value: unknown } {
-    return { handled: true, value: this.trusted(sender) ? operation() : this.reject('untrusted-ui') };
   }
 
   private reject(reason: string): null {
