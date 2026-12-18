@@ -311,15 +311,19 @@ async function linkedEntry(origin: string, entryId: string): Promise<boolean> {
   return (await mappings.list()).some((row) => row.origin === origin && row.entryId === entryId);
 }
 
+function currentIconRequest(requestEpoch: number): boolean {
+  return !resetting && requestEpoch === resetEpoch;
+}
+
 async function handleSiteIcon(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type', 'origin', 'entryId'])) return undefined;
   const request = parseMappingRequest(message);
   if (!request || !knownEntry(request.entryId)) return { ok: false };
   try {
     if (!(await linkedEntry(request.origin, request.entryId))) return { ok: false };
-    if (resetting || requestEpoch !== resetEpoch) return { ok: false };
+    if (!currentIconRequest(requestEpoch)) return { ok: false };
     const result = await downloadSiteIcon(request.origin);
-    if (resetting || requestEpoch !== resetEpoch) return { ok: false };
+    if (!currentIconRequest(requestEpoch)) return { ok: false };
     return result;
   } catch {
     return { ok: false };
