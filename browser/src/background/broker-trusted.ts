@@ -2,6 +2,20 @@ import { parseAuthorize, parseLinkPending, parsePendingQuery } from '../shared/m
 
 type Dispatch = { handled: true; value: unknown } | { handled: false };
 
+export async function linkPendingRequest(
+  current: { requestId: string; origin: string; epoch: number } | null,
+  requestId: string,
+  entryId: string,
+  entries: ReadonlyArray<{ entryId: string }>,
+  grantIsValid: (origin: string, epoch: number) => Promise<boolean>,
+  link: ((origin: string, entryId: string) => Promise<boolean>) | undefined,
+): Promise<{ ok: boolean }> {
+  if (!current || current.requestId !== requestId || !entries.some((entry) => entry.entryId === entryId))
+    return { ok: false };
+  if (!(await grantIsValid(current.origin, current.epoch))) return { ok: false };
+  return { ok: (await link?.(current.origin, entryId)) === true };
+}
+
 /** Route trusted-popup commands only after authenticating the extension page. */
 export function dispatchTrustedRequest<Sender>(
   message: unknown,

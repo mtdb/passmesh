@@ -14,7 +14,7 @@ import {
   parseAvailabilityRequest,
   parseFillRequest,
 } from '../shared/messages.js';
-import { dispatchTrustedRequest } from './broker-trusted.js';
+import { dispatchTrustedRequest, linkPendingRequest } from './broker-trusted.js';
 
 const REQUEST_TTL_MS = 60_000;
 
@@ -172,15 +172,14 @@ class Broker {
   }
 
   private async linkPending(requestId: string, entryId: string): Promise<{ ok: boolean }> {
-    const current = this.live();
-    if (
-      !current ||
-      current.requestId !== requestId ||
-      !this.options.provider.allEntries().some((entry) => entry.entryId === entryId) ||
-      !(await this.grantIsValid(current.origin, current.epoch))
-    )
-      return { ok: false };
-    return { ok: (await this.options.linkPending?.(current.origin, entryId)) === true };
+    return linkPendingRequest(
+      this.live(),
+      requestId,
+      entryId,
+      this.options.provider.allEntries(),
+      (origin, epoch) => this.grantIsValid(origin, epoch),
+      this.options.linkPending,
+    );
   }
 
   private async authorize(requestId: string, entryId: string, passphrase: string | null): Promise<FillResult> {
