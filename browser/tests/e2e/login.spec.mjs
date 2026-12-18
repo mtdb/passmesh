@@ -6,6 +6,7 @@ import {
   clickIndicator,
   decorated,
   expect,
+  expectNoFill,
   openPopup,
   pendingView,
   stats,
@@ -104,9 +105,9 @@ test('web pages cannot reach the extension', async ({ context, worker }) => {
   expect((await stats(worker)).messages['passmesh:request-fill']).toBeUndefined();
 });
 
-test('the popup shows nothing without a request', async ({ context, extensionId }) => {
+test('the popup shows no fill view without a request', async ({ context, extensionId }) => {
   const popup = await openPopup(context, extensionId);
-  await expect(popup.locator('#app')).toContainText('No fill request');
+  await expectNoFill(popup);
 });
 
 test('a trusted extension page cannot forge a document-bound fill request', async ({

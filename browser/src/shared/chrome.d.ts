@@ -5,6 +5,7 @@ declare namespace chrome {
   namespace runtime {
     const id: string;
     function getURL(path: string): string;
+    function openOptionsPage(): Promise<void>;
     function sendMessage(message: unknown): Promise<unknown>;
     interface MessageSender {
       id?: string;
@@ -46,22 +47,6 @@ declare namespace chrome {
   }
   namespace permissions {
     function contains(permissions: { origins?: string[] }): Promise<boolean>;
-    function request(permissions: { origins?: string[] }): Promise<boolean>;
-    function remove(permissions: { origins?: string[] }): Promise<boolean>;
-    const onRemoved: { addListener(callback: (permissions: { origins?: string[] }) => void): void };
-  }
-  namespace scripting {
-    function registerContentScripts(
-      scripts: Array<{
-        id: string;
-        matches: string[];
-        js: string[];
-        allFrames?: boolean;
-        runAt?: 'document_idle';
-        persistAcrossSessions?: boolean;
-      }>,
-    ): Promise<void>;
-    function unregisterContentScripts(filter?: { ids?: string[] }): Promise<void>;
   }
   namespace tabs {
     interface Tab {

@@ -28,12 +28,13 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
     if (path.startsWith('src/autofill/') || path.startsWith('src/content/'))
       fail(`${variant}/background imports content code: ${path}`);
   }
-  const popup = await inputs(variant, 'popup');
-  for (const path of popup) {
-    if (!/^src\/(ui|shared)\//.test(path)) fail(`${variant}/popup imports ${path}`);
+  for (const page of ['popup', 'options']) {
+    for (const path of await inputs(variant, page)) {
+      if (!/^src\/(ui|shared)\//.test(path)) fail(`${variant}/${page} imports ${path}`);
+    }
   }
 }
-for (const bundle of ['content', 'background', 'popup']) {
+for (const bundle of ['content', 'background', 'popup', 'options']) {
   for (const path of await inputs('extension', bundle)) {
     if (path.startsWith('src/harness/')) fail(`production ${bundle} includes test-only harness code: ${path}`);
   }
@@ -62,7 +63,7 @@ const forbidden = [
   [/harness:/, 'harness message type'],
 ];
 const urls = new Map();
-for (const file of ['content.js', 'background.js', 'popup.js']) {
+for (const file of ['content.js', 'background.js', 'popup.js', 'options.js']) {
   const code = await readFile(join(root, 'dist/extension', file), 'utf8');
   // Legal comments at the end of the file are not code.
   const body = code
@@ -89,15 +90,15 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   if (!notices.includes('OpenPGP.js') || !openpgpLicense.includes('GNU LESSER GENERAL PUBLIC LICENSE'))
     fail(`${variant}: OpenPGP.js license or notice missing`);
   if (manifest.manifest_version !== 3) fail(`${variant}: not MV3`);
-  if (
-    JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'scripting', 'storage'])
-  ) {
+  if (JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'storage'])) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }
-  if (JSON.stringify(manifest.optional_host_permissions) !== JSON.stringify(['https://*/*'])) {
-    fail(`${variant}: unexpected optional host permissions ${manifest.optional_host_permissions}`);
-  }
-  for (const key of ['optional_permissions', 'web_accessible_resources', 'externally_connectable']) {
+  for (const key of [
+    'optional_permissions',
+    'optional_host_permissions',
+    'web_accessible_resources',
+    'externally_connectable',
+  ]) {
     if (key in manifest) fail(`${variant}: unexpected ${key}`);
   }
   if (variant === 'reader-test') {
@@ -111,17 +112,17 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
       JSON.stringify(['https://api.github.com/*', 'https://*.localhost/*'])
     )
       fail(`${variant}: unexpected fixture permissions`);
-  } else if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.github.com/*']))
+  } else if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.github.com/*', 'https://*/*']))
     fail('production has unexpected host permissions');
   const csp = manifest.content_security_policy?.extension_pages ?? '';
   if (/unsafe-|https?:|\*/.test(csp)) fail(`${variant}: weak CSP ${csp}`);
+  const expectedMatch = variant === 'extension' ? 'https://*/*' : 'https://*.localhost/*';
+  if ((manifest.content_scripts ?? []).length !== 1) fail(`${variant}: expected one content script`);
   for (const script of manifest.content_scripts ?? []) {
     if (script.world === 'MAIN') fail(`${variant}: content script in MAIN world`);
-    for (const match of script.matches)
-      if (match !== 'https://*.localhost/*') fail(`${variant}: content script matches ${match}`);
+    if (JSON.stringify(script.matches) !== JSON.stringify([expectedMatch]))
+      fail(`${variant}: content script matches ${script.matches}`);
   }
-  if (variant === 'extension' && (manifest.content_scripts ?? []).length !== 0)
-    fail('production has static content scripts');
 }
 
 console.log('URL literals in production bundles (review, not failures):');

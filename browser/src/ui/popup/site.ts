@@ -1,0 +1,85 @@
+// "This site" tab: the entries linked to the active tab's exact HTTPS origin.
+// A link is required before the site can request a fill.
+
+import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
+import { createButton, element, paragraph, statusLine } from '../dom.js';
+
+type SiteContext = { panel: HTMLElement; catalog: CatalogEntryView[]; origin: string; status: HTMLParagraphElement };
+
+export async function renderSiteTab(
+  panel: HTMLElement,
+  catalog: CatalogEntryView[] | null,
+  origin: string | null,
+): Promise<void> {
+  panel.replaceChildren();
+  if (origin === null) {
+    panel.append(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
+    return;
+  }
+  panel.append(paragraph(origin, 'origin heading-sm'));
+  if (catalog === null) {
+    panel.append(paragraph('Sync to see and link entries for this site.', 'hint'));
+    return;
+  }
+  const mappings = await loadMappings(catalog);
+  if (mappings === null) {
+    panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
+    return;
+  }
+  const context = { panel, catalog, origin, status: statusLine() };
+  const linked = mappings.filter((row) => row.origin === origin);
+  panel.append(linkedList(context, linked), linkForm(context, linked), context.status);
+  panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
+}
+
+function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
+  if (linked.length === 0) return paragraph('No entry is linked to this site yet.', 'hint');
+  const list = element('ul', 'rows');
+  for (const row of linked) {
+    const item = element('li', 'row');
+    const unlink = createButton('Unlink', 'secondary small');
+    unlink.setAttribute('aria-label', `Unlink ${row.entryPath}`);
+    unlink.addEventListener('click', () => {
+      void changeLink(context, 'passmesh:remove-origin-mapping', row.entryId, unlink);
+    });
+    item.append(paragraph(row.entryPath, 'grow'), unlink);
+    list.append(item);
+  }
+  return list;
+}
+
+function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
+  const form = element('div', 'inline-form');
+  const select = element('select');
+  select.setAttribute('aria-label', 'Entry to link');
+  const linkedIds = new Set(linked.map((row) => row.entryId));
+  for (const entry of context.catalog) {
+    if (linkedIds.has(entry.id)) continue;
+    const option = element('option', undefined, entry.path);
+    option.value = entry.id;
+    select.append(option);
+  }
+  const link = createButton('Link to this site');
+  link.disabled = select.options.length === 0;
+  link.addEventListener('click', () => {
+    void changeLink(context, 'passmesh:set-origin-mapping', select.value, link);
+  });
+  form.append(select, link);
+  return form;
+}
+
+async function changeLink(
+  context: SiteContext,
+  type: string,
+  entryId: string,
+  button: HTMLButtonElement,
+): Promise<void> {
+  button.disabled = true;
+  const result = (await send({ type, origin: context.origin, entryId }).catch(() => null)) as { ok?: unknown } | null;
+  if (result?.ok === true) {
+    await renderSiteTab(context.panel, context.catalog, context.origin);
+    return;
+  }
+  button.disabled = false;
+  context.status.textContent = 'Could not change the link. Sync and try again.';
+}

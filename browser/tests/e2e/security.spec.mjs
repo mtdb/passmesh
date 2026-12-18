@@ -9,6 +9,7 @@ import {
   decorated,
   EVIL,
   expect,
+  expectNoFill,
   openPopup,
   pendingView,
   stats,
@@ -196,7 +197,7 @@ test('worker restart drops pending requests and keeps working', async ({ context
 
   // The popup wakes a new worker; the old request is gone (fail closed).
   const popup = await openPopup(context, extensionId);
-  await expect(popup.locator('#app')).toContainText('No fill request');
+  await expectNoFill(popup);
   expect(await pendingView(popup)).toBeNull();
 
   // A new document works normally with the new worker.

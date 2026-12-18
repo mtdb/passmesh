@@ -19,12 +19,18 @@ Adapted extension  ->  HTTPS  ->  GitHub API
 
 ### Setup as the user sees it
 
+Setup runs on the extension's options page, which opens in a tab so it survives switching to a terminal or GitHub. The toolbar popup only links to it until the master approves the device.
+
 1. Enter the GitHub repository URL.
 2. Create a fine-grained token on GitHub, limited to this repository with read-only access to contents, and paste it.
 3. The extension creates its CK and SK. The user chooses a passphrase for SK.
 4. The extension shows a request file and code. The user approves it on the master and chooses the groups for this browser.
-5. The user enters the master fingerprint and manually synchronizes the verified catalog. Entry names can then be browsed.
-6. To fill a login, the user explicitly binds an entry to an exact HTTPS origin, grants site access, unlocks the secret key, and selects the entry in the trusted popup. The popup also offers per-entry field reveal and copy controls after an explicit request.
+5. The user enters the master fingerprint and checks for approval, which synchronizes the verified catalog. The first verified sync marks the device as approved. "Start over" removes the local enrollment during steps 4 and 5.
+6. To fill a login, the user links an entry to the site's exact HTTPS origin, clicks the passmesh icon in a login field, and selects the entry in the trusted popup. If the secret key is locked, the popup asks for the passphrase inline and sends it with that fill.
+
+After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup shows the catalog held in worker memory and syncs only when the user asks.
+
+The options page then holds settings: vault details and manual sync, the secret key timeout, every linked site, token replacement, and device removal.
 
 The token only gives access to encrypted files. Steps 4 and 5 are what allow this device to open entries.
 
@@ -48,7 +54,7 @@ CK therefore unlocks automatically. Someone who copies the browser profile can r
 
 ## Autofill integration
 
-The pinned DuckDuckGo engine runs in an isolated content script. The trusted popup controls account selection and exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout in worker memory; worker suspension can lock earlier. Catalog names are held in memory and require another sync after the worker stops.
+The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection, and the popup and options page control exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout in worker memory; worker suspension can lock earlier. Catalog names are held in memory and require another sync after the worker stops.
 
 ## Constraints
 
@@ -64,4 +70,4 @@ A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key
 
 ## Remaining work
 
-The popup supports path search, explicit per-field reveal and copy, selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, security review, and release gates remain outstanding. Firefox and additional Git hosts are later work.
+The popup supports path search, explicit per-field reveal and copy, and inline unlock. The options page supports selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, security review, and release gates remain outstanding. Firefox and additional Git hosts are later work.

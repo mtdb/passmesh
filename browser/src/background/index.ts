@@ -47,7 +47,7 @@ let resetting = false;
 let resetEpoch = 0;
 
 async function handleExtensionMessage(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
-  if (!isPopupSender(sender)) return undefined;
+  if (!isTrustedPageSender(sender)) return undefined;
   const requestEpoch = resetEpoch;
   if (isExactMessage(message, 'passmesh:reset', ['type'])) return handleReset();
   if (resetting) return { ok: false, reason: 'reset-in-progress' };
@@ -100,8 +100,6 @@ async function routeExtensionMessage(message: Record<string, unknown>, requestEp
       return isEnrollmentMessage(message) ? startEnrollment(message, requestEpoch) : undefined;
     case 'passmesh:pin-master':
       return isPinMessage(message) ? pinMaster(message.fingerprint, requestEpoch) : undefined;
-    case 'passmesh:site-access':
-      return isAccessMessage(message) ? grantSiteAccess(message.origin) : undefined;
     default:
       return undefined;
   }
@@ -331,15 +329,6 @@ async function pinMaster(fingerprint: string, requestEpoch: number): Promise<unk
   return { ok: true, fingerprint: normalized, state: 'pending-master-approval' };
 }
 
-async function grantSiteAccess(originValue: string): Promise<unknown> {
-  const origin = parseHttpsOrigin(originValue);
-  if (origin === null) return { ok: false };
-  const granted = await chrome.permissions.contains({ origins: [sitePattern(origin)] });
-  if (!granted) return { ok: false };
-  await registerOrigin(origin);
-  return { ok: true };
-}
-
 function publicEnrollment(state: PendingEnrollment): Record<string, unknown> {
   return {
     state: state.state,
@@ -350,6 +339,7 @@ function publicEnrollment(state: PendingEnrollment): Record<string, unknown> {
     requestCode: state.requestCode,
     requestText: `passmesh-request:${base64url(new TextEncoder().encode(state.requestJson))}`,
     masterFingerprint: state.masterFingerprint,
+    approved: state.syncInitialized === true,
   };
 }
 
@@ -412,67 +402,15 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return keys.every((key) => Object.hasOwn(value, key));
 }
 
-chrome.permissions.onRemoved.addListener(({ origins = [] }) => {
-  for (const pattern of origins) {
-    const origin = originFromPattern(pattern);
-    if (origin !== null) void unregisterOrigin(origin);
-  }
-});
+const TRUSTED_PAGES = new Set(['/popup.html', '/options.html']);
 
-function isAccessMessage(value: unknown): value is { type: 'passmesh:site-access'; origin: string } {
-  if (!isRecord(value)) return false;
-  if (Object.keys(value).length !== 2) return false;
-  return value.type === 'passmesh:site-access' && typeof value.origin === 'string';
-}
-
-function isPopupSender(sender: chrome.runtime.MessageSender): boolean {
+/** The toolbar popup and the options page; fill authorization stays popup-only in the broker. */
+function isTrustedPageSender(sender: chrome.runtime.MessageSender): boolean {
   if (sender.id !== chrome.runtime.id || sender.url === undefined) return false;
   try {
     const url = new URL(sender.url);
-    return url.origin === extensionOrigin && url.pathname === '/popup.html';
+    return url.origin === extensionOrigin && TRUSTED_PAGES.has(url.pathname);
   } catch {
     return false;
   }
-}
-
-function parseHttpsOrigin(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && url.origin === value ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-function originFromPattern(pattern: string): string | null {
-  if (!pattern.endsWith('/*')) return null;
-  return parseHttpsOrigin(pattern.slice(0, -2));
-}
-
-function sitePattern(origin: string): string {
-  const url = new URL(origin);
-  return `${url.protocol}//${url.hostname}/*`;
-}
-
-function scriptId(origin: string): string {
-  return `passmesh-${Array.from(new TextEncoder().encode(sitePattern(origin)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
-}
-
-async function registerOrigin(origin: string): Promise<void> {
-  const id = scriptId(origin);
-  await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => undefined);
-  await chrome.scripting.registerContentScripts([
-    {
-      id,
-      matches: [sitePattern(origin)],
-      js: ['content.js'],
-      allFrames: true,
-      runAt: 'document_idle',
-      persistAcrossSessions: true,
-    },
-  ]);
-}
-
-async function unregisterOrigin(origin: string): Promise<void> {
-  await chrome.scripting.unregisterContentScripts({ ids: [scriptId(origin)] }).catch(() => undefined);
 }

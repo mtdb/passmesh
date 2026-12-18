@@ -7,11 +7,12 @@ A Chromium Manifest V3 extension that uses
 form detection and filling engine, with passmesh's own trust boundary: the page
 never sees account data, and every fill is authorized in the extension popup.
 Manual sync reads and verifies the device catalog from GitHub. A reader can
-unlock its secret key, bind an entry to an exact HTTPS origin, and explicitly
+unlock its secret key, link an entry to an exact HTTPS origin, and explicitly
 fill its login fields. This remains an experimental build for synthetic data.
-Site access is requested one exact HTTPS origin at
-a time from the trusted popup. The production manifest has no static site
-matches; `dist/test` and `dist/harness` include localhost-only fixture injection.
+The production manifest grants HTTPS host access and injects the content script
+on every HTTPS page; a fill still needs an exact-origin link and a selection in
+the popup. `dist/test`, `dist/reader-test` and `dist/harness` inject only into
+the localhost fixtures.
 Results: [docs/autofill-spike.md](docs/autofill-spike.md).
 Plan: [../docs/browser-implementation-plan.md](../docs/browser-implementation-plan.md).
 
@@ -37,21 +38,24 @@ the ZIP and select the extracted directory. Rebuild and reload the extension
 after changes. This is a synthetic-data spike: do not use a real vault, token,
 password, or other sensitive data.
 
-Reader setup is presented in three steps: repository and token, device details,
-and secret-key passphrase. The request screen copies a `passmesh device add`
-command to run on the master. After pinning the master fingerprint, use the
-manual sync button to fetch and verify the device catalog. Catalog contents
-remain in memory and must be synchronized again after the worker stops. The
-popup can show the verified entry and field names. To fill a login, add an
-explicit origin binding, enable access to that site, unlock, and select the
-entry from the trusted popup. The secret key locks after five minutes by default;
-the timeout is configurable, including a one-use option, and the worker may
-stop sooner. Field copy and reveal are explicit;
-clipboard contents may remain available to other applications. Compatibility,
-security-review and release gates are still outstanding.
-The repository field is retained for the current browser session when the popup
-closes; the token and passphrase are not retained as setup drafts. The setup
-screen links to GitHub's fine-grained token creation page.
+Setup and settings live on the options page (`options.html`), which opens in
+a tab. Setup has five steps: repository and token, device details, secret-key
+passphrase, approval on the master, and pinning the master fingerprint. The
+request step copies a `passmesh device add` command to run on the master;
+"Check for approval" then fetches and verifies the device catalog. Catalog
+contents remain in memory and must be synchronized again after the worker
+stops.
+
+The toolbar popup shows a pending fill request, or the "This site" and "All
+entries" tabs. To fill a login, link an entry to the site in "This site", click
+the passmesh icon in the login field, and select the entry; a locked secret key
+is unlocked inline. The secret key locks after five minutes by default; the
+timeout is configurable in settings, including a one-use option, and the worker
+may stop sooner. Field copy and reveal are explicit; clipboard contents may
+remain available to other applications. Compatibility, security-review and
+release gates are still outstanding. The repository field is retained for the
+current browser session; the token and passphrase are not retained as setup
+drafts. The setup screen links to GitHub's fine-grained token creation page.
 
 Use Node 24 and pnpm 12.18.0. `./scripts/quality.sh --fast` from the repository
 root runs the same checks as `pnpm run check`.

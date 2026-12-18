@@ -12,6 +12,8 @@ export type PendingEnrollment = {
   requestJson: string;
   requestCode: string;
   masterFingerprint: string | null;
+  /** Set by the first verified sync, which proves the master approved this device. */
+  syncInitialized?: boolean;
 };
 
 const STORAGE_KEY = 'passmesh.enrollment.v1';

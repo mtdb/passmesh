@@ -52,22 +52,24 @@ function manifest(variant) {
     minimum_chrome_version: '127',
     background: { service_worker: 'background.js' },
     action: { default_title: 'passmesh', default_popup: 'popup.html' },
-    // Site access is requested one exact HTTPS origin at a time from the popup.
-    permissions: ['activeTab', 'scripting', 'storage'],
+    options_ui: { page: 'options.html', open_in_tab: true },
+    // Production may fill on any HTTPS site (owner decision, 2026-12-18). Fills
+    // still need an exact-origin binding and a selection in the trusted popup.
+    permissions: ['activeTab', 'storage'],
     host_permissions: readerTest
       ? ['https://api.localhost/*', 'https://*.localhost/*']
       : test
         ? ['https://api.github.com/*', 'https://*.localhost/*']
-        : ['https://api.github.com/*'],
-    optional_host_permissions: ['https://*/*'],
-    ...(fixturePages
-      ? {
-          // Synthetic localhost fixtures are injected only in test builds.
-          content_scripts: [
-            { matches: ['https://*.localhost/*'], js: ['content.js'], all_frames: true, run_at: 'document_idle' },
-          ],
-        }
-      : {}),
+        : ['https://api.github.com/*', 'https://*/*'],
+    // Test builds inject only into the synthetic localhost fixtures.
+    content_scripts: [
+      {
+        matches: [test ? 'https://*.localhost/*' : 'https://*/*'],
+        js: ['content.js'],
+        all_frames: true,
+        run_at: 'document_idle',
+      },
+    ],
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     },
@@ -117,7 +119,9 @@ async function buildVariant(variant) {
       variant,
     ),
     bundle('src/ui/popup.ts', join(out, 'popup.js'), join(meta, 'popup.json'), variant),
+    bundle('src/ui/options.ts', join(out, 'options.js'), join(meta, 'options.json'), variant),
     copyFile(join(root, 'src/ui/popup.html'), join(out, 'popup.html')),
+    copyFile(join(root, 'src/ui/options.html'), join(out, 'options.html')),
     copyFile(join(root, 'src/ui/popup.css'), join(out, 'popup.css')),
     copyFile(join(root, 'src/ui/passmesh-light.svg'), join(out, 'passmesh-light.svg')),
     copyFile(join(root, 'src/ui/passmesh-dark.svg'), join(out, 'passmesh-dark.svg')),

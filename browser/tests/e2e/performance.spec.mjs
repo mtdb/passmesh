@@ -62,10 +62,12 @@ test('benchmarks trusted popup rendering and search for 10,000 synthetic entries
         requestJson: '{}',
         requestCode: 'synthetic',
         masterFingerprint: 'a'.repeat(40),
+        syncInitialized: true,
       },
     }),
   );
   await popup.reload();
+  await expect(popup.getByRole('tab', { name: 'All entries' })).toBeVisible();
   await popup.evaluate(() => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime);
     chrome.runtime.sendMessage = async (message) => {
@@ -80,14 +82,14 @@ test('benchmarks trusted popup rendering and search for 10,000 synthetic entries
           })),
         };
       if (message?.type === 'passmesh:origin-mappings') return { ok: true, mappings: [] };
-      if (message?.type === 'passmesh:session-state') return { unlocked: false, timeoutMs: 300_000 };
+      if (message?.type === 'passmesh:session-state') return { ok: true, unlocked: false, timeoutMs: 300_000 };
       return send(message);
     };
   });
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
-  await expect(popup.getByText('Catalog verified. You can browse available entries.')).toBeVisible();
+  await expect(popup.getByText('Catalog verified · 10000 entries')).toBeVisible();
   const renderStarted = await popup.evaluate(() => performance.now());
-  await popup.getByRole('button', { name: 'Show available entries' }).click();
+  await popup.getByRole('tab', { name: 'All entries' }).click();
   await expect(popup.getByRole('listitem')).toHaveCount(10_000, { timeout: 30_000 });
   const renderMs = await popup.evaluate((started) => performance.now() - started, renderStarted);
 

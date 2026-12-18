@@ -5,12 +5,17 @@
     <title>passmesh</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
-  <body>
+  <body class="popup">
     <header>
       <div class="brand"><img src="passmesh-light.svg" alt="" /><strong>passmesh</strong></div>
-      <span class="badge">Synthetic data only</span>
+      <div class="header-actions">
+        <button type="button" id="lock" class="chip" hidden>Locked</button>
+        <button type="button" id="settings" class="icon" aria-label="Settings" title="Settings">⚙</button>
+      </div>
     </header>
+    <div id="unlock" class="unlock-host" hidden></div>
     <main id="app" aria-live="polite"></main>
+    <footer><span class="badge">Synthetic data only</span></footer>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { expect, openPopup, test } from '../support/fixtures.mjs';
+import { expect, openOptions, openPopup, test } from '../support/fixtures.mjs';
 
 const REPOSITORY = 'https://github.com/example/vault';
 const TOKEN = 'synthetic-token';
@@ -6,58 +6,59 @@ const PASSPHRASE = 'synthetic-passphrase';
 const FINGERPRINT = 'a'.repeat(40);
 
 async function openSetup(context, extensionId) {
-  const popup = await openPopup(context, extensionId);
-  await popup.waitForTimeout(500);
-  await expect(popup.getByText('Connect your vault')).toBeVisible();
-  await popup.getByRole('button', { name: 'Continue' }).click();
-  await expect(popup.getByText('Enter a repository and token to continue.')).toBeVisible();
-  return popup;
+  const options = await openOptions(context, extensionId);
+  await expect(options.getByText('Connect your vault')).toBeVisible();
+  await expect(options.getByText('SETUP  /  STEP 1 OF 5')).toBeVisible();
+  await options.getByRole('button', { name: 'Continue' }).click();
+  await expect(options.getByText('Enter a repository and token to continue.')).toBeVisible();
+  return options;
 }
 
-async function fillConnectionDraft(popup) {
-  const fields = popup.getByRole('textbox');
-  await fields.nth(0).fill(REPOSITORY);
-  await expect(popup.getByRole('link', { name: 'Create a fine-grained token ↗' })).toHaveAttribute(
+async function fillConnectionDraft(options) {
+  await options.getByLabel('GitHub repository (owner/repo or URL)').fill(REPOSITORY);
+  await expect(options.getByRole('link', { name: 'Create a fine-grained token ↗' })).toHaveAttribute(
     'href',
     'https://github.com/settings/personal-access-tokens/new',
   );
-  await popup.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
+  await options.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
   await expect
-    .poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
+    .poll(() => options.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
     .toEqual({ 'passmesh.enrollment.repositoryDraft': REPOSITORY });
 }
 
 async function reopenWithDraft(context, extensionId) {
-  const popup = await openPopup(context, extensionId);
-  await expect(popup.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
-  await expect(popup.getByLabel('Fine-grained GitHub token (Contents: read only)')).toHaveValue('');
-  return popup;
+  const options = await openOptions(context, extensionId);
+  await expect(options.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
+  await expect(options.getByLabel('Fine-grained GitHub token (Contents: read only)')).toHaveValue('');
+  return options;
 }
 
-async function submitEnrollmentForm(popup) {
-  await popup.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
-  await popup.getByRole('button', { name: 'Continue' }).click();
-  await expect(popup.getByText('Name this browser')).toBeVisible();
-  await popup.getByRole('button', { name: 'Back' }).click();
-  await expect(popup.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
-  await popup.getByRole('button', { name: 'Continue' }).click();
-  await popup.getByLabel('Device name').fill('test-browser');
-  await popup.getByLabel('Requested group (optional)').fill('test-group');
-  await popup.getByRole('button', { name: 'Continue' }).click();
-  await expect(popup.getByText('Protect your secret key')).toBeVisible();
-  await popup.getByRole('textbox', { name: 'Secret key passphrase', exact: true }).fill(PASSPHRASE);
-  await popup.getByRole('textbox', { name: 'Confirm secret key passphrase', exact: true }).fill(PASSPHRASE);
-  await popup.getByRole('button', { name: 'Create enrollment request' }).click();
+async function submitEnrollmentForm(options) {
+  await options.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
+  await options.getByRole('button', { name: 'Continue' }).click();
+  await expect(options.getByText('Name this browser')).toBeVisible();
+  await options.getByRole('button', { name: 'Back' }).click();
+  await expect(options.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
+  await options.getByRole('button', { name: 'Continue' }).click();
+  await options.getByLabel('Device name').fill('test-browser');
+  await options.getByLabel('Requested group (optional)').fill('test-group');
+  await options.getByRole('button', { name: 'Continue' }).click();
+  await expect(options.getByText('Protect your secret key')).toBeVisible();
+  await options.getByRole('textbox', { name: 'Secret key passphrase', exact: true }).fill(PASSPHRASE);
+  await options.getByRole('textbox', { name: 'Confirm secret key passphrase', exact: true }).fill(PASSPHRASE);
+  await options.getByRole('button', { name: 'Create enrollment request' }).click();
+  await expect(options.getByText('Approve this browser on the vault master')).toBeVisible({ timeout: 20_000 });
 }
 
-async function verifyRequest(popup) {
-  const request = popup.getByRole('textbox', { name: 'Public enrollment request' });
+async function verifyRequest(options) {
+  await options.getByText('Show request').click();
+  const request = options.getByRole('textbox', { name: 'Public enrollment request' });
   await expect(request).toHaveValue(/^passmesh-request:/);
   await expect
-    .poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
+    .poll(() => options.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
     .toEqual({});
   const text = await request.inputValue();
-  await popup.evaluate(() => {
+  await options.evaluate(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', {
       value: async (value) => {
         window.copiedCommand = value;
@@ -65,14 +66,14 @@ async function verifyRequest(popup) {
       configurable: true,
     });
   });
-  await popup.getByRole('button', { name: 'Copy command' }).click();
-  await expect(popup.getByRole('button', { name: 'Command copied' })).toBeVisible();
-  expect(await popup.evaluate(() => window.copiedCommand)).toBe(`passmesh device add ${text}`);
-  const status = await popup.locator('#app').textContent();
-  expect(status).toContain('compare code');
+  await options.getByRole('button', { name: 'Copy command' }).click();
+  await expect(options.getByRole('button', { name: 'Command copied' })).toBeVisible();
+  expect(await options.evaluate(() => window.copiedCommand)).toBe(`passmesh device add ${text}`);
+  const status = await options.locator('#app').textContent();
+  expect(status).toContain('request code');
   expect(status).not.toContain(TOKEN);
   expect(status).not.toContain(PASSPHRASE);
-  const decoded = await popup.evaluate((value) => {
+  const decoded = await options.evaluate((value) => {
     const encoded = value.slice('passmesh-request:'.length).replace(/-/g, '+').replace(/_/g, '/');
     return JSON.parse(atob(encoded));
   }, text);
@@ -83,16 +84,21 @@ async function verifyRequest(popup) {
   return text;
 }
 
-async function pinMaster(popup) {
-  const denied = await popup.evaluate(() =>
+async function pinMaster(options) {
+  const denied = await options.evaluate(() =>
     chrome.runtime.sendMessage({ type: 'passmesh:pin-master', fingerprint: 'bad' }),
   );
   expect(denied.ok).toBe(false);
-  await popup.getByLabel('Master fingerprint from a trusted channel').fill(FINGERPRINT);
-  await popup.getByRole('button', { name: 'Pin master fingerprint' }).click();
-  await expect(popup.getByRole('button', { name: 'Sync verified catalog' })).toBeVisible();
+  await options.getByRole('button', { name: 'Continue' }).click();
+  await options.getByLabel('Master fingerprint from a trusted channel').fill('not-a-fingerprint');
+  await options.getByRole('button', { name: 'Pin master fingerprint' }).click();
+  await expect(options.getByText('Fingerprint was not accepted. Enter all 40 hexadecimal digits.')).toBeVisible();
+  await options.getByLabel('Master fingerprint from a trusted channel').fill(FINGERPRINT);
+  await options.getByRole('button', { name: 'Pin master fingerprint' }).click();
+  await expect(options.getByRole('button', { name: 'Check for approval' })).toBeVisible();
+  await expect(options.getByLabel('Master fingerprint from a trusted channel')).toBeDisabled();
   await expect(
-    popup.getByText('Master fingerprint pinned. Sync the catalog when the master has published this device.'),
+    options.getByText('Master fingerprint pinned. Check for approval once the master publishes.'),
   ).toBeVisible();
 }
 
@@ -116,7 +122,16 @@ async function installRuntimeMock(popup) {
       const state = window.mockState;
       if (message?.type === 'passmesh:session-state') {
         state.sessionMessages.push(message);
-        return { ok: true, unlocked: state.sessionUnlocked };
+        return {
+          ok: true,
+          unlocked: state.sessionUnlocked,
+          timeoutMs: 300_000,
+          expiresAt: state.sessionUnlocked ? Date.now() + 120_000 : 0,
+        };
+      }
+      if (message?.type === 'passmesh:enrollment-state') {
+        const enrollment = await send(message);
+        return enrollment && { ...enrollment, approved: state.syncSynced };
       }
       if (message?.type === 'passmesh:unlock') {
         state.unlockMessages.push(message);
@@ -165,107 +180,137 @@ async function installRuntimeMock(popup) {
   });
 }
 
-async function verifyPendingSync(popup) {
-  await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
+async function verifyPendingSync(options) {
+  await options.getByRole('button', { name: 'Check for approval' }).click();
   await expect(
-    popup.getByText('No published catalog is ready yet. Try again after the master publishes.'),
+    options.getByText('No catalog is published for this browser yet. Try again after the master approves it.'),
   ).toBeVisible();
-  expect(await popup.evaluate(() => window.mockState.syncMessages)).toEqual([{ type: 'passmesh:sync' }]);
-  expect(await popup.locator('#app').textContent()).not.toContain('secret entry name');
+  expect(await options.evaluate(() => window.mockState.syncMessages)).toEqual([{ type: 'passmesh:sync' }]);
+  expect(await options.locator('#app').textContent()).not.toContain('secret entry name');
 }
 
-async function verifySyncedCatalog(popup) {
+async function verifyApprovedSettings(options) {
+  await options.evaluate(() => {
+    window.mockState.syncSynced = true;
+  });
+  await options.getByRole('button', { name: 'Check for approval' }).click();
+  await expect(options.getByText('Settings', { exact: true })).toBeVisible();
+  await expect(options.getByText('Catalog verified · 1 entry')).toBeVisible();
+  await expect(options.getByText(FINGERPRINT.replace(/(.{4})(?=.)/g, '$1 '))).toBeVisible();
+  await expect(options.getByText('No site is linked yet.')).toBeVisible();
+  await expect(options.getByRole('combobox', { name: 'Entry for this origin' })).toContainText(
+    '<img src=x onerror=alert(1)>',
+  );
+  expect(await options.locator('#app img').count()).toBe(0);
+  expect(await options.evaluate(() => window.mockState.catalogMessages.length)).toBeGreaterThan(0);
+}
+
+async function verifyOriginMappings(options) {
+  const origin = options.getByLabel('Exact HTTPS origin');
+  await origin.fill('http://example.com');
+  await expect(
+    options.getByText('Enter an HTTPS origin without a path, query, fragment or credentials.'),
+  ).toBeVisible();
+  await options.getByRole('button', { name: 'Link entry to this origin' }).click();
+  await expect(options.getByText('Choose a valid HTTPS origin and entry.')).toBeVisible();
+  await origin.fill('https://Example.com:443/');
+  await expect(options.getByText('Links to https://example.com')).toBeVisible();
+  await options.getByRole('button', { name: 'Link entry to this origin' }).click();
+  await expect(options.getByText('Linked <img src=x onerror=alert(1)> to https://example.com.')).toBeVisible();
+  const link = {
+    type: 'passmesh:set-origin-mapping',
+    origin: 'https://example.com',
+    entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  };
+  expect(await options.evaluate(() => window.mockState.mappingMessages)).toEqual([link]);
+  await options
+    .getByRole('button', { name: 'Remove link from https://example.com to <img src=x onerror=alert(1)>' })
+    .click();
+  await expect(options.getByText('Link removed.')).toBeVisible();
+  expect(await options.evaluate(() => window.mockState.mappingMessages.at(-1))).toEqual({
+    ...link,
+    type: 'passmesh:remove-origin-mapping',
+  });
+
+  // A link whose entry was renamed in a newer catalog is no longer listed.
+  await options.getByRole('button', { name: 'Link entry to this origin' }).click();
+  await expect(options.getByRole('button', { name: /^Remove link from https:\/\/example\.com/ })).toBeVisible();
+  await options.evaluate(() => {
+    window.mockState.advanceCatalogOnSync = true;
+  });
+  await options.getByRole('button', { name: 'Sync now' }).click();
+  await expect(options.getByText('Catalog verified.')).toBeVisible();
+  await expect(options.getByText('No site is linked yet.')).toBeVisible();
+}
+
+async function verifyReload(options) {
+  await options.reload();
+  // Without the mocked approval, setup resumes at the pinned step.
+  await expect(options.getByLabel('Master fingerprint from a trusted channel')).toHaveValue(FINGERPRINT);
+  await expect(options.getByRole('button', { name: 'Check for approval' })).toBeVisible();
+  const state = await options.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' }));
+  expect(JSON.stringify(state)).not.toContain(TOKEN);
+  expect(JSON.stringify(state)).not.toContain('PRIVATE KEY');
+  expect(state.masterFingerprint).toBe(FINGERPRINT);
+  expect(state.approved).toBe(false);
+}
+
+async function verifyPopupStates(context, extensionId) {
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.getByText('Waiting for approval')).toBeVisible();
+  await expect(popup.getByRole('button', { name: 'Continue setup' })).toBeVisible();
+  await expect(popup.getByRole('button', { name: 'Locked' })).toBeHidden();
+
+  // Simulate the first verified sync so the popup shows the everyday view.
+  await popup.evaluate(async () => {
+    const key = 'passmesh.enrollment.v1';
+    const record = (await chrome.storage.local.get(key))[key];
+    await chrome.storage.local.set({ [key]: { ...record, syncInitialized: true } });
+  });
+  await popup.reload();
+  await expect(popup.getByRole('tab', { name: 'This site', selected: true })).toBeVisible();
+  await expect(popup.getByText('Catalog not loaded.')).toBeVisible();
+  await installRuntimeMock(popup);
+
+  await popup.getByRole('button', { name: 'Locked', exact: true }).click();
+  const passphrase = popup.getByLabel('Secret key passphrase');
+  await passphrase.fill('synthetic-unlock-passphrase');
+  await popup.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(popup.getByRole('button', { name: /^Unlocked · \d+:\d\d$/ })).toBeVisible();
+  await expect(passphrase).toBeHidden();
+  expect(await popup.evaluate(() => window.mockState.unlockMessages)).toEqual([
+    { type: 'passmesh:unlock', passphrase: 'synthetic-unlock-passphrase' },
+  ]);
+  await popup.getByRole('button', { name: /^Unlocked · / }).click();
+  await expect(popup.getByRole('button', { name: 'Locked', exact: true })).toBeVisible();
+  expect(await popup.evaluate(() => window.mockState.lockMessages)).toEqual([{ type: 'passmesh:lock' }]);
+  expect(await popup.locator('body').textContent()).not.toContain('synthetic-unlock-passphrase');
+
   await popup.evaluate(() => {
     window.mockState.syncSynced = true;
   });
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
-  await expect(popup.getByText('Catalog verified. You can browse available entries.')).toBeVisible();
-  await popup.getByRole('button', { name: 'Show available entries' }).click();
-  await expect(popup.getByRole('listitem').getByText('<img src=x onerror=alert(1)>')).toBeVisible();
-  await expect(popup.getByText('Fields: username, password')).toBeVisible();
+  await expect(popup.getByText('Catalog verified · 1 entry')).toBeVisible();
+  await popup.getByRole('tab', { name: 'All entries' }).click();
+  await expect(popup.getByRole('button', { name: '<img src=x onerror=alert(1)>' })).toBeVisible();
   expect(await popup.locator('#app img').count()).toBe(0);
-  expect(await popup.evaluate(() => window.mockState.catalogMessages)).toEqual([{ type: 'passmesh:catalog' }]);
-}
-
-async function verifyOriginMappings(popup) {
-  await popup.getByLabel('Exact HTTPS origin').fill('http://example.com');
-  await expect(popup.getByText('Enter an HTTPS origin without a path, query, fragment or credentials.')).toBeVisible();
-  await popup.getByLabel('Exact HTTPS origin').fill('https://Example.com:443/');
-  await expect(popup.getByText('Confirm destination: https://example.com')).toBeVisible();
-  await popup.getByRole('button', { name: 'Map entry to this origin' }).click();
-  await expect(popup.getByText('Mapped <img src=x onerror=alert(1)> to https://example.com.')).toBeVisible();
-  expect(await popup.evaluate(() => window.mockState.mappingMessages)).toEqual([
-    {
-      type: 'passmesh:set-origin-mapping',
-      origin: 'https://example.com',
-      entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    },
-  ]);
-  await popup.getByRole('button', { name: 'Remove mapping' }).click();
-  expect(await popup.evaluate(() => window.mockState.mappingMessages.at(-1))).toEqual({
-    type: 'passmesh:remove-origin-mapping',
-    origin: 'https://example.com',
-    entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  });
-}
-
-async function verifySessionLifecycle(popup) {
-  await popup.getByLabel('Secret key passphrase to unlock').fill('synthetic-unlock-passphrase');
-  await popup.getByRole('button', { name: 'Unlock' }).click();
-  await expect(popup.getByRole('button', { name: 'Lock' })).toBeVisible();
-  expect(await popup.evaluate(() => window.mockState.unlockMessages)).toEqual([
-    { type: 'passmesh:unlock', passphrase: 'synthetic-unlock-passphrase' },
-  ]);
-  await expect(popup.getByLabel('Secret key passphrase to unlock')).toHaveValue('');
-  await popup.getByRole('button', { name: 'Lock' }).click();
-  expect(await popup.evaluate(() => window.mockState.lockMessages)).toEqual([{ type: 'passmesh:lock' }]);
-  expect(await popup.locator('#app').textContent()).not.toContain('synthetic-unlock-passphrase');
-
-  await popup.getByLabel('Exact HTTPS origin').fill('https://example.com');
-  await popup.getByRole('button', { name: 'Map entry to this origin' }).click();
-  await expect(popup.getByRole('button', { name: 'Remove mapping' })).toBeVisible();
-  await popup.getByLabel('Secret key passphrase to unlock').fill('synthetic-unlock-passphrase');
-  await popup.getByRole('button', { name: 'Unlock' }).click();
-  await expect(popup.getByRole('button', { name: 'Lock' })).toBeVisible();
-  await popup.evaluate(() => {
-    window.mockState.advanceCatalogOnSync = true;
-  });
-  await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
-  await expect(popup.getByText('Secret key is locked.')).toBeVisible();
-  await expect(popup.getByRole('button', { name: 'Unlock' })).toBeVisible();
-  await expect(popup.getByRole('button', { name: 'Lock', exact: true })).toBeHidden();
-  await expect(popup.getByRole('button', { name: 'Show available entries' })).toBeEnabled();
-  await expect(popup.getByText('LOCAL ORIGIN MAPPINGS')).toHaveCount(0);
-  await popup.getByRole('button', { name: 'Show available entries' }).click();
-  await expect(popup.getByRole('listitem').getByText('renamed/new-entry')).toBeVisible();
-  await expect(popup.getByRole('button', { name: 'Remove mapping' })).toHaveCount(0);
-}
-
-async function verifyReload(popup, firstText) {
-  await popup.reload();
-  await expect(popup.getByRole('textbox', { name: 'Public enrollment request' })).toHaveValue(firstText);
-  await expect(popup.getByRole('button', { name: 'Sync verified catalog' })).toBeVisible();
-  const state = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' }));
-  expect(JSON.stringify(state)).not.toContain(TOKEN);
-  expect(JSON.stringify(state)).not.toContain('PRIVATE KEY');
-  expect(state.masterFingerprint).toBe(FINGERPRINT);
 }
 
 test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({
   context,
   extensionId,
 }) => {
-  const popup = await openSetup(context, extensionId);
-  await fillConnectionDraft(popup);
-  await popup.close();
+  const options = await openSetup(context, extensionId);
+  await fillConnectionDraft(options);
+  await options.close();
   const reopened = await reopenWithDraft(context, extensionId);
   await submitEnrollmentForm(reopened);
-  const firstText = await verifyRequest(reopened);
+  await verifyRequest(reopened);
   await pinMaster(reopened);
   await installRuntimeMock(reopened);
   await verifyPendingSync(reopened);
-  await verifySyncedCatalog(reopened);
+  await verifyApprovedSettings(reopened);
   await verifyOriginMappings(reopened);
-  await verifySessionLifecycle(reopened);
-  await verifyReload(reopened, firstText);
+  await verifyReload(reopened);
+  await verifyPopupStates(context, extensionId);
 });

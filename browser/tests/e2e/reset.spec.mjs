@@ -11,6 +11,7 @@ import {
   clickIndicator,
   decorated,
   expect,
+  openOptions,
   openPopup,
   pendingView,
   stats,
@@ -161,18 +162,19 @@ async function storedState(popup) {
   );
 }
 
+/** Seeds a pinned but not yet approved enrollment; setup resumes at step 5. */
 async function seedAndOpen(context, extensionId) {
-  const popup = await openPopup(context, extensionId);
-  await seedEnrollment(popup);
-  await popup.reload();
-  await expect(popup.getByRole('button', { name: 'Remove this browser device' })).toBeVisible();
-  return popup;
+  const options = await openOptions(context, extensionId);
+  await seedEnrollment(options);
+  await options.reload();
+  await expect(options.getByRole('button', { name: 'Start over' })).toBeVisible();
+  return options;
 }
 
-async function acceptReset(popup) {
-  popup.once('dialog', (dialog) => dialog.accept());
-  await popup.getByRole('button', { name: 'Remove this browser device' }).click();
-  await expect(popup.getByText(GUIDANCE)).toBeVisible();
+async function acceptReset(options, label = 'Start over') {
+  options.once('dialog', (dialog) => dialog.accept());
+  await options.getByRole('button', { name: label }).click();
+  await expect(options.getByText(GUIDANCE)).toBeVisible();
 }
 
 async function enrollAgain(popup) {
@@ -187,6 +189,7 @@ async function enrollAgain(popup) {
     .getByRole('textbox', { name: 'Confirm secret key passphrase', exact: true })
     .fill('synthetic-new-passphrase');
   await popup.getByRole('button', { name: 'Create enrollment request' }).click();
+  await popup.getByText('Show request').click({ timeout: 20_000 });
   await expect(popup.getByRole('textbox', { name: 'Public enrollment request' })).toHaveValue(/^passmesh-request:/, {
     timeout: 20_000,
   });
@@ -198,8 +201,8 @@ test('confirmation cancel keeps local state; accepted reset clears it and allows
   worker,
 }) => {
   test.setTimeout(60_000);
-  const popup = await openPopup(context, extensionId);
-  await seedEnrollment(popup);
+  const popup = await openOptions(context, extensionId);
+  await seedEnrollment(popup, { syncInitialized: true });
   await prepopulateState(popup);
   await popup.reload();
   const reset = popup.getByRole('button', { name: 'Remove this browser device' });
@@ -207,7 +210,7 @@ test('confirmation cancel keeps local state; accepted reset clears it and allows
 
   popup.once('dialog', async (dialog) => {
     expect(dialog.type()).toBe('confirm');
-    expect(dialog.message()).toContain('Remove this browser’s local keys, token, rollback state and origin mappings?');
+    expect(dialog.message()).toContain('Remove this browser’s local keys, token, rollback state and linked sites?');
     await dialog.dismiss();
   });
   await reset.click();
@@ -217,13 +220,13 @@ test('confirmation cancel keeps local state; accepted reset clears it and allows
   expect(state.local['passmesh.enrollment.v1']).toBeTruthy();
   expect(state.local['passmesh.origin-mappings.v1']).toHaveLength(1);
 
-  await acceptReset(popup);
+  await acceptReset(popup, 'Remove this browser device');
   await expect.poll(async () => (await storedState(popup)).local).toEqual({});
   state = await storedState(popup);
   expect(state.session).toEqual({});
   expect(await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' }))).toBeNull();
 
-  await popup.reload();
+  await popup.getByRole('button', { name: 'Set up again' }).click();
   await enrollAgain(popup);
   const record = (await storedState(popup)).local['passmesh.enrollment.v1'];
   expect(record.repository).toBe('synthetic/new-vault');
@@ -272,13 +275,12 @@ test('reset clears worker catalog, session and pending fill grants', async ({
   server.setApiResponder(createApiResponder());
   const page = await context.newPage();
   await page.goto(`${ALPHA}/login.html`);
-  const popup = await seedAndOpen(context, extensionId);
-  expect(
-    await popup.evaluate((origin) => chrome.runtime.sendMessage({ type: 'passmesh:site-access', origin }), ALPHA),
-  ).toEqual({ ok: true });
+  const options = await seedAndOpen(context, extensionId);
+  // Fill grants are visible only to the toolbar popup page.
+  const popup = await openPopup(context, extensionId);
   await page.reload();
   await decorated(page.locator('#password'));
-  await configureReader(popup);
+  await configureReader(options);
 
   await page.bringToFront();
   await clickIndicator(page.locator('#password'));
@@ -293,15 +295,15 @@ test('reset clears worker catalog, session and pending fill grants', async ({
   expect(before.catalog.ok).toBe(true);
   expect(before.mappings.mappings).toHaveLength(1);
 
-  await acceptReset(popup);
+  await acceptReset(options);
   const replay = await popup.evaluate(
     ({ requestId, entryId }) => chrome.runtime.sendMessage({ type: 'passmesh:authorize', requestId, entryId }),
     { requestId: pending.requestId, entryId: vault.entryId },
   );
   expect(replay).toEqual({ ok: false, reason: 'request-expired' });
   await expect(page.locator('#password')).toHaveValue('');
-  await verifyPostReset(popup);
-  expect((await storedState(popup)).local).toEqual({});
+  await verifyPostReset(options);
+  expect((await storedState(options)).local).toEqual({});
 
   await page.bringToFront();
   await clickIndicator(page.locator('#password'));
@@ -343,7 +345,7 @@ test('reset during a pending sync waits, blocks concurrent resets and leaves no 
   await catalogStarted;
 
   popup.once('dialog', (dialog) => dialog.accept());
-  await popup.getByRole('button', { name: 'Remove this browser device' }).click();
+  await popup.getByRole('button', { name: 'Start over' }).click();
   await expect
     .poll(() => popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:catalog' })))
     .toEqual({ ok: false, reason: 'reset-in-progress' });
@@ -390,8 +392,8 @@ test('reset rejects a stale enrollment save', async ({ context, extensionId, wor
   expect((await stats(worker)).messages['passmesh:reset']).toBe(1);
   expect(await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' }))).toBeNull();
   expect((await storedState(popup)).local).toEqual({});
-  await popup.reload();
-  await expect(popup.getByText('Connect your vault')).toBeVisible();
+  const options = await openOptions(context, extensionId);
+  await expect(options.getByText('Connect your vault')).toBeVisible();
 });
 
 test('reset racing with mapping writes cannot leave or recreate mappings', async ({ context, extensionId, server }) => {

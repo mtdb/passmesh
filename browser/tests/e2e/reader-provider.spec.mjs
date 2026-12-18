@@ -5,7 +5,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as openpgp from 'openpgp';
-import { clickIndicator, decorated, expect, openPopup, stats, test } from '../support/fixtures.mjs';
+import {
+  clickIndicator,
+  decorated,
+  expect,
+  openOptions,
+  openPopup,
+  pendingView,
+  stats,
+  test,
+} from '../support/fixtures.mjs';
 
 test.use({ variant: 'reader-test' });
 
@@ -14,7 +23,17 @@ const ALPHA = 'https://alpha.localhost:8443';
 const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 const SAMPLE_PASSPHRASE = 'passmesh-test';
 
-test('real provider syncs, binds exact origin, unlocks, fills, and fails closed while locked', async ({
+/** Clicks the page's indicator and opens the popup on the resulting fill request. */
+async function requestFill(context, extensionId, worker, page, count) {
+  await page.bringToFront();
+  await clickIndicator(page.locator('#password'));
+  await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBeGreaterThan(count);
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.getByText('FILL LOGIN', { exact: true })).toBeVisible();
+  return popup;
+}
+
+test('real provider syncs, links an exact origin, unlocks inline, fills, and fails closed while locked', async ({
   context,
   extensionId,
   server,
@@ -82,123 +101,100 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
       requestCode: 'test-only',
       masterFingerprint: sample.master_fingerprint,
     });
-    await popup.reload();
-
-    const siteAccess = await popup.evaluate(
-      (origin) => chrome.runtime.sendMessage({ type: 'passmesh:site-access', origin }),
-      ALPHA,
-    );
-    expect(siteAccess).toEqual({ ok: true });
     await popup.close();
     await page.reload();
     await decorated(page.locator('#password'));
 
-    const setup = await openPopup(context, extensionId);
-    await setup.getByRole('button', { name: 'Sync verified catalog' }).click();
-    await expect(setup.getByText('Catalog verified. You can browse available entries.')).toBeVisible();
+    // The seeded record already pins the master, so setup resumes at step 5.
+    const options = await openOptions(context, extensionId);
+    await options.getByRole('button', { name: 'Check for approval' }).click();
+    await expect(options.getByText(/^Catalog verified · \d+ entr/)).toBeVisible();
     expect(apiRequests).toContain(`/repos/synthetic/vault/contents/catalogs/${sample.reader_id}.pgp`);
-    await setup.getByRole('button', { name: 'Show available entries' }).click();
-    const catalogItem = setup.getByRole('listitem').filter({ hasText: descriptor.path });
-    await expect(catalogItem).toBeVisible();
-    await setup.getByRole('textbox', { name: 'Exact HTTPS origin' }).fill(ALPHA);
-    await setup.getByRole('combobox', { name: 'Entry for this origin' }).selectOption(entryId);
-    await setup.getByRole('button', { name: 'Map entry to this origin' }).click();
-    await expect(setup.getByText(`Mapped ${descriptor.path} to ${ALPHA}.`)).toBeVisible();
+    await options.getByRole('textbox', { name: 'Exact HTTPS origin' }).fill(ALPHA);
+    await options.getByRole('combobox', { name: 'Entry for this origin' }).selectOption(entryId);
+    await options.getByRole('button', { name: 'Link entry to this origin' }).click();
+    await expect(options.getByText(`Linked ${descriptor.path} to ${ALPHA}.`)).toBeVisible();
+
+    // The popup's This site tab manages links for the active HTTPS tab.
+    const sitePopup = await openPopup(context, extensionId);
+    await page.bringToFront();
+    await sitePopup.reload();
+    await expect(sitePopup.getByText(ALPHA, { exact: true })).toBeVisible();
+    await sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` }).click();
+    await expect(sitePopup.getByText('No entry is linked to this site yet.')).toBeVisible();
+    await sitePopup.getByRole('combobox', { name: 'Entry to link' }).selectOption(entryId);
+    await sitePopup.getByRole('button', { name: 'Link to this site' }).click();
+    await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();
+    await sitePopup.close();
 
     // A same host with a different port shares browser host permission but has
-    // no exact local mapping. Ask from an isolated content-script world.
+    // no exact local link, so its request is rejected.
     const otherOriginPage = await context.newPage();
     await otherOriginPage.goto(`${ALPHA_OTHER_PORT}/login.html`);
     await decorated(otherOriginPage.locator('#password'));
-    const wrongOriginResult = await setup.evaluate(async (tabUrl) => {
-      const [tab] = await chrome.tabs.query({ url: tabUrl });
-      return chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        world: 'ISOLATED',
-        func: async () =>
-          chrome.runtime.sendMessage({
-            type: 'passmesh:request-fill',
-            targetId: crypto.randomUUID(),
-            fields: ['password'],
-          }),
-      });
-    }, `${ALPHA_OTHER_PORT}/*`);
-    expect(wrongOriginResult[0].result).toBeNull();
+    const rejectedBefore = (await stats(worker)).rejected['no-candidates'] ?? 0;
+    await clickIndicator(otherOriginPage.locator('#password'));
+    await expect.poll(async () => (await stats(worker)).rejected['no-candidates'] ?? 0).toBeGreaterThan(rejectedBefore);
 
-    // Locked SK must not release a value even though the trusted popup can
-    // list its mapped entry. Unlock through the popup, then fill explicitly.
-    await page.bringToFront();
-    const locked = await openPopup(context, extensionId);
-    await clickIndicator(page.locator('#password'));
-    await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBeGreaterThan(1);
-    await locked.reload();
-    const candidate = locked.getByRole('button', { name: descriptor.path, exact: true });
-    await expect(candidate).toBeVisible();
-    await candidate.click();
-    await expect(locked.getByText('Not filled (entry-not-allowed).')).toBeVisible();
-    await expect(page.locator('#password')).toHaveValue('');
-
-    const secretPassphrase = locked.getByLabel('Secret key passphrase to unlock');
-    await secretPassphrase.fill(SAMPLE_PASSPHRASE);
-    await locked.getByRole('button', { name: 'Unlock' }).click();
-    await expect(locked.getByRole('button', { name: 'Lock' })).toBeVisible();
-    await page.bringToFront();
-    await clickIndicator(page.locator('#password'));
-    await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBeGreaterThan(2);
-    await locked.reload();
-    await expect(locked.getByRole('button', { name: descriptor.path, exact: true })).toBeVisible();
+    // Selecting an entry while locked asks for the passphrase before any request.
+    const locked = await requestFill(context, extensionId, worker, page, 1);
     await locked.getByRole('button', { name: descriptor.path, exact: true }).click();
+    const passphrase = locked.getByLabel('Secret key passphrase');
+    await expect(passphrase).toBeVisible();
+    await expect(page.locator('#password')).toHaveValue('');
+    await passphrase.fill(SAMPLE_PASSPHRASE);
+    await locked.getByRole('button', { name: 'Unlock', exact: true }).click();
     await expect(page.locator('#password')).toHaveValue('value of dev/github');
     expect(apiRequests.some((path) => path.endsWith(`/entries/${entryId}.pgp`))).toBe(true);
+    await expect(locked.getByRole('button', { name: /^Unlocked · / })).toBeVisible();
+    await locked.getByRole('button', { name: /^Unlocked · / }).click();
+    await expect(locked.getByRole('button', { name: 'Locked', exact: true })).toBeVisible();
 
-    await locked.getByRole('button', { name: 'Lock' }).click();
-    await expect(locked.getByText('Secret key locked.')).toBeVisible();
+    // The worker itself refuses a locked fill, whatever the page shows.
     await page.locator('#password').fill('');
-    await page.bringToFront();
-    await clickIndicator(page.locator('#password'));
-    await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBeGreaterThan(3);
-    await locked.reload();
-    await expect(locked.getByRole('button', { name: descriptor.path, exact: true })).toBeVisible();
-    await locked.getByRole('button', { name: descriptor.path, exact: true }).click();
-    await expect(locked.getByText('Not filled (entry-not-allowed).')).toBeVisible();
+    const refused = await requestFill(context, extensionId, worker, page, 2);
+    const view = await pendingView(refused);
+    const result = await refused.evaluate(
+      ({ requestId, entryId: id }) =>
+        chrome.runtime.sendMessage({ type: 'passmesh:authorize', requestId, entryId: id }),
+      { requestId: view.requestId, entryId },
+    );
+    expect(result).toEqual({ ok: false, reason: 'entry-not-allowed' });
     await expect(page.locator('#password')).toHaveValue('');
 
-    await locked.getByLabel('Secret key timeout').selectOption('0');
-    await expect(locked.getByText(/One-time use is active/)).toBeVisible();
-    await page.bringToFront();
-    await clickIndicator(page.locator('#password'));
-    await expect.poll(async () => (await stats(worker)).messages['passmesh:request-fill'] ?? 0).toBeGreaterThan(4);
-    await locked.reload();
-    locked.on('dialog', (dialog) => dialog.accept(SAMPLE_PASSPHRASE));
-    await locked.getByRole('button', { name: descriptor.path, exact: true }).click();
+    // One-time mode asks for the passphrase on every fill.
+    await options.bringToFront();
+    await options.getByLabel('Ask for the passphrase').selectOption('0');
+    await expect(options.getByText('The passphrase is now requested for every fill and reveal.')).toBeVisible();
+    const oneTime = await requestFill(context, extensionId, worker, page, 3);
+    await oneTime.getByRole('button', { name: descriptor.path, exact: true }).click();
+    await oneTime.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
+    await oneTime.getByRole('button', { name: 'Continue' }).click();
     await expect(page.locator('#password')).toHaveValue('value of dev/github');
 
-    await locked.getByRole('button', { name: 'Sync verified catalog' }).click();
-    await expect(locked.getByText('Catalog verified. You can browse available entries.')).toBeVisible();
-    await locked.getByRole('button', { name: 'Show available entries' }).click();
-    const search = locked.getByRole('searchbox', { name: 'Search entries by name' });
+    // Browse, search and reveal from the popup tabs after a manual sync.
+    const home = await openPopup(context, extensionId);
+    const sync = home.getByRole('button', { name: 'Sync verified catalog' });
+    await sync.click();
+    await expect(sync).toBeEnabled();
+    await expect(home.getByText(/^Catalog verified · \d+ entr/)).toBeVisible();
+    await home.getByRole('tab', { name: 'All entries' }).click();
+    const search = home.getByRole('searchbox', { name: 'Search entries by name' });
     await search.fill('no-such-entry');
-    const searchableItem = locked.getByRole('listitem').filter({ has: locked.getByLabel('password value') });
-    await expect(searchableItem).toBeHidden();
+    await expect(home.getByRole('button', { name: descriptor.path, exact: true })).toBeHidden();
     await search.fill(descriptor.path);
-    const field = 'password';
-    const reveal = locked
-      .locator('li')
-      .filter({ hasText: descriptor.path })
-      .getByLabel(`${field} value`)
-      .locator('..')
-      .getByRole('button')
-      .first();
-    const entryReadsBeforeReveal = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
+    await home.getByRole('button', { name: descriptor.path, exact: true }).click();
+    const field = home.getByLabel('password value');
+    const reveal = home.locator('.field-row').filter({ has: field }).getByRole('button', { name: 'Reveal' });
     await reveal.click();
-    const revealedField = locked.getByLabel(`${field} value`);
-    await expect(revealedField).toHaveValue('value of dev/github');
-    await expect(revealedField).toHaveAttribute('type', 'text');
-    const entryReadsAfterReveal = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
-    await reveal.click();
-    await expect(revealedField).toHaveAttribute('type', 'password');
-    expect(apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length).toBe(entryReadsAfterReveal);
-    expect(entryReadsAfterReveal).toBeGreaterThanOrEqual(entryReadsBeforeReveal);
+    await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
+    await home.getByRole('button', { name: 'Continue' }).click();
+    await expect(field).toHaveValue('value of dev/github');
+    await expect(field).toHaveAttribute('type', 'text');
+    const entryReads = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
+    await home.locator('.field-row').filter({ has: field }).getByRole('button', { name: 'Hide' }).click();
+    await expect(field).toHaveAttribute('type', 'password');
+    expect(apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length).toBe(entryReads);
   } finally {
     server.setApiResponder(null);
     await rm(work, { recursive: true, force: true });

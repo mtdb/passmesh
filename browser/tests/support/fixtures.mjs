@@ -79,6 +79,19 @@ export async function openPopup(context, extensionId) {
   return popup;
 }
 
+/** Opens the options page (setup and settings) in a tab. */
+export async function openOptions(context, extensionId) {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extensionId}/options.html`);
+  return page;
+}
+
+/** Asserts that the popup rendered something other than a fill request. */
+export async function expectNoFill(popup) {
+  await expect(popup.locator('#app > *')).toHaveCount(1);
+  await expect(popup.getByText('FILL LOGIN', { exact: true })).toHaveCount(0);
+}
+
 export async function pendingView(popup) {
   return popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:get-pending' }));
 }
@@ -86,8 +99,8 @@ export async function pendingView(popup) {
 /** Selects an entry in the trusted popup and returns the fill result text. */
 export async function choose(popup, label) {
   await popup.getByRole('button', { name: label }).click();
-  const result = popup.locator('.result');
-  await expect(result).toHaveCount(1);
+  const result = popup.locator('.fill .result');
+  await expect(result).not.toBeEmpty();
   return result.textContent();
 }
 
