@@ -2,6 +2,7 @@
 // click, or opens the inline unlock panel when the key is locked.
 
 import { sendOk, sessionState } from '../api.js';
+import { setIcon } from '../icons.js';
 import { announceSessionChange, SESSION_CHANGED, unlockSession } from '../unlock.js';
 
 export function mountLockChip(chip: HTMLButtonElement, unlockHost: HTMLElement): void {
@@ -16,7 +17,7 @@ export function mountLockChip(chip: HTMLButtonElement, unlockHost: HTMLElement):
     expiresAt = session.expiresAt;
     chip.disabled = session.timeoutMs === 0;
     chip.classList.toggle('unlocked', unlocked);
-    chip.textContent = session.timeoutMs === 0 ? 'One-time unlock' : unlocked ? countdown(expiresAt) : 'Locked';
+    setChipLabel(chip, session.timeoutMs === 0, unlocked, expiresAt);
     if (wasUnlocked && !unlocked) announceSessionChange();
   };
   chip.addEventListener('click', () => {
@@ -28,7 +29,7 @@ export function mountLockChip(chip: HTMLButtonElement, unlockHost: HTMLElement):
   window.setInterval(() => {
     if (!unlocked) return;
     if (Date.now() >= expiresAt) void refresh();
-    else chip.textContent = countdown(expiresAt);
+    else setIcon(chip, 'open', countdown(expiresAt));
   }, 1000);
   void refresh();
 }
@@ -42,4 +43,9 @@ function countdown(expiresAt: number): string {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
   const minutes = Math.floor(seconds / 60);
   return `Unlocked · ${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function setChipLabel(chip: HTMLButtonElement, oneTime: boolean, unlocked: boolean, expiresAt: number): void {
+  const label = oneTime ? 'One-time unlock' : unlocked ? countdown(expiresAt) : 'Locked';
+  setIcon(chip, unlocked ? 'open' : 'lock', label);
 }

@@ -3,6 +3,7 @@
 
 import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
+import { icon, setIcon } from '../icons.js';
 
 type SiteContext = { panel: HTMLElement; catalog: CatalogEntryView[]; origin: string; status: HTMLParagraphElement };
 
@@ -17,7 +18,10 @@ export async function renderSiteTab(
     return;
   }
   const site = element('section', 'site-card');
-  site.append(paragraph(new URL(origin).hostname, 'heading-sm'), paragraph(origin, 'hint'));
+  const tile = element('span', 'site-icon');
+  const hostname = new URL(origin).hostname;
+  tile.append(icon(hostname === 'sendgrid.com' || hostname.endsWith('.sendgrid.com') ? 'send' : 'key'));
+  site.append(tile, paragraph(new URL(origin).hostname, 'heading-sm'), paragraph(origin, 'hint'));
   if (catalog === null) {
     panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
     return;
@@ -44,7 +48,7 @@ function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElem
     unlink.addEventListener('click', () => {
       void changeLink(context, 'passmesh:remove-origin-mapping', row.entryId, unlink);
     });
-    item.append(paragraph(row.entryPath, 'grow'), unlink);
+    item.append(icon('key'), paragraph(row.entryPath, 'grow'), unlink);
     list.append(item);
   }
   return list;
@@ -52,7 +56,8 @@ function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElem
 
 function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
   const form = element('div', 'inline-form');
-  const toggle = createButton('+  Link an entry', 'link-entry');
+  const toggle = createButton('', 'link-entry');
+  setIcon(toggle, 'plus', 'Link an entry');
   const picker = element('div', 'link-picker');
   picker.hidden = true;
   toggle.addEventListener('click', () => {

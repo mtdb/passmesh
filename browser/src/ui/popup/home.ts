@@ -3,6 +3,7 @@
 
 import { type CatalogEntryView, loadCatalog, syncCatalog } from '../api.js';
 import { createButton, element, httpsOrigin, paragraph, statusLine } from '../dom.js';
+import { icon, setIcon } from '../icons.js';
 import { announceSessionChange } from '../unlock.js';
 import { clearRevealedValues, renderEntriesTab } from './entries.js';
 import { renderSiteTab } from './site.js';
@@ -64,12 +65,15 @@ async function showTab(home: Home, tab: Tab): Promise<void> {
 
 function catalogBar(home: Home): HTMLElement {
   const bar = element('div', 'catalog-bar');
-  const sync = createButton('↻  Sync', 'secondary small');
+  const sync = createButton('', 'secondary small');
+  setIcon(sync, 'sync', 'Sync');
   sync.setAttribute('aria-label', 'Sync verified catalog');
   sync.addEventListener('click', () => {
     void synchronize(home, sync);
   });
-  bar.append(home.status, sync);
+  const shield = icon('shield');
+  shield.classList.add('catalog-icon');
+  bar.append(shield, home.status, sync);
   return bar;
 }
 

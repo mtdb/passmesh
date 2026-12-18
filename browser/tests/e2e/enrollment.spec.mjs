@@ -297,6 +297,8 @@ async function verifyPopupStates(context, extensionId) {
   expect(await popup.locator('#app img').count()).toBe(0);
   await entry.click();
   await expect(popup.getByRole('button', { name: /Unlock to view or copy/ })).toBeVisible();
+  await expect(popup.locator('.detail-title .entry-icon svg')).toBeVisible();
+  await expect(popup.getByRole('button', { name: /Unlock to view or copy/ }).locator('svg')).toBeVisible();
 }
 
 test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({

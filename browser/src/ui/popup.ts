@@ -3,6 +3,7 @@
 
 import { enrollmentState } from './api.js';
 import { createButton, element, paragraph } from './dom.js';
+import { setIcon } from './icons.js';
 import { clearRevealedValues } from './popup/entries.js';
 import { pendingFill, renderFill } from './popup/fill.js';
 import { renderHome } from './popup/home.js';
@@ -15,6 +16,7 @@ const lockChip = document.getElementById('lock') as HTMLButtonElement;
 const settings = document.getElementById('settings') as HTMLButtonElement;
 
 async function render(): Promise<void> {
+  setIcon(settings, 'gear');
   settings.addEventListener('click', () => {
     void chrome.runtime.openOptionsPage();
   });
