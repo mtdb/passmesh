@@ -29,7 +29,7 @@ body.popup {
   width: 380px;
 }
 
-/* Header and footer */
+/* Header */
 header {
   display: flex;
   align-items: center;
@@ -57,20 +57,6 @@ body.page header {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-footer {
-  padding: 0 16px 12px;
-  text-align: center;
-}
-.badge {
-  color: #fbbf24;
-  background: #f59e0b1c;
-  border: 1px solid #f59e0b33;
-  border-radius: 20px;
-  font-size: 10px;
-  font-weight: 650;
-  padding: 3px 8px;
-  white-space: nowrap;
 }
 main {
   padding: 12px 16px;
