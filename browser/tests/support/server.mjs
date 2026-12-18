@@ -3,7 +3,7 @@
 // deleted afterwards. Chromium is told to accept only this certificate's
 // public key (--ignore-certificate-errors-spki-list); TLS checks stay on.
 import { execFile } from 'node:child_process';
-import { X509Certificate, createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -21,9 +21,23 @@ async function throwawayCertificate() {
   const cert = join(dir, 'cert.pem');
   // Explicit arguments, no shell.
   await promisify(execFile)('openssl', [
-    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-    '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=passmesh-spike-fixtures',
-    '-addext', 'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost',
+    'req',
+    '-x509',
+    '-newkey',
+    'ec',
+    '-pkeyopt',
+    'ec_paramgen_curve:prime256v1',
+    '-nodes',
+    '-keyout',
+    key,
+    '-out',
+    cert,
+    '-days',
+    '1',
+    '-subj',
+    '/CN=passmesh-spike-fixtures',
+    '-addext',
+    'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost',
   ]);
   const pair = { key: await readFile(key), cert: await readFile(cert) };
   await rm(dir, { recursive: true, force: true });
@@ -44,7 +58,10 @@ async function serve(request, response) {
   }
   try {
     const body = await readFile(file);
-    response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+    response.writeHead(200, {
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+    });
     response.end(body);
   } catch {
     response.writeHead(404).end('not found');
@@ -69,7 +86,9 @@ export async function startServer() {
   );
   return {
     spki,
-    setApiResponder(responder) { apiResponder = responder ?? ((_request, response) => response.writeHead(404).end('not found')); },
+    setApiResponder(responder) {
+      apiResponder = responder ?? ((_request, response) => response.writeHead(404).end('not found'));
+    },
     close: () => Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve)))),
   };
 }

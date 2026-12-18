@@ -4,10 +4,10 @@ import {
   ALPHA,
   ALPHA_OTHER_PORT,
   BETA,
-  EVIL,
   choose,
   clickIndicator,
   decorated,
+  EVIL,
   expect,
   openPopup,
   pendingView,
@@ -40,7 +40,18 @@ test('a cross-origin frame gets nothing, even for an origin that has entries', a
   await expect.poll(async () => (await stats(worker)).rejected['cross-origin-frame'] ?? 0).toBeGreaterThan(0);
 });
 
-const DECOYS = ['display', 'visibility', 'offscreen', 'tiny', 'transparent', 'transparent-parent', 'clipped', 'behind', 'disabled', 'readonly'];
+const DECOYS = [
+  'display',
+  'visibility',
+  'offscreen',
+  'tiny',
+  'transparent',
+  'transparent-parent',
+  'clipped',
+  'behind',
+  'disabled',
+  'readonly',
+];
 for (const kind of DECOYS) {
   test(`hidden decoy (${kind}) receives nothing`, async ({ context, worker, extensionId }) => {
     const page = await context.newPage();
@@ -74,7 +85,9 @@ test('page and content worlds cannot read extension storage', async ({ context, 
   await page.goto(`${ALPHA}/login.html`);
 
   // The main world must not expose the extension API.
-  expect(await page.evaluate(() => typeof chrome === 'undefined' ? 'undefined' : typeof chrome.storage)).toBe('undefined');
+  expect(await page.evaluate(() => (typeof chrome === 'undefined' ? 'undefined' : typeof chrome.storage))).toBe(
+    'undefined',
+  );
   await expect.poll(() => isolatedContexts.size).toBeGreaterThan(0);
 
   // Content scripts share the extension isolated world, but storage is

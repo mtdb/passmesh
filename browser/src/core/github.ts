@@ -6,7 +6,17 @@ export type Repository = { owner: string; name: string };
 export type SyncSnapshot = { repository: Repository; commit: string; vault: Uint8Array; catalog: Uint8Array };
 
 export class GitHubError extends Error {
-  constructor(readonly code: 'invalid-token' | 'forbidden' | 'not-found' | 'rate-limited' | 'http' | 'network' | 'too-large' | 'invalid-response') {
+  constructor(
+    readonly code:
+      | 'invalid-token'
+      | 'forbidden'
+      | 'not-found'
+      | 'rate-limited'
+      | 'http'
+      | 'network'
+      | 'too-large'
+      | 'invalid-response',
+  ) {
     super(code);
     this.name = 'GitHubError';
   }
@@ -36,7 +46,11 @@ function isGitHubUrl(url: URL): boolean {
 
 function parseRepositoryUrl(input: string): Repository {
   let url: URL;
-  try { url = new URL(input); } catch { return invalidRepository(); }
+  try {
+    url = new URL(input);
+  } catch {
+    return invalidRepository();
+  }
   if (!isGitHubUrl(url)) invalidRepository();
   const match = /^\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.pathname);
   if (!match) invalidRepository();
@@ -70,7 +84,12 @@ export function parseRepository(input: string): Repository {
 }
 
 function safePath(path: string): string {
-  if (path !== 'vault.json' && !/^catalogs\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path) && !/^entries\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path)) throw new GitHubError('invalid-response');
+  if (
+    path !== 'vault.json' &&
+    !/^catalogs\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path) &&
+    !/^entries\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path)
+  )
+    throw new GitHubError('invalid-response');
   return path;
 }
 
@@ -82,9 +101,16 @@ function validRequestInput(url: URL, token: string): boolean {
 
 async function fetchResponse(url: URL, token: string, accept: string): Promise<Response> {
   try {
-    return await fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20_000), headers: {
-      Accept: accept, Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': API_VERSION,
-    } });
+    return await fetch(url, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        Accept: accept,
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': API_VERSION,
+      },
+    });
   } catch {
     throw new GitHubError('network');
   }
@@ -104,7 +130,10 @@ function responseError(response: Response): GitHubError | null {
   return new GitHubError(code);
 }
 
-async function readChunks(reader: ReadableStreamDefaultReader<Uint8Array>, maxBytes: number): Promise<{ chunks: Uint8Array[]; size: number }> {
+async function readChunks(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+): Promise<{ chunks: Uint8Array[]; size: number }> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -170,15 +199,27 @@ function parseCommitSha(bytes: Uint8Array): string {
 }
 
 export class GitHubReader {
-  constructor(private readonly repository: Repository, private readonly token: string) {}
+  constructor(
+    private readonly repository: Repository,
+    private readonly token: string,
+  ) {}
 
   async sync(deviceId: string): Promise<SyncSnapshot> {
     const base = `/repos/${encodeURIComponent(this.repository.owner)}/${encodeURIComponent(this.repository.name)}`;
     const ref = new URL(`${API}${base}/git/ref/heads/main`);
     const refBytes = await request(ref, this.token, 'application/vnd.github+json', 64 * 1024);
     const commit = parseCommitSha(refBytes);
-    const fetchFile = async (path: string, cap: number) => request(new URL(`${API}${base}/contents/${safePath(path).split('/').map(encodeURIComponent).join('/')}?ref=${commit}`), this.token, 'application/vnd.github.raw+json', cap);
-    const [vault, catalog] = await Promise.all([fetchFile('vault.json', 64 * 1024), fetchFile(`catalogs/${deviceId}.pgp`, 10 * 1024 * 1024 + 256 * 1024)]);
+    const fetchFile = async (path: string, cap: number) =>
+      request(
+        new URL(`${API}${base}/contents/${safePath(path).split('/').map(encodeURIComponent).join('/')}?ref=${commit}`),
+        this.token,
+        'application/vnd.github.raw+json',
+        cap,
+      );
+    const [vault, catalog] = await Promise.all([
+      fetchFile('vault.json', 64 * 1024),
+      fetchFile(`catalogs/${deviceId}.pgp`, 10 * 1024 * 1024 + 256 * 1024),
+    ]);
     return { repository: this.repository, commit, vault, catalog };
   }
 
@@ -186,6 +227,11 @@ export class GitHubReader {
     if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new GitHubError('invalid-response');
     const base = `/repos/${encodeURIComponent(this.repository.owner)}/${encodeURIComponent(this.repository.name)}`;
     const path = safePath(`entries/${entryId}.pgp`);
-    return request(new URL(`${API}${base}/contents/${path}?ref=${commit}`), this.token, 'application/vnd.github.raw+json', 1024 * 1024 + 256 * 1024);
+    return request(
+      new URL(`${API}${base}/contents/${path}?ref=${commit}`),
+      this.token,
+      'application/vnd.github.raw+json',
+      1024 * 1024 + 256 * 1024,
+    );
   }
 }

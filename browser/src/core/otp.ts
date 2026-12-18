@@ -2,7 +2,12 @@ const INVALID = new Error('invalid otp field');
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const ALGORITHMS = { SHA1: 'SHA-1', SHA256: 'SHA-256', SHA512: 'SHA-512' } as const;
 
-type OtpParams = { secret: Uint8Array<ArrayBuffer>; algorithm: 'SHA-1' | 'SHA-256' | 'SHA-512'; digits: number; period: number };
+type OtpParams = {
+  secret: Uint8Array<ArrayBuffer>;
+  algorithm: 'SHA-1' | 'SHA-256' | 'SHA-512';
+  digits: number;
+  period: number;
+};
 
 function parseAlgorithm(value: string | null): OtpParams['algorithm'] {
   if (value === null) return 'SHA-1';
@@ -11,7 +16,12 @@ function parseAlgorithm(value: string | null): OtpParams['algorithm'] {
   return ALGORITHMS[algorithm as keyof typeof ALGORITHMS];
 }
 
-function integerParam(params: URLSearchParams, name: string, fallback: number, bounds: readonly [number, number]): number {
+function integerParam(
+  params: URLSearchParams,
+  name: string,
+  fallback: number,
+  bounds: readonly [number, number],
+): number {
   const text = params.get(name);
   if (text === null) return fallback;
   if (!/^[0-9]+$/.test(text)) throw INVALID;
@@ -24,7 +34,8 @@ function integerParam(params: URLSearchParams, name: string, fallback: number, b
 function decodeBase32(seed: string): Uint8Array<ArrayBuffer> {
   const compact = seed.replaceAll(' ', '').toUpperCase().replace(/=+$/, '');
   if (!/^[A-Z2-7]+$/.test(compact)) throw INVALID;
-  let bits = 0, buffer = 0;
+  let bits = 0,
+    buffer = 0;
   const bytes: number[] = [];
   for (const char of compact) {
     buffer = (buffer << 5) | BASE32.indexOf(char);
@@ -45,7 +56,11 @@ function decodeSecret(seed: string, algorithm: OtpParams['algorithm'], digits: n
 
 function parseOtpUri(value: string): OtpParams {
   let uri: URL;
-  try { uri = new URL(value); } catch { throw INVALID; }
+  try {
+    uri = new URL(value);
+  } catch {
+    throw INVALID;
+  }
   if (uri.protocol !== 'otpauth:') throw INVALID;
   if (uri.hostname.toLowerCase() !== 'totp') throw INVALID;
   const params = uri.searchParams;
@@ -60,7 +75,9 @@ function parse(value: string): OtpParams {
   return decodeSecret(value, 'SHA-1', 6, 30);
 }
 
-export async function otpPeriod(value: string): Promise<number> { return parse(value).period; }
+export async function otpPeriod(value: string): Promise<number> {
+  return parse(value).period;
+}
 
 export async function otpCode(value: string, now: Date): Promise<string> {
   const p = parse(value);
@@ -71,6 +88,6 @@ export async function otpCode(value: string, now: Date): Promise<string> {
   const key = await crypto.subtle.importKey('raw', p.secret, { name: 'HMAC', hash: p.algorithm }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
   const offset = (mac[mac.length - 1] ?? 0) & 15;
-  const number = (new DataView(mac.buffer).getUint32(offset) & 0x7fffffff) % (10 ** p.digits);
+  const number = (new DataView(mac.buffer).getUint32(offset) & 0x7fffffff) % 10 ** p.digits;
   return String(number).padStart(p.digits, '0');
 }

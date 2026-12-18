@@ -3,18 +3,18 @@
 // releases values only for a one-use request the user picked in the popup.
 
 import {
-  newId,
-  parseAuthorize,
-  parseAvailabilityRequest,
-  parseFillRequest,
-  parsePendingQuery,
   type Availability,
   type Candidate,
   type Field,
   type FillRequest,
-  type FillValues,
   type FillResult,
+  type FillValues,
+  newId,
   type PendingView,
+  parseAuthorize,
+  parseAvailabilityRequest,
+  parseFillRequest,
+  parsePendingQuery,
 } from '../shared/messages.js';
 
 const REQUEST_TTL_MS = 60_000;
@@ -45,7 +45,12 @@ export type BrokerOptions = {
 export type CredentialProvider = {
   availability(origin: string): Availability;
   candidates(origin: string): Candidate[];
-  resolve(entryId: string, origin: string, fields: readonly Field[], passphrase?: string | null): Promise<FillValues | null>;
+  resolve(
+    entryId: string,
+    origin: string,
+    fields: readonly Field[],
+    passphrase?: string | null,
+  ): Promise<FillValues | null>;
 };
 
 class Broker {
@@ -62,10 +67,13 @@ class Broker {
     if (parseAvailabilityRequest(message) !== null) return this.availability(sender);
     const request = parseFillRequest(message, this.options.fields);
     if (request !== null) return this.requestFill(request, sender);
-    if (parsePendingQuery(message) !== null) return this.trusted(sender) ? this.pendingView() : this.reject('untrusted-ui');
+    if (parsePendingQuery(message) !== null)
+      return this.trusted(sender) ? this.pendingView() : this.reject('untrusted-ui');
     const authorize = parseAuthorize(message);
     if (authorize !== null) {
-      return this.trusted(sender) ? this.authorize(authorize.requestId, authorize.entryId, authorize.passphrase ?? null) : this.reject('untrusted-ui');
+      return this.trusted(sender)
+        ? this.authorize(authorize.requestId, authorize.entryId, authorize.passphrase ?? null)
+        : this.reject('untrusted-ui');
     }
     return this.options.extra?.(message, sender) ?? this.reject('unknown-message');
   }
@@ -87,7 +95,8 @@ class Broker {
   }
 
   private trusted(sender: Sender): boolean {
-    if (sender.id !== chrome.runtime.id || sender.origin !== this.extensionOrigin || sender.url === undefined) return false;
+    if (sender.id !== chrome.runtime.id || sender.origin !== this.extensionOrigin || sender.url === undefined)
+      return false;
     try {
       const url = new URL(sender.url);
       return url.origin === this.extensionOrigin && url.pathname === '/popup.html';
@@ -109,7 +118,11 @@ class Broker {
     // underway, before the permission check yields to another message.
     this.invalidatePending();
     const epoch = this.authorizationEpoch;
-    if (!(await this.hasSitePermission(context.origin)) || epoch !== this.authorizationEpoch || this.options.provider.candidates(context.origin).length === 0) {
+    if (
+      !(await this.hasSitePermission(context.origin)) ||
+      epoch !== this.authorizationEpoch ||
+      this.options.provider.candidates(context.origin).length === 0
+    ) {
       return this.reject('no-candidates');
     }
     const created: Pending = {
@@ -133,8 +146,10 @@ class Broker {
     const exactSite = await chrome.permissions.contains({ origins: [sitePattern(origin)] }).catch(() => false);
     if (exactSite) return true;
     // Test builds statically grant only the synthetic localhost fixtures.
-    return new URL(origin).hostname.endsWith('.localhost') &&
-      chrome.permissions.contains({ origins: ['https://*.localhost/*'] }).catch(() => false);
+    return (
+      new URL(origin).hostname.endsWith('.localhost') &&
+      chrome.permissions.contains({ origins: ['https://*.localhost/*'] }).catch(() => false)
+    );
   }
 
   private live(): Pending | null {
@@ -167,7 +182,8 @@ class Broker {
     const values = await this.options.provider.resolve(entryId, current.origin, current.fields, passphrase);
     if (epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
     if (values === null) return { ok: false, reason: 'entry-not-allowed' };
-    if (!isRequestedFillValues(values, current.fields, this.options.fields)) return { ok: false, reason: 'entry-not-allowed' };
+    if (!isRequestedFillValues(values, current.fields, this.options.fields))
+      return { ok: false, reason: 'entry-not-allowed' };
     this.stats.resolved++;
     return this.deliverFill(current, values, epoch);
   }
@@ -244,7 +260,12 @@ function isRequestedFillValues(values: FillValues, requested: readonly Field[], 
   return entries.every(([field, value]) => isValidFillEntry(field, value, allowedSet, requestedSet));
 }
 
-function isValidFillEntry(field: string, value: unknown, allowed: ReadonlySet<Field>, requested: ReadonlySet<Field>): boolean {
+function isValidFillEntry(
+  field: string,
+  value: unknown,
+  allowed: ReadonlySet<Field>,
+  requested: ReadonlySet<Field>,
+): boolean {
   if (!allowed.has(field as Field)) return false;
   if (!requested.has(field as Field)) return false;
   if (typeof value !== 'string') return false;

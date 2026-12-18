@@ -2,7 +2,8 @@ import * as openpgp from 'openpgp';
 
 const MAX_PLAINTEXT = 10 * 1024 * 1024;
 export async function parsePublicKey(armored: string): Promise<openpgp.PublicKey> {
-  if (!armored.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----') || armored.includes('PRIVATE KEY')) throw new Error('invalid master key');
+  if (!armored.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----') || armored.includes('PRIVATE KEY'))
+    throw new Error('invalid master key');
   const key = await openpgp.readKey({ armoredKey: armored });
   if (key.isPrivate() || key.getKeys().length < 1) throw new Error('invalid master key');
   return key;
@@ -23,22 +24,57 @@ export type DeviceKeys = {
 };
 
 export async function generateDeviceKeys(passphrase: string, deviceId = crypto.randomUUID()): Promise<DeviceKeys> {
-  if (passphrase.length === 0 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)) throw new Error('invalid device key parameters');
+  if (
+    passphrase.length === 0 ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)
+  )
+    throw new Error('invalid device key parameters');
   const [ck, sk] = await Promise.all([
-    openpgp.generateKey({ type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'passmesh' }], subkeys: [{ curve: 'curve25519Legacy' }], format: 'armored' }),
-    openpgp.generateKey({ type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'passmesh' }], subkeys: [{ curve: 'curve25519Legacy' }], passphrase, format: 'armored' }),
+    openpgp.generateKey({
+      type: 'ecc',
+      curve: 'ed25519Legacy',
+      userIDs: [{ name: 'passmesh' }],
+      subkeys: [{ curve: 'curve25519Legacy' }],
+      format: 'armored',
+    }),
+    openpgp.generateKey({
+      type: 'ecc',
+      curve: 'ed25519Legacy',
+      userIDs: [{ name: 'passmesh' }],
+      subkeys: [{ curve: 'curve25519Legacy' }],
+      passphrase,
+      format: 'armored',
+    }),
   ]);
-  return { deviceId, ckPublicKey: ck.publicKey, ckPrivateKey: ck.privateKey, skPublicKey: sk.publicKey, skPrivateKey: sk.privateKey };
+  return {
+    deviceId,
+    ckPublicKey: ck.publicKey,
+    ckPrivateKey: ck.privateKey,
+    skPublicKey: sk.publicKey,
+    skPrivateKey: sk.privateKey,
+  };
 }
 
 export async function fingerprint(key: openpgp.PublicKey): Promise<string> {
   return (await key.getFingerprint()).toLowerCase();
 }
 
-export async function decryptVerified(ciphertext: Uint8Array, privateKey: openpgp.PrivateKey, master: openpgp.PublicKey, limit = MAX_PLAINTEXT): Promise<Uint8Array> {
+export async function decryptVerified(
+  ciphertext: Uint8Array,
+  privateKey: openpgp.PrivateKey,
+  master: openpgp.PublicKey,
+  limit = MAX_PLAINTEXT,
+): Promise<Uint8Array> {
   if (ciphertext.byteLength > limit + 256 * 1024) throw new Error('encrypted file too large');
   const message = await openpgp.readMessage({ binaryMessage: ciphertext });
-  const { data, signatures } = await openpgp.decrypt({ message, decryptionKeys: privateKey, verificationKeys: master, expectSigned: true, format: 'binary', config: { maxDecompressedMessageSize: limit } });
+  const { data, signatures } = await openpgp.decrypt({
+    message,
+    decryptionKeys: privateKey,
+    verificationKeys: master,
+    expectSigned: true,
+    format: 'binary',
+    config: { maxDecompressedMessageSize: limit },
+  });
   if (signatures.length !== 1) throw new Error('invalid signature count');
   const signature = signatures[0];
   if (!signature) throw new Error('invalid signature');
@@ -47,9 +83,11 @@ export async function decryptVerified(ciphertext: Uint8Array, privateKey: openpg
   // its subkeys. The verification promise above was produced using this exact
   // pinned key as the sole verification key; the ID is only an additional
   // binding check after cryptographic verification, never the trust anchor.
-  if (signature.keyID.toHex().toLowerCase() !== master.getKeyID().toHex().toLowerCase()) throw new Error('signature is not from the pinned master primary key');
+  if (signature.keyID.toHex().toLowerCase() !== master.getKeyID().toHex().toLowerCase())
+    throw new Error('signature is not from the pinned master primary key');
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.byteLength > limit) throw new Error('decrypted file too large');
-  const copy = new Uint8Array(bytes.byteLength); copy.set(bytes);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
   return copy;
 }

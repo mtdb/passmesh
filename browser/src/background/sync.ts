@@ -1,11 +1,11 @@
-import { ReaderCore, type ReaderState, type StateStore } from '../core/reader.js';
-import { GitHubReader, parseRepository } from '../core/github.js';
-import type { Catalog } from '../core/format.js';
-import { readPendingEnrollment, replaceRepositoryToken, type PendingEnrollment } from './enrollment-store.js';
 import * as openpgp from 'openpgp';
-import { SecretSession } from './session.js';
 import { unlockPrivateKey } from '../core/crypto.js';
+import type { Catalog } from '../core/format.js';
+import { GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
+import { ReaderCore, type ReaderState, type StateStore } from '../core/reader.js';
+import { type PendingEnrollment, readPendingEnrollment, replaceRepositoryToken } from './enrollment-store.js';
+import { SecretSession } from './session.js';
 
 const ROLLBACK_KEY = 'passmesh.rollback.v1';
 const SESSION_TIMEOUT_KEY = 'passmesh.secret.timeout.v1';
@@ -17,7 +17,10 @@ let activeIdentity = '';
 let syncsInProgress = 0;
 let operationEpoch = 0;
 
-type RollbackRecord = Pick<ReaderState, 'repository' | 'deviceId' | 'masterFingerprint' | 'masterPublicKey' | 'generation' | 'catalogHash' | 'commit'>;
+type RollbackRecord = Pick<
+  ReaderState,
+  'repository' | 'deviceId' | 'masterFingerprint' | 'masterPublicKey' | 'generation' | 'catalogHash' | 'commit'
+>;
 type EntryContext = { core: ReaderCore; session: SecretSession<openpgp.PrivateKey> };
 
 function wipeKey(key: openpgp.PrivateKey): void {
@@ -29,16 +32,28 @@ function enrollmentIdentity(enrollment: PendingEnrollment): string {
 }
 
 function createSession(enrollment: PendingEnrollment, timeoutMs: number): SecretSession<openpgp.PrivateKey> {
-  return new SecretSession((value) => unlockPrivateKey(enrollment.secretPrivateKey, value), timeoutMs, Date.now, wipeKey);
+  return new SecretSession(
+    (value) => unlockPrivateKey(enrollment.secretPrivateKey, value),
+    timeoutMs,
+    Date.now,
+    wipeKey,
+  );
 }
 
 async function createCore(enrollment: PendingEnrollment, masterFingerprint: string): Promise<ReaderCore> {
   const repo = parseRepository(enrollment.repository);
   const store = new RollbackStore(repo, enrollment.deviceId, masterFingerprint);
   const github = new GitHubReader(repo, enrollment.token);
-  return new ReaderCore(github, store, enrollment.deviceId, masterFingerprint,
+  return new ReaderCore(
+    github,
+    store,
+    enrollment.deviceId,
+    masterFingerprint,
     async () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
-    async () => { throw new Error('secret unlock required'); });
+    async () => {
+      throw new Error('secret unlock required');
+    },
+  );
 }
 
 /** Trusted popup entry point. Catalog plaintext remains in worker memory only. */
@@ -72,17 +87,26 @@ export async function syncVault(): Promise<{ ok: boolean; status: 'synced' | 'pe
   }
 }
 
-export function syncedCatalog(): Catalog | null { return lastCatalog; }
-export function currentReadEpoch(): number { return operationEpoch; }
-export function vaultSyncInProgress(): boolean { return syncsInProgress > 0; }
+export function syncedCatalog(): Catalog | null {
+  return lastCatalog;
+}
+export function currentReadEpoch(): number {
+  return operationEpoch;
+}
+export function vaultSyncInProgress(): boolean {
+  return syncsInProgress > 0;
+}
 export async function replaceTokenSerialized(token: string): Promise<boolean> {
   return runSerialized(() => replaceRepositoryToken(token));
 }
 
 export async function runSerialized<Result>(operation: () => Promise<Result>): Promise<Result> {
   const release = await acquireSerial();
-  try { return await operation(); }
-  finally { release(); }
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
 }
 
 export async function quiesceVault(): Promise<void> {
@@ -101,7 +125,9 @@ export async function quiesceVault(): Promise<void> {
 async function acquireSerial(): Promise<() => void> {
   let release!: () => void;
   const previous = serial;
-  serial = new Promise<void>((resolve) => { release = resolve; });
+  serial = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await previous;
   return release;
 }
@@ -160,7 +186,9 @@ export async function unlockVault(passphrase: string): Promise<{ ok: boolean }> 
       return { ok: false };
     }
     return { ok: true };
-  } catch { return { ok: false }; }
+  } catch {
+    return { ok: false };
+  }
 }
 
 export function lockVault(): { ok: boolean } {
@@ -169,8 +197,20 @@ export function lockVault(): { ok: boolean } {
   return { ok: true };
 }
 
-export async function secretSessionState(): Promise<{ ok: true; unlocked: boolean; timeoutMs: number; remainingMs: number; expiresAt: number }> {
-  return { ok: true, unlocked: secretSession?.unlocked ?? false, timeoutMs: await configuredTimeout(), remainingMs: secretSession?.remainingMs ?? 0, expiresAt: secretSession?.deadline ?? 0 };
+export async function secretSessionState(): Promise<{
+  ok: true;
+  unlocked: boolean;
+  timeoutMs: number;
+  remainingMs: number;
+  expiresAt: number;
+}> {
+  return {
+    ok: true,
+    unlocked: secretSession?.unlocked ?? false,
+    timeoutMs: await configuredTimeout(),
+    remainingMs: secretSession?.remainingMs ?? 0,
+    expiresAt: secretSession?.deadline ?? 0,
+  };
 }
 
 function readableEntryContext(entryId: string): EntryContext | null {
@@ -183,7 +223,10 @@ function readableEntryContext(entryId: string): EntryContext | null {
   return { core: coreAtStart, session: sessionAtStart };
 }
 
-export async function readEntry(entryId: string, passphrase: string | null = null): Promise<{ id: string; path: string; fields: { name: string; value: string }[] } | null> {
+export async function readEntry(
+  entryId: string,
+  passphrase: string | null = null,
+): Promise<{ id: string; path: string; fields: { name: string; value: string }[] } | null> {
   const context = readableEntryContext(entryId);
   if (context === null) return null;
   try {
@@ -191,10 +234,15 @@ export async function readEntry(entryId: string, passphrase: string | null = nul
     if (core !== context.core) return null;
     if (secretSession !== context.session) return null;
     return entry;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
-async function entryFieldValue(entry: { fields: { name: string; value: string }[] } | null, fieldName: string): Promise<string | null> {
+async function entryFieldValue(
+  entry: { fields: { name: string; value: string }[] } | null,
+  fieldName: string,
+): Promise<string | null> {
   if (!entry) return null;
   const field = entry.fields.find((item) => item.name === fieldName);
   if (!field) return null;
@@ -202,7 +250,11 @@ async function entryFieldValue(entry: { fields: { name: string; value: string }[
   return field.value;
 }
 
-export async function readFieldValue(entryId: string, fieldName: string, passphrase: string | null = null): Promise<string | null> {
+export async function readFieldValue(
+  entryId: string,
+  fieldName: string,
+  passphrase: string | null = null,
+): Promise<string | null> {
   const context = readableEntryContext(entryId);
   if (context === null) return null;
   try {
@@ -213,18 +265,34 @@ export async function readFieldValue(entryId: string, fieldName: string, passphr
     if (core !== context.core) return null;
     if (secretSession !== context.session) return null;
     return value;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export class RollbackStore implements StateStore {
-  constructor(private readonly repository: { owner: string; name: string }, private readonly deviceId: string, private readonly masterFingerprint: string) {}
+  constructor(
+    private readonly repository: { owner: string; name: string },
+    private readonly deviceId: string,
+    private readonly masterFingerprint: string,
+  ) {}
 
   async read(): Promise<ReaderState | null> {
     const raw = (await chrome.storage.local.get(ROLLBACK_KEY))[ROLLBACK_KEY];
     if (raw === undefined) return this.readMissingRollback();
     if (!isRollbackRecord(raw)) throw new Error('rollback state invalid; re-enrollment required');
     if (!this.matchesIdentity(raw)) throw new Error('rollback state invalid; re-enrollment required');
-    return { ...raw, catalog: { schema: 1, kind: 'catalog', device_id: this.deviceId, generation: raw.generation, issued_at: '', entries: [] } };
+    return {
+      ...raw,
+      catalog: {
+        schema: 1,
+        kind: 'catalog',
+        device_id: this.deviceId,
+        generation: raw.generation,
+        issued_at: '',
+        entries: [],
+      },
+    };
   }
 
   private async readMissingRollback(): Promise<ReaderState | null> {
@@ -243,12 +311,20 @@ export class RollbackStore implements StateStore {
 
   async write(state: ReaderState): Promise<void> {
     const record: RollbackRecord = {
-      repository: state.repository, deviceId: state.deviceId, masterFingerprint: state.masterFingerprint,
-      masterPublicKey: state.masterPublicKey, generation: state.generation, catalogHash: state.catalogHash, commit: state.commit,
+      repository: state.repository,
+      deviceId: state.deviceId,
+      masterFingerprint: state.masterFingerprint,
+      masterPublicKey: state.masterPublicKey,
+      generation: state.generation,
+      catalogHash: state.catalogHash,
+      commit: state.commit,
     };
     const stored = (await chrome.storage.local.get('passmesh.enrollment.v1'))['passmesh.enrollment.v1'];
     if (!stored || typeof stored !== 'object') throw new Error('enrollment missing');
-    await chrome.storage.local.set({ [ROLLBACK_KEY]: record, 'passmesh.enrollment.v1': { ...stored, syncInitialized: true } });
+    await chrome.storage.local.set({
+      [ROLLBACK_KEY]: record,
+      'passmesh.enrollment.v1': { ...stored, syncInitialized: true },
+    });
   }
 }
 

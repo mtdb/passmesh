@@ -25,7 +25,8 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   const background = await inputs(variant, 'background');
   for (const path of background) {
     if (path.includes('@duckduckgo')) fail(`${variant}/background imports DuckDuckGo code: ${path}`);
-    if (path.startsWith('src/autofill/') || path.startsWith('src/content/')) fail(`${variant}/background imports content code: ${path}`);
+    if (path.startsWith('src/autofill/') || path.startsWith('src/content/'))
+      fail(`${variant}/background imports content code: ${path}`);
   }
   const popup = await inputs(variant, 'popup');
   for (const path of popup) {
@@ -44,7 +45,8 @@ for (const output of Object.values(productionBackground.outputs)) {
   }
 }
 const productionCode = await readFile(join(root, 'dist/extension/background.js'), 'utf8');
-if (!productionCode.includes('https://api.github.com')) fail('production GitHub API endpoint is not fixed to api.github.com');
+if (!productionCode.includes('https://api.github.com'))
+  fail('production GitHub API endpoint is not fixed to api.github.com');
 if (productionCode.includes('https://api.localhost')) fail('production contains the test GitHub API endpoint');
 
 // 2. Forbidden constructs in the production bundles.
@@ -63,12 +65,16 @@ const urls = new Map();
 for (const file of ['content.js', 'background.js', 'popup.js']) {
   const code = await readFile(join(root, 'dist/extension', file), 'utf8');
   // Legal comments at the end of the file are not code.
-  const body = code.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
+  const body = code
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
   for (const [pattern, label] of forbidden) {
     if (pattern.test(body)) fail(`dist/extension/${file} contains ${label}`);
   }
   if (file !== 'background.js' && /\bfetch\s*\(/.test(body)) fail(`dist/extension/${file} contains fetch(`);
-  if (file === 'background.js' && [...body.matchAll(/\bfetch\s*\(/g)].length !== 1) fail('background must contain exactly the GitHub transport fetch');
+  if (file === 'background.js' && [...body.matchAll(/\bfetch\s*\(/g)].length !== 1)
+    fail('background must contain exactly the GitHub transport fetch');
   for (const match of body.matchAll(/https?:\/\/[a-z0-9.-]+[^\s'"`)]*/gi)) {
     const key = `${file}: ${match[0].slice(0, 80)}`;
     urls.set(key, (urls.get(key) ?? 0) + 1);
@@ -80,9 +86,12 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   const manifest = JSON.parse(await readFile(join(root, 'dist', variant, 'manifest.json'), 'utf8'));
   const notices = await readFile(join(root, 'dist', variant, 'THIRD_PARTY_NOTICES.md'), 'utf8');
   const openpgpLicense = await readFile(join(root, 'dist', variant, 'licenses/openpgp-lgpl-3.0.txt'), 'utf8');
-  if (!notices.includes('OpenPGP.js') || !openpgpLicense.includes('GNU LESSER GENERAL PUBLIC LICENSE')) fail(`${variant}: OpenPGP.js license or notice missing`);
+  if (!notices.includes('OpenPGP.js') || !openpgpLicense.includes('GNU LESSER GENERAL PUBLIC LICENSE'))
+    fail(`${variant}: OpenPGP.js license or notice missing`);
   if (manifest.manifest_version !== 3) fail(`${variant}: not MV3`);
-  if (JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'scripting', 'storage'])) {
+  if (
+    JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'scripting', 'storage'])
+  ) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }
   if (JSON.stringify(manifest.optional_host_permissions) !== JSON.stringify(['https://*/*'])) {
@@ -92,17 +101,27 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
     if (key in manifest) fail(`${variant}: unexpected ${key}`);
   }
   if (variant === 'reader-test') {
-    if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.localhost/*', 'https://*.localhost/*'])) fail(`${variant}: unexpected fixture permissions`);
+    if (
+      JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.localhost/*', 'https://*.localhost/*'])
+    )
+      fail(`${variant}: unexpected fixture permissions`);
   } else if (variant === 'test' || variant === 'harness') {
-    if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.github.com/*', 'https://*.localhost/*'])) fail(`${variant}: unexpected fixture permissions`);
-  } else if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.github.com/*'])) fail('production has unexpected host permissions');
+    if (
+      JSON.stringify(manifest.host_permissions) !==
+      JSON.stringify(['https://api.github.com/*', 'https://*.localhost/*'])
+    )
+      fail(`${variant}: unexpected fixture permissions`);
+  } else if (JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.github.com/*']))
+    fail('production has unexpected host permissions');
   const csp = manifest.content_security_policy?.extension_pages ?? '';
   if (/unsafe-|https?:|\*/.test(csp)) fail(`${variant}: weak CSP ${csp}`);
   for (const script of manifest.content_scripts ?? []) {
     if (script.world === 'MAIN') fail(`${variant}: content script in MAIN world`);
-    for (const match of script.matches) if (match !== 'https://*.localhost/*') fail(`${variant}: content script matches ${match}`);
+    for (const match of script.matches)
+      if (match !== 'https://*.localhost/*') fail(`${variant}: content script matches ${match}`);
   }
-  if (variant === 'extension' && (manifest.content_scripts ?? []).length !== 0) fail('production has static content scripts');
+  if (variant === 'extension' && (manifest.content_scripts ?? []).length !== 0)
+    fail('production has static content scripts');
 }
 
 console.log('URL literals in production bundles (review, not failures):');

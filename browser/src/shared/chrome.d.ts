@@ -17,7 +17,11 @@ declare namespace chrome {
     }
     const onMessage: {
       addListener(
-        callback: (message: unknown, sender: MessageSender, sendResponse: (response?: unknown) => void) => boolean | undefined,
+        callback: (
+          message: unknown,
+          sender: MessageSender,
+          sendResponse: (response?: unknown) => void,
+        ) => boolean | undefined,
       ): void;
     };
   }
@@ -27,13 +31,17 @@ declare namespace chrome {
       function set(items: Record<string, unknown>): Promise<void>;
       function remove(keys: string | string[]): Promise<void>;
       function clear(): Promise<void>;
-      function setAccessLevel(options: { accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }): Promise<void>;
+      function setAccessLevel(options: {
+        accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS';
+      }): Promise<void>;
     }
     namespace local {
       function get(keys?: string | string[]): Promise<Record<string, unknown>>;
       function set(items: Record<string, unknown>): Promise<void>;
       function remove(keys: string | string[]): Promise<void>;
-      function setAccessLevel(options: { accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }): Promise<void>;
+      function setAccessLevel(options: {
+        accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS';
+      }): Promise<void>;
     }
   }
   namespace permissions {
@@ -43,14 +51,16 @@ declare namespace chrome {
     const onRemoved: { addListener(callback: (permissions: { origins?: string[] }) => void): void };
   }
   namespace scripting {
-    function registerContentScripts(scripts: Array<{
-      id: string;
-      matches: string[];
-      js: string[];
-      allFrames?: boolean;
-      runAt?: 'document_idle';
-      persistAcrossSessions?: boolean;
-    }>): Promise<void>;
+    function registerContentScripts(
+      scripts: Array<{
+        id: string;
+        matches: string[];
+        js: string[];
+        allFrames?: boolean;
+        runAt?: 'document_idle';
+        persistAcrossSessions?: boolean;
+      }>,
+    ): Promise<void>;
     function unregisterContentScripts(filter?: { ids?: string[] }): Promise<void>;
   }
   namespace tabs {

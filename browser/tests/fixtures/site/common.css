@@ -1,3 +1,18 @@
-body { font: 16px system-ui, sans-serif; margin: 24px; }
-form { display: grid; gap: 12px; max-width: 360px; padding: 16px; border: 1px solid #ccc; }
-input { width: 320px; padding: 8px; font: inherit; }
+body {
+  font:
+    16px system-ui,
+    sans-serif;
+  margin: 24px;
+}
+form {
+  display: grid;
+  gap: 12px;
+  max-width: 360px;
+  padding: 16px;
+  border: 1px solid #ccc;
+}
+input {
+  width: 320px;
+  padding: 8px;
+  font: inherit;
+}

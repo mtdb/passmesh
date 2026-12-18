@@ -23,35 +23,62 @@ test('reports upstream detection time on a synthetic complex DOM', async ({ cont
       password.autocomplete = 'current-password';
       const passwordLabel = document.createElement('label');
       passwordLabel.append('Password ', password);
-      form.append(userLabel, passwordLabel, Object.assign(document.createElement('button'), { type: 'submit', textContent: 'Sign in' }));
+      form.append(
+        userLabel,
+        passwordLabel,
+        Object.assign(document.createElement('button'), { type: 'submit', textContent: 'Sign in' }),
+      );
       root.append(form);
     }
     document.body.append(root);
   });
-  await expect.poll(async () => page.locator('#benchmark-forms [data-ddg-autofill="true"]').count(), { timeout: 10000 })
-    .toBeGreaterThan(0).catch(() => undefined);
+  await expect
+    .poll(async () => page.locator('#benchmark-forms [data-ddg-autofill="true"]').count(), { timeout: 10000 })
+    .toBeGreaterThan(0)
+    .catch(() => undefined);
   const elapsedMs = Date.now() - started;
   const decorated = await page.locator('#benchmark-forms [data-ddg-autofill="true"]').count();
-  console.log(`synthetic DOM detection: ${elapsedMs} ms observation; ${decorated} fields decorated from 100 added forms`);
+  console.log(
+    `synthetic DOM detection: ${elapsedMs} ms observation; ${decorated} fields decorated from 100 added forms`,
+  );
 });
 
 test('benchmarks trusted popup rendering and search for 10,000 synthetic entries', async ({ context, extensionId }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-  await popup.evaluate(async () => chrome.storage.local.set({ 'passmesh.enrollment.v1': {
-    state: 'pending', repository: 'synthetic/vault', token: 'synthetic-token', deviceId: '00000000-0000-4000-8000-000000000001',
-    deviceName: 'synthetic', group: 'synthetic', catalogPublicKey: '', catalogPrivateKey: '', secretPublicKey: '',
-    secretPrivateKey: '', requestJson: '{}', requestCode: 'synthetic', masterFingerprint: 'a'.repeat(40),
-  } }));
+  await popup.evaluate(async () =>
+    chrome.storage.local.set({
+      'passmesh.enrollment.v1': {
+        state: 'pending',
+        repository: 'synthetic/vault',
+        token: 'synthetic-token',
+        deviceId: '00000000-0000-4000-8000-000000000001',
+        deviceName: 'synthetic',
+        group: 'synthetic',
+        catalogPublicKey: '',
+        catalogPrivateKey: '',
+        secretPublicKey: '',
+        secretPrivateKey: '',
+        requestJson: '{}',
+        requestCode: 'synthetic',
+        masterFingerprint: 'a'.repeat(40),
+      },
+    }),
+  );
   await popup.reload();
   await popup.evaluate(() => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime);
     chrome.runtime.sendMessage = async (message) => {
       if (message?.type === 'passmesh:sync') return { ok: true, status: 'synced' };
-      if (message?.type === 'passmesh:catalog') return { ok: true, entries: Array.from({ length: 10_000 }, (_, i) => ({
-        id: `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`,
-        path: `synthetic/entry-${String(i).padStart(5, '0')}`, fields: [],
-      })) };
+      if (message?.type === 'passmesh:catalog')
+        return {
+          ok: true,
+          entries: Array.from({ length: 10_000 }, (_, i) => ({
+            id: `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`,
+            path: `synthetic/entry-${String(i).padStart(5, '0')}`,
+            fields: [],
+          })),
+        };
       if (message?.type === 'passmesh:origin-mappings') return { ok: true, mappings: [] };
       if (message?.type === 'passmesh:session-state') return { unlocked: false, timeoutMs: 300_000 };
       return send(message);
@@ -72,9 +99,12 @@ test('benchmarks trusted popup rendering and search for 10,000 synthetic entries
     search.dispatchEvent(new Event('input', { bubbles: true }));
     const elapsed = performance.now() - started;
     const visible = [...list.querySelectorAll('li')].filter((item) => !item.hidden).length;
-    if (visible !== 1 || !list.querySelector('li:last-child')?.textContent?.includes('entry-09999')) throw new Error('search result mismatch');
+    if (visible !== 1 || !list.querySelector('li:last-child')?.textContent?.includes('entry-09999'))
+      throw new Error('search result mismatch');
     return elapsed;
   });
-  console.log(`10,000-entry popup benchmark: render ${renderMs.toFixed(1)} ms; exact-name filter ${searchMs.toFixed(1)} ms; 1 result`);
+  console.log(
+    `10,000-entry popup benchmark: render ${renderMs.toFixed(1)} ms; exact-name filter ${searchMs.toFixed(1)} ms; 1 result`,
+  );
   await popup.close();
 });

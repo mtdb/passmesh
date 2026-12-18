@@ -77,8 +77,8 @@ declare module '@duckduckgo/autofill/src/UI/controllers/UIController.js' {
 declare module '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js' {
   import type { DeviceApi } from '@duckduckgo/autofill/packages/device-api/index.js';
   import type { GlobalConfig } from '@duckduckgo/autofill/src/config.js';
-  import type { Settings } from '@duckduckgo/autofill/src/Settings.js';
   import type { Form } from '@duckduckgo/autofill/src/Form/Form.js';
+  import type { Settings } from '@duckduckgo/autofill/src/Settings.js';
   import type { UIController } from '@duckduckgo/autofill/src/UI/controllers/UIController.js';
   export default class InterfacePrototype {
     constructor(config: GlobalConfig, deviceApi: DeviceApi, settings: Settings);

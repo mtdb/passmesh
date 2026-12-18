@@ -39,7 +39,9 @@ export class OriginMappingStore {
   async remove(origin: string, entryId: string): Promise<void> {
     const canonical = canonicalHttpsOrigin(origin);
     if (!UUID.test(entryId)) throw new Error('invalid origin mapping');
-    await this.mutate(async (current) => current.filter((item) => item.origin !== canonical || item.entryId !== entryId));
+    await this.mutate(async (current) =>
+      current.filter((item) => item.origin !== canonical || item.entryId !== entryId),
+    );
   }
 
   async removeStale(catalogEntries: ReadonlyArray<{ id: string; path: string }>): Promise<OriginMapping[]> {
@@ -55,7 +57,9 @@ export class OriginMappingStore {
   private async mutate(update: (current: OriginMapping[]) => Promise<OriginMapping[]>): Promise<void> {
     let release!: () => void;
     const previous = this.serial;
-    this.serial = new Promise<void>((resolve) => { release = resolve; });
+    this.serial = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await previous;
     try {
       const next = await update(await this.list());
@@ -78,7 +82,11 @@ function isCanonicalHttpsUrl(url: URL, value: string): boolean {
 
 export function canonicalHttpsOrigin(value: string): string {
   let url: URL;
-  try { url = new URL(value); } catch { return invalidMapping(); }
+  try {
+    url = new URL(value);
+  } catch {
+    return invalidMapping();
+  }
   if (!isCanonicalHttpsUrl(url, value)) invalidMapping();
   return url.origin;
 }

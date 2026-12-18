@@ -1,4 +1,5 @@
 import { parsePublicKey } from './crypto.js';
+
 export { generateDeviceKeys } from './crypto.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -31,9 +32,13 @@ function optionalGroup(input: EnrollmentRequestInput): { group?: string } {
 
 function requestJson(input: EnrollmentRequestInput): string {
   const request: Record<string, unknown> = {
-    schema: 1, kind: 'request', device_id: input.deviceId, name: input.name,
+    schema: 1,
+    kind: 'request',
+    device_id: input.deviceId,
+    name: input.name,
     ...optionalGroup(input),
-    ck: input.ck, sk: input.sk,
+    ck: input.ck,
+    sk: input.sk,
   };
   return JSON.stringify(request);
 }
@@ -46,7 +51,10 @@ export async function createEnrollmentRequest(input: EnrollmentRequestInput): Pr
   const bytes = new TextEncoder().encode(json);
   if (bytes.byteLength > 64 * 1024) throw new Error('enrollment request is too large');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const hex = [...digest].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hex = [...digest]
+    .slice(0, 16)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
   const code = hex.match(/.{1,4}/g)?.join(' ') ?? '';
   return { bytes, json, code };
 }

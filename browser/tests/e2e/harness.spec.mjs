@@ -54,7 +54,7 @@ test('task 7: upstream capture events on manual submission', async ({ context, w
 
 const DECOYS = ['display', 'visibility', 'offscreen', 'tiny', 'transparent', 'transparent-parent', 'clipped', 'behind'];
 
-test("upstream autofillData as-is: which decoys it fills", async ({ context, worker, extensionId }) => {
+test('upstream autofillData as-is: which decoys it fills', async ({ context, worker, extensionId }) => {
   const filled = {};
   let count = 0;
   for (const kind of DECOYS) {
@@ -97,7 +97,10 @@ test('task 8: synthetic same-origin card fill through upstream', async ({ contex
   for (const id of ['cc-name', 'cc-number', 'cc-exp-month', 'cc-exp-year', 'cc-csc']) {
     values[id] = await page.locator(`#${id}`).inputValue();
   }
-  console.log('card fields filled:', JSON.stringify(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v !== '']))));
+  console.log(
+    'card fields filled:',
+    JSON.stringify(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v !== '']))),
+  );
   expect(values).toEqual({
     'cc-name': 'Synthetic Holder',
     'cc-number': '4111111111111111',

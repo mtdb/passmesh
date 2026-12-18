@@ -81,7 +81,11 @@ async function renderSiteAccess(): Promise<void> {
   const access = document.createElement('section');
   access.className = 'card site-access';
   access.append(paragraph('SITE ACCESS', 'eyebrow'), paragraph('Choose where to fill', 'subheading'));
-  access.append(paragraph('Enable access for one HTTPS site at a time. Browser permissions apply to this hostname on every port; passmesh matches credentials to the exact origin.'));
+  access.append(
+    paragraph(
+      'Enable access for one HTTPS site at a time. Browser permissions apply to this hostname on every port; passmesh matches credentials to the exact origin.',
+    ),
+  );
   const site = document.createElement('input');
   site.type = 'url';
   site.placeholder = 'https://example.com';
@@ -89,10 +93,12 @@ async function renderSiteAccess(): Promise<void> {
   site.value = httpsOrigin(activeTab?.url) ?? '';
   const toggle = createButton('Enable site access');
   const initialOrigin = httpsOrigin(site.value);
-  if (initialOrigin !== null && await chrome.permissions.contains({ origins: [sitePattern(initialOrigin)] })) {
+  if (initialOrigin !== null && (await chrome.permissions.contains({ origins: [sitePattern(initialOrigin)] }))) {
     toggle.textContent = 'Disable site access';
   }
-  toggle.addEventListener('click', () => { void toggleSiteAccess(access, site, toggle); });
+  toggle.addEventListener('click', () => {
+    void toggleSiteAccess(access, site, toggle);
+  });
   access.append(site, toggle);
   app.append(access);
 }
@@ -133,17 +139,30 @@ async function renderFillRequest(): Promise<void> {
   app.append(list);
 }
 
-function createCandidateItem(view: PendingView, candidate: PendingView['candidates'][number], list: HTMLUListElement): HTMLLIElement {
+function createCandidateItem(
+  view: PendingView,
+  candidate: PendingView['candidates'][number],
+  list: HTMLUListElement,
+): HTMLLIElement {
   const button = createButton(candidate.label);
   button.dataset.entryId = candidate.entryId;
-  button.addEventListener('click', () => { void authorizeCandidate(view, candidate, list); });
+  button.addEventListener('click', () => {
+    void authorizeCandidate(view, candidate, list);
+  });
   const item = document.createElement('li');
   item.append(button);
   return item;
 }
 
-async function authorizeCandidate(view: PendingView, candidate: PendingView['candidates'][number], list: HTMLUListElement): Promise<void> {
-  const state = await chrome.runtime.sendMessage({ type: 'passmesh:session-state' }) as { timeoutMs?: number; unlocked?: boolean };
+async function authorizeCandidate(
+  view: PendingView,
+  candidate: PendingView['candidates'][number],
+  list: HTMLUListElement,
+): Promise<void> {
+  const state = (await chrome.runtime.sendMessage({ type: 'passmesh:session-state' })) as {
+    timeoutMs?: number;
+    unlocked?: boolean;
+  };
   let passphrase: string | null = null;
   if (state.timeoutMs === 0) {
     passphrase = window.prompt('Enter the secret key passphrase for this one-time fill:');
@@ -168,7 +187,7 @@ function fieldsPanel(): HTMLDivElement {
 async function renderEnrollment(): Promise<void> {
   const section = document.createElement('section');
   section.className = 'card setup';
-  const state = await chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' }) as EnrollmentView | null;
+  const state = (await chrome.runtime.sendMessage({ type: 'passmesh:enrollment-state' })) as EnrollmentView | null;
   if (state !== null) {
     section.append(paragraph('READER SETUP', 'eyebrow'), paragraph('Your request is ready', 'heading'));
     await showEnrollmentRequest(section, state);
@@ -201,7 +220,20 @@ async function createEnrollmentForm(section: HTMLElement): Promise<EnrollmentFor
   steps.append(...panels);
   actions.append(back, next);
   section.append(progress, heading, intro, steps, error, actions);
-  return { section, progress, heading, intro, panels, error, back, next, ...connection, ...device, ...passphrase, step: 0 };
+  return {
+    section,
+    progress,
+    heading,
+    intro,
+    panels,
+    error,
+    back,
+    next,
+    ...connection,
+    ...device,
+    ...passphrase,
+    step: 0,
+  };
 }
 
 function addConnectionInputs(panel: HTMLDivElement): { repository: HTMLInputElement; token: HTMLInputElement } {
@@ -240,7 +272,12 @@ function addDeviceInputs(panel: HTMLDivElement): { device: HTMLInputElement; gro
 function addPassphraseInputs(panel: HTMLDivElement): { passphrase: HTMLInputElement; confirm: HTMLInputElement } {
   const passphrase = labeledInput(panel, 'Secret key passphrase', 'password');
   const confirm = labeledInput(panel, 'Confirm secret key passphrase', 'password');
-  panel.append(paragraph('The token and catalog key are stored in this browser profile. Someone with access to the profile may be able to read them.', 'hint'));
+  panel.append(
+    paragraph(
+      'The token and catalog key are stored in this browser profile. Someone with access to the profile may be able to read them.',
+      'hint',
+    ),
+  );
   return { passphrase, confirm };
 }
 
@@ -251,7 +288,9 @@ function bindEnrollmentNavigation(form: EnrollmentForm): void {
       updateEnrollmentStep(form);
     }
   });
-  form.next.addEventListener('click', () => { void advanceEnrollment(form); });
+  form.next.addEventListener('click', () => {
+    void advanceEnrollment(form);
+  });
 }
 
 async function advanceEnrollment(form: EnrollmentForm): Promise<void> {
@@ -302,7 +341,9 @@ function updateEnrollmentStep(form: EnrollmentForm): void {
   form.progress.textContent = `READER SETUP  /  ${step + 1} OF 3`;
   form.heading.textContent = titles[step] ?? '';
   form.intro.textContent = descriptions[step] ?? '';
-  form.panels.forEach((panel, index) => { panel.hidden = index !== step; });
+  form.panels.forEach((panel, index) => {
+    panel.hidden = index !== step;
+  });
   form.back.hidden = step === 0;
   form.next.textContent = step === 2 ? 'Create enrollment request' : 'Continue';
   form.error.textContent = '';
@@ -313,14 +354,21 @@ async function submitEnrollment(form: EnrollmentForm): Promise<void> {
   form.next.textContent = 'Creating request…';
   form.error.textContent = '';
   try {
-    const result = await chrome.runtime.sendMessage({
-      type: 'passmesh:enroll', repository: form.repository.value, token: form.token.value,
-      deviceName: form.device.value, group: form.group.value, passphrase: form.passphrase.value,
+    const result = (await chrome.runtime.sendMessage({
+      type: 'passmesh:enroll',
+      repository: form.repository.value,
+      token: form.token.value,
+      deviceName: form.device.value,
+      group: form.group.value,
+      passphrase: form.passphrase.value,
       confirmPassphrase: form.confirm.value,
-    }) as { ok: boolean; request?: EnrollmentView; error?: string };
+    })) as { ok: boolean; request?: EnrollmentView; error?: string };
     if (result.ok && result.request !== undefined) {
       clearEnrollmentSecrets(form);
-      form.section.replaceChildren(paragraph('READER SETUP  /  REQUEST READY', 'eyebrow'), paragraph('Share your request', 'heading'));
+      form.section.replaceChildren(
+        paragraph('READER SETUP  /  REQUEST READY', 'eyebrow'),
+        paragraph('Share your request', 'heading'),
+      );
       await showEnrollmentRequest(form.section, result.request);
       await clearRepositoryDraft(form.section);
     } else {
@@ -351,7 +399,11 @@ async function clearRepositoryDraft(section: HTMLElement): Promise<void> {
 }
 
 async function showEnrollmentRequest(section: HTMLElement, state: EnrollmentView): Promise<void> {
-  section.append(paragraph(`Enrollment request ready for ${state.repository}. Run the copied command on the vault master and compare code ${state.requestCode}.`));
+  section.append(
+    paragraph(
+      `Enrollment request ready for ${state.repository}. Run the copied command on the vault master and compare code ${state.requestCode}.`,
+    ),
+  );
   const request = document.createElement('textarea');
   request.readOnly = true;
   request.setAttribute('aria-label', 'Public enrollment request');
@@ -367,7 +419,10 @@ async function showEnrollmentRequest(section: HTMLElement, state: EnrollmentView
   fingerprint.value = state.masterFingerprint ?? '';
   const pin = createButton('Pin master fingerprint');
   pin.addEventListener('click', async () => {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:pin-master', fingerprint: fingerprint.value }) as { ok: boolean; state?: string };
+    const result = (await chrome.runtime.sendMessage({
+      type: 'passmesh:pin-master',
+      fingerprint: fingerprint.value,
+    })) as { ok: boolean; state?: string };
     if (!result.ok) {
       section.append(paragraph('Fingerprint was not accepted.', 'result'));
       return;
@@ -385,7 +440,10 @@ async function showEnrollmentRequest(section: HTMLElement, state: EnrollmentView
 }
 
 function addSyncControls(section: HTMLElement): void {
-  const status = paragraph('Master fingerprint pinned. Sync the catalog when the master has published this device.', 'result');
+  const status = paragraph(
+    'Master fingerprint pinned. Sync the catalog when the master has published this device.',
+    'result',
+  );
   status.setAttribute('role', 'status');
   const entries = document.createElement('div');
   entries.setAttribute('aria-live', 'polite');
@@ -395,11 +453,24 @@ function addSyncControls(section: HTMLElement): void {
   const sync = createButton('Sync verified catalog');
   const browse = createButton('Show available entries');
   browse.disabled = true;
-  sync.addEventListener('click', () => { void synchronizeCatalog(view, sync, browse); });
-  browse.addEventListener('click', () => { void browseCatalog(view, browse); });
+  sync.addEventListener('click', () => {
+    void synchronizeCatalog(view, sync, browse);
+  });
+  browse.addEventListener('click', () => {
+    void browseCatalog(view, browse);
+  });
   bindSessionControls(view);
   const reset = createResetButton(view);
-  section.append(status, tokenBox, sync, browse, entries, paragraph('SECRET KEY', 'eyebrow'), sessionControls.container, reset);
+  section.append(
+    status,
+    tokenBox,
+    sync,
+    browse,
+    entries,
+    paragraph('SECRET KEY', 'eyebrow'),
+    sessionControls.container,
+    reset,
+  );
   void refreshSessionState(view);
 }
 
@@ -409,18 +480,26 @@ function createTokenControls(view: SyncView): HTMLDetailsElement {
   const tokenInput = labeledInput(tokenBox, 'Replacement fine-grained token', 'password');
   tokenInput.autocomplete = 'new-password';
   const saveToken = createButton('Save token');
-  saveToken.addEventListener('click', () => { void saveReplacementToken(view, tokenInput, saveToken); });
+  saveToken.addEventListener('click', () => {
+    void saveReplacementToken(view, tokenInput, saveToken);
+  });
   tokenBox.append(saveToken);
   return tokenBox;
 }
 
-async function saveReplacementToken(view: SyncView, tokenInput: HTMLInputElement, saveToken: HTMLButtonElement): Promise<void> {
+async function saveReplacementToken(
+  view: SyncView,
+  tokenInput: HTMLInputElement,
+  saveToken: HTMLButtonElement,
+): Promise<void> {
   const token = tokenInput.value;
   tokenInput.value = '';
   saveToken.disabled = true;
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:replace-token', token }) as { ok?: boolean };
-    view.status.textContent = result?.ok ? 'Token updated. Sync to verify repository access.' : 'Token was not accepted.';
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:replace-token', token })) as { ok?: boolean };
+    view.status.textContent = result?.ok
+      ? 'Token updated. Sync to verify repository access.'
+      : 'Token was not accepted.';
   } catch {
     view.status.textContent = 'Could not update token.';
   } finally {
@@ -439,7 +518,7 @@ async function synchronizeCatalog(view: SyncView, sync: HTMLButtonElement, brows
   view.entries.append(paragraph('Catalog view cleared while sync runs.', 'hint'));
   view.status.textContent = 'Checking the catalog…';
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:sync' }) as { ok?: unknown; status?: unknown };
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:sync' })) as { ok?: unknown; status?: unknown };
     applySyncResult(view, browse, result);
   } catch {
     view.status.textContent = 'Catalog sync could not be completed.';
@@ -449,7 +528,11 @@ async function synchronizeCatalog(view: SyncView, sync: HTMLButtonElement, brows
   }
 }
 
-function applySyncResult(view: SyncView, browse: HTMLButtonElement, result: { ok?: unknown; status?: unknown } | null): void {
+function applySyncResult(
+  view: SyncView,
+  browse: HTMLButtonElement,
+  result: { ok?: unknown; status?: unknown } | null,
+): void {
   if (result?.ok === true && result.status === 'synced') {
     view.catalogFresh = true;
     browse.disabled = false;
@@ -469,7 +552,7 @@ async function browseCatalog(view: SyncView, browse: HTMLButtonElement): Promise
   browse.disabled = true;
   view.entries.replaceChildren();
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:catalog' }) as unknown;
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:catalog' })) as unknown;
     if (requestEpoch !== view.viewEpoch) return;
     if (!view.catalogFresh) return;
     await applyCatalogResult(view, result);
@@ -517,7 +600,8 @@ function createCatalogSearch(): HTMLInputElement {
 function bindCatalogSearch(search: HTMLInputElement, list: HTMLUListElement): void {
   search.addEventListener('input', () => {
     const query = search.value.trim().toLowerCase();
-    for (const item of list.querySelectorAll<HTMLLIElement>('li')) item.hidden = !item.dataset.entryPath?.includes(query);
+    for (const item of list.querySelectorAll<HTMLLIElement>('li'))
+      item.hidden = !item.dataset.entryPath?.includes(query);
   });
 }
 
@@ -543,8 +627,12 @@ function createFieldRow(view: SyncView, entry: CatalogEntryView, fieldName: stri
   const reveal = createButton('Reveal');
   const copy = createButton('Copy');
   copy.disabled = true;
-  reveal.addEventListener('click', () => { void toggleFieldReveal(view, entry.id, fieldName, value, reveal, copy); });
-  copy.addEventListener('click', () => { void copyFieldValue(value, copy); });
+  reveal.addEventListener('click', () => {
+    void toggleFieldReveal(view, entry.id, fieldName, value, reveal, copy);
+  });
+  copy.addEventListener('click', () => {
+    void copyFieldValue(value, copy);
+  });
   row.append(value, reveal, copy);
   return row;
 }
@@ -565,18 +653,33 @@ function toggleFieldVisibility(value: HTMLInputElement, reveal: HTMLButtonElemen
   reveal.textContent = value.type === 'password' ? 'Reveal' : 'Hide';
 }
 
-async function toggleFieldReveal(view: SyncView, entryId: string, fieldName: string, value: HTMLInputElement, reveal: HTMLButtonElement, copy: HTMLButtonElement): Promise<void> {
+async function toggleFieldReveal(
+  view: SyncView,
+  entryId: string,
+  fieldName: string,
+  value: HTMLInputElement,
+  reveal: HTMLButtonElement,
+  copy: HTMLButtonElement,
+): Promise<void> {
   if (value.value) {
     toggleFieldVisibility(value, reveal);
     return;
   }
   reveal.disabled = true;
-  const passphrase = promptOneTimePassphrase(view.session.timeoutSelect, 'Enter the secret key passphrase for this one-time reveal:');
+  const passphrase = promptOneTimePassphrase(
+    view.session.timeoutSelect,
+    'Enter the secret key passphrase for this one-time reveal:',
+  );
   if (passphrase === undefined) {
     reveal.disabled = false;
     return;
   }
-  const response = await chrome.runtime.sendMessage({ type: 'passmesh:read-field', entryId, fieldName, passphrase }) as { name?: string; value?: string } | null;
+  const response = (await chrome.runtime.sendMessage({
+    type: 'passmesh:read-field',
+    entryId,
+    fieldName,
+    passphrase,
+  })) as { name?: string; value?: string } | null;
   const revealed = parseRevealedValue(response, fieldName);
   if (revealed === null) {
     view.status.textContent = 'Unlock the secret key or enter a valid passphrase to reveal this field.';
@@ -600,12 +703,21 @@ function parseRevealedValue(response: { name?: string; value?: unknown } | null,
 }
 
 async function revealedLifetime(): Promise<number> {
-  const session = await chrome.runtime.sendMessage({ type: 'passmesh:session-state' }) as { timeoutMs?: number; expiresAt?: number };
+  const session = (await chrome.runtime.sendMessage({ type: 'passmesh:session-state' })) as {
+    timeoutMs?: number;
+    expiresAt?: number;
+  };
   const expiresAt = session.timeoutMs === 0 ? Date.now() + 15_000 : (session.expiresAt ?? 0);
   return Math.max(0, expiresAt - Date.now());
 }
 
-function showRevealedValue(valueText: string, value: HTMLInputElement, reveal: HTMLButtonElement, copy: HTMLButtonElement, lifetime: number): void {
+function showRevealedValue(
+  valueText: string,
+  value: HTMLInputElement,
+  reveal: HTMLButtonElement,
+  copy: HTMLButtonElement,
+  lifetime: number,
+): void {
   value.value = valueText;
   value.disabled = false;
   copy.disabled = false;
@@ -620,7 +732,12 @@ function createSessionControls(): { container: HTMLDivElement; session: SessionV
   const passphrase = labeledInput(container, 'Secret key passphrase to unlock', 'password');
   const timeoutSelect = document.createElement('select');
   timeoutSelect.setAttribute('aria-label', 'Secret key timeout');
-  for (const [value, label] of [['0', 'One-time use'], ['60000', '1 minute'], ['300000', '5 minutes'], ['900000', '15 minutes']] as const) {
+  for (const [value, label] of [
+    ['0', 'One-time use'],
+    ['60000', '1 minute'],
+    ['300000', '5 minutes'],
+    ['900000', '15 minutes'],
+  ] as const) {
     const option = document.createElement('option');
     option.value = value;
     option.textContent = label;
@@ -637,16 +754,28 @@ function createSessionControls(): { container: HTMLDivElement; session: SessionV
 }
 
 function bindSessionControls(view: SyncView): void {
-  view.session.timeoutSelect.addEventListener('change', () => { void changeSessionTimeout(view); });
-  view.session.unlock.addEventListener('click', () => { void unlockSession(view); });
-  view.session.lock.addEventListener('click', () => { void lockSession(view); });
+  view.session.timeoutSelect.addEventListener('change', () => {
+    void changeSessionTimeout(view);
+  });
+  view.session.unlock.addEventListener('click', () => {
+    void unlockSession(view);
+  });
+  view.session.lock.addEventListener('click', () => {
+    void lockSession(view);
+  });
 }
 
 async function changeSessionTimeout(view: SyncView): Promise<void> {
   clearRevealedValues(view.entries);
-  const result = await chrome.runtime.sendMessage({ type: 'passmesh:set-timeout', timeoutMs: Number(view.session.timeoutSelect.value) }) as { ok?: boolean };
-  view.session.status.textContent = result?.ok ? 'Timeout saved. Unlock again to use the new timeout.' : 'Could not save timeout.';
-  if (view.session.timeoutSelect.value === '0') view.session.status.textContent = 'One-time use selected. Passphrase is requested for each fill and field reveal.';
+  const result = (await chrome.runtime.sendMessage({
+    type: 'passmesh:set-timeout',
+    timeoutMs: Number(view.session.timeoutSelect.value),
+  })) as { ok?: boolean };
+  view.session.status.textContent = result?.ok
+    ? 'Timeout saved. Unlock again to use the new timeout.'
+    : 'Could not save timeout.';
+  if (view.session.timeoutSelect.value === '0')
+    view.session.status.textContent = 'One-time use selected. Passphrase is requested for each fill and field reveal.';
   await refreshSessionState(view);
 }
 
@@ -660,7 +789,9 @@ async function unlockSession(view: SyncView): Promise<void> {
   }
   session.unlock.disabled = true;
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:unlock', passphrase: secret }) as { ok?: unknown };
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:unlock', passphrase: secret })) as {
+      ok?: unknown;
+    };
     if (result?.ok === true) {
       session.status.textContent = 'Secret key unlocked.';
       session.unlock.hidden = true;
@@ -682,7 +813,7 @@ async function lockSession(view: SyncView): Promise<void> {
   clearRevealedValues(view.entries);
   session.lock.disabled = true;
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'passmesh:lock' }) as { ok?: unknown };
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:lock' })) as { ok?: unknown };
     if (result?.ok === true) {
       session.status.textContent = 'Secret key locked.';
       session.lock.hidden = true;
@@ -712,7 +843,8 @@ async function refreshSessionState(view: SyncView): Promise<void> {
       return;
     }
     const isUnlocked = result?.ok === true && result.unlocked === true;
-    if (isUnlocked) status.textContent = `Secret key is unlocked for up to ${Number(timeoutSelect.value) / 60_000} minute(s).`;
+    if (isUnlocked)
+      status.textContent = `Secret key is unlocked for up to ${Number(timeoutSelect.value) / 60_000} minute(s).`;
     else status.textContent = 'Secret key is locked.';
     unlock.hidden = isUnlocked;
     passphrase.hidden = isUnlocked;
@@ -727,16 +859,25 @@ async function refreshSessionState(view: SyncView): Promise<void> {
 
 function createResetButton(view: SyncView): HTMLButtonElement {
   const reset = createButton('Remove this browser device', 'secondary');
-  reset.addEventListener('click', () => { void resetDevice(view, reset); });
+  reset.addEventListener('click', () => {
+    void resetDevice(view, reset);
+  });
   return reset;
 }
 
 async function resetDevice(view: SyncView, reset: HTMLButtonElement): Promise<void> {
-  if (!window.confirm('Remove this browser’s local keys, token, rollback state and origin mappings? The master must also revoke this device.')) return;
+  if (
+    !window.confirm(
+      'Remove this browser’s local keys, token, rollback state and origin mappings? The master must also revoke this device.',
+    )
+  )
+    return;
   reset.disabled = true;
-  const result = await chrome.runtime.sendMessage({ type: 'passmesh:reset' }) as { ok?: boolean; guidance?: string };
+  const result = (await chrome.runtime.sendMessage({ type: 'passmesh:reset' })) as { ok?: boolean; guidance?: string };
   if (result?.ok) {
-    app.replaceChildren(paragraph(result.guidance ?? 'Local enrollment removed. Revoke this device in the master vault.', 'result'));
+    app.replaceChildren(
+      paragraph(result.guidance ?? 'Local enrollment removed. Revoke this device in the master vault.', 'result'),
+    );
   } else {
     view.status.textContent = 'Device removal failed. This reader remains locked; try again.';
     reset.disabled = false;
@@ -755,10 +896,15 @@ async function renderOriginMappings(parent: HTMLElement, catalog: CatalogEntryVi
   status.setAttribute('role', 'status');
   origin.addEventListener('input', () => {
     const parsed = exactHttpsOrigin(origin.value);
-    normalized.textContent = parsed === null ? 'Enter an HTTPS origin without a path, query, fragment or credentials.' : `Confirm destination: ${parsed}`;
+    normalized.textContent =
+      parsed === null
+        ? 'Enter an HTTPS origin without a path, query, fragment or credentials.'
+        : `Confirm destination: ${parsed}`;
   });
   const mappings = document.createElement('ul');
-  confirm.addEventListener('click', () => { void saveMapping(origin, destination, status, mappings, catalog); });
+  confirm.addEventListener('click', () => {
+    void saveMapping(origin, destination, status, mappings, catalog);
+  });
   section.append(destination, normalized, confirm, status, mappings);
   parent.append(section);
   await refreshMappingList(mappings, catalog, status);
@@ -776,10 +922,14 @@ function createMappingDestination(catalog: CatalogEntryView[]): HTMLSelectElemen
   return destination;
 }
 
-async function refreshMappingList(mappings: HTMLUListElement, catalog: CatalogEntryView[], status: HTMLParagraphElement): Promise<void> {
+async function refreshMappingList(
+  mappings: HTMLUListElement,
+  catalog: CatalogEntryView[],
+  status: HTMLParagraphElement,
+): Promise<void> {
   mappings.replaceChildren();
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'passmesh:origin-mappings' }) as unknown;
+    const response = (await chrome.runtime.sendMessage({ type: 'passmesh:origin-mappings' })) as unknown;
     const rows = parseOriginMappings(response, catalog);
     if (rows === null) {
       mappings.append(paragraph('Could not load local origin mappings.', 'result'));
@@ -791,22 +941,44 @@ async function refreshMappingList(mappings: HTMLUListElement, catalog: CatalogEn
   }
 }
 
-function createMappingRow(row: OriginMappingView, status: HTMLParagraphElement, mappings: HTMLUListElement, catalog: CatalogEntryView[]): HTMLLIElement {
+function createMappingRow(
+  row: OriginMappingView,
+  status: HTMLParagraphElement,
+  mappings: HTMLUListElement,
+  catalog: CatalogEntryView[],
+): HTMLLIElement {
   const item = document.createElement('li');
   item.append(paragraph(`${row.origin} → ${row.entryPath}`));
   const remove = createButton('Remove mapping');
-  remove.addEventListener('click', () => { void removeMapping(row, status, mappings, catalog); });
+  remove.addEventListener('click', () => {
+    void removeMapping(row, status, mappings, catalog);
+  });
   item.append(remove);
   return item;
 }
 
-async function removeMapping(row: OriginMappingView, status: HTMLParagraphElement, mappings: HTMLUListElement, catalog: CatalogEntryView[]): Promise<void> {
-  const result = await chrome.runtime.sendMessage({ type: 'passmesh:remove-origin-mapping', origin: row.origin, entryId: row.entryId }) as { ok?: unknown };
+async function removeMapping(
+  row: OriginMappingView,
+  status: HTMLParagraphElement,
+  mappings: HTMLUListElement,
+  catalog: CatalogEntryView[],
+): Promise<void> {
+  const result = (await chrome.runtime.sendMessage({
+    type: 'passmesh:remove-origin-mapping',
+    origin: row.origin,
+    entryId: row.entryId,
+  })) as { ok?: unknown };
   status.textContent = result?.ok === true ? 'Mapping removed.' : 'Could not remove mapping.';
   if (result?.ok === true) await refreshMappingList(mappings, catalog, status);
 }
 
-async function saveMapping(origin: HTMLInputElement, destination: HTMLSelectElement, status: HTMLParagraphElement, mappings: HTMLUListElement, catalog: CatalogEntryView[]): Promise<void> {
+async function saveMapping(
+  origin: HTMLInputElement,
+  destination: HTMLSelectElement,
+  status: HTMLParagraphElement,
+  mappings: HTMLUListElement,
+  catalog: CatalogEntryView[],
+): Promise<void> {
   const canonical = exactHttpsOrigin(origin.value);
   if (canonical === null) {
     status.textContent = 'Choose a valid HTTPS origin and verified entry.';
@@ -818,7 +990,11 @@ async function saveMapping(origin: HTMLInputElement, destination: HTMLSelectElem
     return;
   }
   status.textContent = `Saving mapping for ${canonical}…`;
-  const result = await chrome.runtime.sendMessage({ type: 'passmesh:set-origin-mapping', origin: canonical, entryId: destination.value }) as { ok?: unknown };
+  const result = (await chrome.runtime.sendMessage({
+    type: 'passmesh:set-origin-mapping',
+    origin: canonical,
+    entryId: destination.value,
+  })) as { ok?: unknown };
   status.textContent = result?.ok === true ? `Mapped ${entry.path} to ${canonical}.` : 'Could not save this mapping.';
   if (result?.ok === true) await refreshMappingList(mappings, catalog, status);
 }
@@ -826,7 +1002,15 @@ async function saveMapping(origin: HTMLInputElement, destination: HTMLSelectElem
 function exactHttpsOrigin(value: string): string | null {
   try {
     const url = new URL(value.trim());
-    if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.pathname !== '/' || url.search !== '' || url.hash !== '') return null;
+    if (
+      url.protocol !== 'https:' ||
+      url.username !== '' ||
+      url.password !== '' ||
+      url.pathname !== '/' ||
+      url.search !== '' ||
+      url.hash !== ''
+    )
+      return null;
     return url.origin;
   } catch {
     return null;
@@ -923,18 +1107,27 @@ function clearRevealedValues(parent: HTMLElement): void {
     input.disabled = true;
     input.type = 'password';
   }
-  for (const button of parent.querySelectorAll('button')) if (button.textContent === 'Copied') button.textContent = 'Copy';
+  for (const button of parent.querySelectorAll('button'))
+    if (button.textContent === 'Copied') button.textContent = 'Copy';
 }
 
-function armValueCleanup(value: HTMLInputElement, timeoutMs: number, reveal: HTMLButtonElement, copy: HTMLButtonElement): void {
-  window.setTimeout(() => {
-    value.value = '';
-    value.disabled = true;
-    value.type = 'password';
-    reveal.textContent = 'Reveal';
-    copy.disabled = true;
-    copy.textContent = 'Copy';
-  }, Math.min(timeoutMs, 15 * 60_000));
+function armValueCleanup(
+  value: HTMLInputElement,
+  timeoutMs: number,
+  reveal: HTMLButtonElement,
+  copy: HTMLButtonElement,
+): void {
+  window.setTimeout(
+    () => {
+      value.value = '';
+      value.disabled = true;
+      value.type = 'password';
+      reveal.textContent = 'Reveal';
+      copy.disabled = true;
+      copy.textContent = 'Copy';
+    },
+    Math.min(timeoutMs, 15 * 60_000),
+  );
 }
 
 function httpsOrigin(value: string | undefined): string | null {

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "lint": "biome lint --error-on-warnings .",
+    "lint": "biome check --error-on-warnings .",
     "typecheck": "tsc -p tsconfig.json",
     "audit:bundle": "node scripts/audit-bundle.mjs",
     "test:core": "node --test tests/core.test.mjs tests/enrollment.test.mjs tests/background-sync.test.mjs tests/reset.test.mjs",

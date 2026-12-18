@@ -1,22 +1,45 @@
 // Production-shaped background service worker for the spike.
+
+import { generateDeviceKeys } from '../core/crypto.js';
+import { createEnrollmentRequest } from '../core/enrollment.js';
+import { parseRepository } from '../core/github.js';
 import { LOGIN_FIELDS } from '../shared/messages.js';
 import { invalidatePendingAuthorization, startBroker } from './broker.js';
+import {
+  initializeEnrollmentStorage,
+  type PendingEnrollment,
+  readPendingEnrollment,
+  replaceRepositoryToken,
+  writePendingEnrollment,
+} from './enrollment-store.js';
 import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
-import { createEnrollmentRequest } from '../core/enrollment.js';
-import { generateDeviceKeys } from '../core/crypto.js';
-import { parseRepository } from '../core/github.js';
-import { readPendingEnrollment, writePendingEnrollment, initializeEnrollmentStorage, replaceRepositoryToken, type PendingEnrollment } from './enrollment-store.js';
-import { syncVault, syncedCatalog, unlockVault, lockVault, secretSessionState, readEntry, readFieldValue, setSessionTimeout, currentReadEpoch, runSerialized, quiesceVault } from './sync.js';
-import { resetLocalEnrollment, type ResetResult } from './reset.js';
 import { OriginMappingStore } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
+import { type ResetResult, resetLocalEnrollment } from './reset.js';
+import {
+  currentReadEpoch,
+  lockVault,
+  quiesceVault,
+  readEntry,
+  readFieldValue,
+  runSerialized,
+  secretSessionState,
+  setSessionTimeout,
+  syncedCatalog,
+  syncVault,
+  unlockVault,
+} from './sync.js';
 
 declare const __PASSMESH_TEST__: boolean;
 
 void initializeEnrollmentStorage();
 const mappings = new OriginMappingStore();
 const readerProvider = new PassmeshCredentialProvider({ syncedCatalog, readEntry }, mappings);
-const stats = startBroker({ provider: __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : readerProvider, fields: LOGIN_FIELDS, extra: handleExtensionMessage });
+const stats = startBroker({
+  provider: __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : readerProvider,
+  fields: LOGIN_FIELDS,
+  extra: handleExtensionMessage,
+});
 (globalThis as { __passmeshSpike?: unknown }).__passmeshSpike = stats;
 
 const extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
@@ -36,33 +59,51 @@ async function handleReset(): Promise<ResetResult | { ok: false; reason: 'reset-
   if (resetting) return { ok: false, reason: 'reset-in-progress' };
   resetting = true;
   resetEpoch++;
-  const result = await resetLocalEnrollment(true, { quiesce: async () => {
-    invalidatePendingAuthorization();
-    readerProvider.invalidate();
-    await quiesceVault();
-  } });
+  const result = await resetLocalEnrollment(true, {
+    quiesce: async () => {
+      invalidatePendingAuthorization();
+      readerProvider.invalidate();
+      await quiesceVault();
+    },
+  });
   if (result.ok) resetting = false;
   return result;
 }
 
 async function routeExtensionMessage(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   switch (message.type) {
-    case 'passmesh:enrollment-state': return handleEnrollmentState();
-    case 'passmesh:replace-token': return handleReplaceToken(message, requestEpoch);
-    case 'passmesh:sync': return handleSync(message, requestEpoch);
-    case 'passmesh:session-state': return handleSessionState(message);
-    case 'passmesh:set-timeout': return handleSetTimeout(message);
-    case 'passmesh:read-field': return handleReadField(message);
-    case 'passmesh:unlock': return handleUnlock(message);
-    case 'passmesh:lock': return handleLock(message, requestEpoch);
-    case 'passmesh:origin-mappings': return handleOriginMappings(message);
-    case 'passmesh:set-origin-mapping': return handleOriginMappingChange('set', message, requestEpoch);
-    case 'passmesh:remove-origin-mapping': return handleOriginMappingChange('remove', message, requestEpoch);
-    case 'passmesh:catalog': return handleCatalog(message);
-    case 'passmesh:enroll': return isEnrollmentMessage(message) ? startEnrollment(message, requestEpoch) : undefined;
-    case 'passmesh:pin-master': return isPinMessage(message) ? pinMaster(message.fingerprint, requestEpoch) : undefined;
-    case 'passmesh:site-access': return isAccessMessage(message) ? grantSiteAccess(message.origin) : undefined;
-    default: return undefined;
+    case 'passmesh:enrollment-state':
+      return handleEnrollmentState();
+    case 'passmesh:replace-token':
+      return handleReplaceToken(message, requestEpoch);
+    case 'passmesh:sync':
+      return handleSync(message, requestEpoch);
+    case 'passmesh:session-state':
+      return handleSessionState(message);
+    case 'passmesh:set-timeout':
+      return handleSetTimeout(message);
+    case 'passmesh:read-field':
+      return handleReadField(message);
+    case 'passmesh:unlock':
+      return handleUnlock(message);
+    case 'passmesh:lock':
+      return handleLock(message, requestEpoch);
+    case 'passmesh:origin-mappings':
+      return handleOriginMappings(message);
+    case 'passmesh:set-origin-mapping':
+      return handleOriginMappingChange('set', message, requestEpoch);
+    case 'passmesh:remove-origin-mapping':
+      return handleOriginMappingChange('remove', message, requestEpoch);
+    case 'passmesh:catalog':
+      return handleCatalog(message);
+    case 'passmesh:enroll':
+      return isEnrollmentMessage(message) ? startEnrollment(message, requestEpoch) : undefined;
+    case 'passmesh:pin-master':
+      return isPinMessage(message) ? pinMaster(message.fingerprint, requestEpoch) : undefined;
+    case 'passmesh:site-access':
+      return isAccessMessage(message) ? grantSiteAccess(message.origin) : undefined;
+    default:
+      return undefined;
   }
 }
 
@@ -75,7 +116,9 @@ async function handleReplaceToken(message: Record<string, unknown>, requestEpoch
   if (!exactKeys(message, ['type', 'token'])) return undefined;
   const token = message.token;
   if (typeof token !== 'string') return { ok: false };
-  const replaced = await runSerialized(async () => requestEpoch === resetEpoch && await replaceRepositoryToken(token));
+  const replaced = await runSerialized(
+    async () => requestEpoch === resetEpoch && (await replaceRepositoryToken(token)),
+  );
   if (!replaced) return { ok: false };
   invalidatePendingAuthorization();
   readerProvider.invalidate();
@@ -113,7 +156,9 @@ async function handleSetTimeout(message: Record<string, unknown>): Promise<unkno
   return setSessionTimeout(message.timeoutMs as number);
 }
 
-function parseReadFieldMessage(message: Record<string, unknown>): { entryId: string; fieldName: string; passphrase: string | null } | null {
+function parseReadFieldMessage(
+  message: Record<string, unknown>,
+): { entryId: string; fieldName: string; passphrase: string | null } | null {
   if (typeof message.entryId !== 'string') return null;
   if (typeof message.fieldName !== 'string') return null;
   const passphrase = message.passphrase;
@@ -166,7 +211,12 @@ function parseMappingRequest(message: Record<string, unknown>): MappingRequest |
   return { origin, entryId };
 }
 
-async function applyMappingChange(change: MappingChange, request: MappingRequest, entryPath: string, requestEpoch: number): Promise<void> {
+async function applyMappingChange(
+  change: MappingChange,
+  request: MappingRequest,
+  entryPath: string,
+  requestEpoch: number,
+): Promise<void> {
   await runSerialized(async () => {
     if (resetting) throw new Error('reset in progress');
     if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
@@ -175,7 +225,11 @@ async function applyMappingChange(change: MappingChange, request: MappingRequest
   });
 }
 
-async function handleOriginMappingChange(change: MappingChange, message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
+async function handleOriginMappingChange(
+  change: MappingChange,
+  message: Record<string, unknown>,
+  requestEpoch: number,
+): Promise<unknown> {
   if (!exactKeys(message, ['type', 'origin', 'entryId'])) return undefined;
   const request = parseMappingRequest(message);
   if (request === null) return { ok: false };
@@ -211,7 +265,10 @@ function validToken(token: string): boolean {
   return token.length <= 512;
 }
 
-async function buildEnrollmentState(message: EnrollmentMessage, repository: { owner: string; name: string }): Promise<PendingEnrollment> {
+async function buildEnrollmentState(
+  message: EnrollmentMessage,
+  repository: { owner: string; name: string },
+): Promise<PendingEnrollment> {
   const deviceName = message.deviceName.trim();
   const group = message.group.trim();
   const keys = await generateDeviceKeys(message.passphrase);
@@ -264,7 +321,8 @@ async function pinMaster(fingerprint: string, requestEpoch: number): Promise<unk
   const state = await readPendingEnrollment();
   const normalized = fingerprint.trim().replace(/\s+/g, '').toLowerCase();
   if (state === null || !/^[0-9a-f]{40}$/.test(normalized)) return { ok: false, error: 'invalid-fingerprint' };
-  if (state.masterFingerprint !== null && state.masterFingerprint !== normalized) return { ok: false, error: 'master-mismatch' };
+  if (state.masterFingerprint !== null && state.masterFingerprint !== normalized)
+    return { ok: false, error: 'master-mismatch' };
   await runSerialized(async () => {
     if (resetting) throw new Error('reset in progress');
     if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
@@ -301,7 +359,15 @@ function base64url(bytes: Uint8Array): string {
   return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-type EnrollmentMessage = { type: 'passmesh:enroll'; repository: string; token: string; deviceName: string; group: string; passphrase: string; confirmPassphrase: string };
+type EnrollmentMessage = {
+  type: 'passmesh:enroll';
+  repository: string;
+  token: string;
+  deviceName: string;
+  group: string;
+  passphrase: string;
+  confirmPassphrase: string;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
@@ -309,7 +375,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isEnrollmentMessage(value: unknown): value is EnrollmentMessage {
-  if (!isExactMessage(value, 'passmesh:enroll', ['type', 'repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'])) return false;
+  if (
+    !isExactMessage(value, 'passmesh:enroll', [
+      'type',
+      'repository',
+      'token',
+      'deviceName',
+      'group',
+      'passphrase',
+      'confirmPassphrase',
+    ])
+  )
+    return false;
   return isEnrollmentStringFields(value as Record<string, unknown>);
 }
 
@@ -384,14 +461,16 @@ function scriptId(origin: string): string {
 async function registerOrigin(origin: string): Promise<void> {
   const id = scriptId(origin);
   await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => undefined);
-  await chrome.scripting.registerContentScripts([{
-    id,
-    matches: [sitePattern(origin)],
-    js: ['content.js'],
-    allFrames: true,
-    runAt: 'document_idle',
-    persistAcrossSessions: true,
-  }]);
+  await chrome.scripting.registerContentScripts([
+    {
+      id,
+      matches: [sitePattern(origin)],
+      js: ['content.js'],
+      allFrames: true,
+      runAt: 'document_idle',
+      persistAcrossSessions: true,
+    },
+  ]);
 }
 
 async function unregisterOrigin(origin: string): Promise<void> {

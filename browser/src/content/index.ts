@@ -1,9 +1,9 @@
 // Production-shaped content script: isolated world, HTTPS documents only.
 import {
+  createDevice,
   PassmeshDeviceInterface,
   PassmeshTransport,
   READER_OPTIONS,
-  createDevice,
   startWhenVisible,
 } from '../autofill/duckduckgo/device.js';
 

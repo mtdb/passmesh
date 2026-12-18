@@ -1,7 +1,8 @@
 // TEST-ONLY harness background: adds a synthetic card and records capture events.
-import { CARD_FIELDS, LOGIN_FIELDS } from '../shared/messages.js';
+
 import { startBroker } from '../background/broker.js';
-import { ALPHA, FakeProvider, LOGIN_ENTRIES, type FakeEntry } from '../background/fake-provider.js';
+import { ALPHA, type FakeEntry, FakeProvider, LOGIN_ENTRIES } from '../background/fake-provider.js';
+import { CARD_FIELDS, LOGIN_FIELDS } from '../shared/messages.js';
 
 const CARD: FakeEntry = {
   id: 'alpha-card',
@@ -25,8 +26,12 @@ const stats = startBroker({
   fields: [...LOGIN_FIELDS, ...CARD_FIELDS],
   extra: (message, sender) => {
     const m = message as { type?: unknown; trigger?: unknown; shape?: unknown };
-    if (m.type === 'passmesh:session-state' && sender.id === chrome.runtime.id &&
-        sender.origin === new URL(chrome.runtime.getURL('/')).origin && sender.url?.endsWith('/popup.html')) {
+    if (
+      m.type === 'passmesh:session-state' &&
+      sender.id === chrome.runtime.id &&
+      sender.origin === new URL(chrome.runtime.getURL('/')).origin &&
+      sender.url?.endsWith('/popup.html')
+    ) {
       return Promise.resolve({ unlocked: false, timeoutMs: 300_000 });
     }
     if (m.type !== 'harness:store-form-data' || sender.id !== chrome.runtime.id) return undefined;

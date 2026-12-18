@@ -1,26 +1,63 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { writeFile, rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { test } from 'node:test';
+import { build } from 'esbuild';
 
 async function load(path) {
   const target = join(new URL('.', import.meta.url).pathname, '.sync-test-module.mjs');
-  const result = await build({ entryPoints: [new URL(path, import.meta.url).pathname], bundle: true, format: 'esm', platform: 'node', write: false, external: ['openpgp'] });
+  const result = await build({
+    entryPoints: [new URL(path, import.meta.url).pathname],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    write: false,
+    external: ['openpgp'],
+  });
   await writeFile(target, result.outputFiles[0].contents);
-  try { return await import(`file://${target}?v=${Date.now()}`); } finally { await rm(target, { force: true }); }
+  try {
+    return await import(`file://${target}?v=${Date.now()}`);
+  } finally {
+    await rm(target, { force: true });
+  }
 }
 
 test('rollback storage persists metadata only and rejects a missing record after sync', async () => {
   const values = new Map();
-  globalThis.chrome = { storage: { local: {
-    get: async (key) => ({ [key]: values.get(key) }),
-    set: async (record) => { for (const [key, value] of Object.entries(record)) values.set(key, value); },
-  } } };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: values.get(key) }),
+        set: async (record) => {
+          for (const [key, value] of Object.entries(record)) values.set(key, value);
+        },
+      },
+    },
+  };
   values.set('passmesh.enrollment.v1', { state: 'pending', syncInitialized: false });
   const { RollbackStore } = await load('../src/background/sync.ts');
-  const store = new RollbackStore({ owner: 'synthetic', name: 'vault' }, '123e4567-e89b-42d3-a456-426614174000', 'a'.repeat(40));
-  const state = { repository: { owner: 'synthetic', name: 'vault' }, deviceId: '123e4567-e89b-42d3-a456-426614174000', masterFingerprint: 'a'.repeat(40), masterPublicKey: 'public', generation: 4, catalogHash: 'b'.repeat(64), commit: 'c'.repeat(40), catalog: { schema: 1, kind: 'catalog', device_id: '123e4567-e89b-42d3-a456-426614174000', generation: 4, issued_at: 'synthetic', entries: [{ id: 'secret-name', path: 'private/name', sha256: 'x', fields: [] }] } };
+  const store = new RollbackStore(
+    { owner: 'synthetic', name: 'vault' },
+    '123e4567-e89b-42d3-a456-426614174000',
+    'a'.repeat(40),
+  );
+  const state = {
+    repository: { owner: 'synthetic', name: 'vault' },
+    deviceId: '123e4567-e89b-42d3-a456-426614174000',
+    masterFingerprint: 'a'.repeat(40),
+    masterPublicKey: 'public',
+    generation: 4,
+    catalogHash: 'b'.repeat(64),
+    commit: 'c'.repeat(40),
+    catalog: {
+      schema: 1,
+      kind: 'catalog',
+      device_id: '123e4567-e89b-42d3-a456-426614174000',
+      generation: 4,
+      issued_at: 'synthetic',
+      entries: [{ id: 'secret-name', path: 'private/name', sha256: 'x', fields: [] }],
+    },
+  };
   await store.write(state);
   const persisted = values.get('passmesh.rollback.v1');
   assert.equal(Object.hasOwn(persisted, 'catalog'), false);
@@ -31,9 +68,34 @@ test('rollback storage persists metadata only and rejects a missing record after
 });
 
 test('replacement GitHub token preserves enrollment keys, pin and rollback metadata', async () => {
-  const record = { state: 'pending', repository: 'synthetic/vault', token: 'old-token', deviceId: 'id', deviceName: 'browser', group: 'work', catalogPublicKey: 'ck-public', catalogPrivateKey: 'ck-private', secretPublicKey: 'sk-public', secretPrivateKey: 'sk-private', requestJson: '{}', requestCode: 'code', masterFingerprint: 'a'.repeat(40) };
+  const record = {
+    state: 'pending',
+    repository: 'synthetic/vault',
+    token: 'old-token',
+    deviceId: 'id',
+    deviceName: 'browser',
+    group: 'work',
+    catalogPublicKey: 'ck-public',
+    catalogPrivateKey: 'ck-private',
+    secretPublicKey: 'sk-public',
+    secretPrivateKey: 'sk-private',
+    requestJson: '{}',
+    requestCode: 'code',
+    masterFingerprint: 'a'.repeat(40),
+  };
   let stored = record;
-  globalThis.chrome = { storage: { local: { setAccessLevel: async () => {}, get: async () => ({ 'passmesh.enrollment.v1': stored }), set: async (value) => { stored = value['passmesh.enrollment.v1']; } }, session: { setAccessLevel: async () => {} } } };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        setAccessLevel: async () => {},
+        get: async () => ({ 'passmesh.enrollment.v1': stored }),
+        set: async (value) => {
+          stored = value['passmesh.enrollment.v1'];
+        },
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
   const { replaceRepositoryToken } = await load('../src/background/enrollment-store.ts');
   assert.equal(await replaceRepositoryToken('new-token'), true);
   assert.equal(stored.token, 'new-token');

@@ -48,7 +48,13 @@ test('same-origin iframe', async ({ context, worker, extensionId }) => {
   const page = await context.newPage();
   await page.goto(`${ALPHA}/iframe-same.html`);
   const frame = page.frameLocator('#frame');
-  const { view, result } = await fillVia(context, worker, extensionId, frame.locator('#username'), 'spike/alpha-primary');
+  const { view, result } = await fillVia(
+    context,
+    worker,
+    extensionId,
+    frame.locator('#username'),
+    'spike/alpha-primary',
+  );
   expect(view.inFrame).toBe(true);
   expect(view.origin).toBe(ALPHA);
   expect(result).toBe('Filled: username, password.');

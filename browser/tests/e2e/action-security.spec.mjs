@@ -20,7 +20,9 @@ for (const [label, action] of [
   test(`does not request or fill credentials when the declared action is ${label}`, async ({ context, worker }) => {
     const page = await context.newPage();
     await page.goto(`${ALPHA}/login.html`);
-    await page.locator('form').evaluate((form, value) => { form.action = value; }, action);
+    await page.locator('form').evaluate((form, value) => {
+      form.action = value;
+    }, action);
     await decorated(page.locator('#username'));
     await clickIndicator(page.locator('#username'));
     await page.waitForTimeout(300);
@@ -36,7 +38,9 @@ test('revalidates form action after trusted selection is pending', async ({ cont
   await decorated(page.locator('#username'));
   await clickIndicator(page.locator('#username'));
   await waitForRequest(worker);
-  await page.locator('form').evaluate((form, value) => { form.action = value; }, `${BETA}/login`);
+  await page.locator('form').evaluate((form, value) => {
+    form.action = value;
+  }, `${BETA}/login`);
   const popup = await openPopup(context, extensionId);
   expect(await choose(popup, 'spike/alpha-primary')).toBe('Not filled (unsafe-form-action).');
   await expect(page.locator('#username')).toHaveValue('');

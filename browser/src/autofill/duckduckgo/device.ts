@@ -8,28 +8,24 @@
 // it only receives the values of one fill authorized in the trusted popup.
 
 import '@duckduckgo/autofill/src/requestIdleCallback.js';
-import InterfacePrototype from '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js';
+import { DeviceApi, type DeviceApiCall, DeviceApiTransport } from '@duckduckgo/autofill/packages/device-api/index.js';
 import { createGlobalConfig } from '@duckduckgo/autofill/src/config.js';
-import { Settings } from '@duckduckgo/autofill/src/Settings.js';
-import {
-  DeviceApi,
-  DeviceApiTransport,
-  type DeviceApiCall,
-} from '@duckduckgo/autofill/packages/device-api/index.js';
+import InterfacePrototype from '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js';
 import {
   GetAvailableInputTypesCall,
   GetRuntimeConfigurationCall,
 } from '@duckduckgo/autofill/src/deviceApiCalls/__generated__/deviceApiCalls.js';
-import { UIController, type AttachTooltipArgs } from '@duckduckgo/autofill/src/UI/controllers/UIController.js';
 import type { DataType, Form } from '@duckduckgo/autofill/src/Form/Form.js';
 import { getInputMainType, getInputSubtype, getInputVariant } from '@duckduckgo/autofill/src/Form/matching.js';
+import { Settings } from '@duckduckgo/autofill/src/Settings.js';
+import { type AttachTooltipArgs, UIController } from '@duckduckgo/autofill/src/UI/controllers/UIController.js';
 import {
-  newId,
-  parseFillCommand,
   type Availability,
   type Field,
   type FillCommand,
   type FillResult,
+  newId,
+  parseFillCommand,
 } from '../../shared/messages.js';
 
 // Everything that is not needed to detect and fill a login is off.
@@ -249,7 +245,9 @@ function hasSafeFormAction(element: HTMLElement): boolean {
  * hidden behind another element; uncertain cases fail closed.
  */
 export function isFillable(element: HTMLInputElement | HTMLSelectElement): boolean {
-  return isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element) && isHitTestable(element);
+  return (
+    isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element) && isHitTestable(element)
+  );
 }
 
 function isEditable(element: HTMLInputElement | HTMLSelectElement): boolean {
@@ -261,7 +259,11 @@ function isEditable(element: HTMLInputElement | HTMLSelectElement): boolean {
 // transparent through the element or any ancestor (opacity 0), and not nearly
 // transparent itself (upstream's 0.6 threshold).
 function isRendered(element: Element): boolean {
-  const visible = element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+  const visible = element.checkVisibility({
+    opacityProperty: true,
+    visibilityProperty: true,
+    contentVisibilityAuto: true,
+  });
   return visible && Number.parseFloat(getComputedStyle(element).opacity) > 0.6;
 }
 

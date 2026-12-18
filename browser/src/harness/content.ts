@@ -2,23 +2,29 @@
 // It re-enables upstream's form-submission capture and fills through
 // upstream's autofillData as-is, to observe what they do. It is built into
 // dist/harness only and must never be part of the production bundle.
-import InterfacePrototype from '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js';
+
 import type { DeviceApiCall } from '@duckduckgo/autofill/packages/device-api/index.js';
+import InterfacePrototype from '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js';
 import { StoreFormDataCall } from '@duckduckgo/autofill/src/deviceApiCalls/__generated__/deviceApiCalls.js';
 import type { DataType, Form } from '@duckduckgo/autofill/src/Form/Form.js';
 import {
+  type AdapterOptions,
+  createDevice,
   PassmeshDeviceInterface,
   PassmeshTransport,
   READER_FEATURE_TOGGLES,
-  createDevice,
   startWhenVisible,
-  type AdapterOptions,
   type Target,
 } from '../autofill/duckduckgo/device.js';
-import { CARD_FIELDS, LOGIN_FIELDS, type Field, type FillCommand, type FillResult } from '../shared/messages.js';
+import { CARD_FIELDS, type Field, type FillCommand, type FillResult, LOGIN_FIELDS } from '../shared/messages.js';
 
 const HARNESS_OPTIONS: AdapterOptions = {
-  toggles: { ...READER_FEATURE_TOGGLES, credentials_saving: true, partial_form_saves: true, inputType_creditCards: true },
+  toggles: {
+    ...READER_FEATURE_TOGGLES,
+    credentials_saving: true,
+    partial_form_saves: true,
+    inputType_creditCards: true,
+  },
   dataTypes: ['credentials', 'creditCards'],
   fields: [...LOGIN_FIELDS, ...CARD_FIELDS],
 };

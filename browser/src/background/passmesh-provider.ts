@@ -1,7 +1,7 @@
-import type { Availability, Candidate, Field, FillValues } from '../shared/messages.js';
-import { otpCode } from '../core/otp.js';
 import type { Catalog, CatalogEntry, Entry } from '../core/format.js';
-import { canonicalHttpsOrigin, type OriginMappingStore, type OriginMapping } from './origin-mappings.js';
+import { otpCode } from '../core/otp.js';
+import type { Availability, Candidate, Field, FillValues } from '../shared/messages.js';
+import { canonicalHttpsOrigin, type OriginMapping, type OriginMappingStore } from './origin-mappings.js';
 
 export type ProviderReader = {
   syncedCatalog(): Catalog | null;
@@ -39,7 +39,10 @@ export class PassmeshCredentialProvider {
   private mappings: OriginMapping[] = [];
   private epoch = 0;
 
-  constructor(private readonly reader: ProviderReader, private readonly store: OriginMappingStore) {}
+  constructor(
+    private readonly reader: ProviderReader,
+    private readonly store: OriginMappingStore,
+  ) {}
 
   /** Refresh after worker startup and after every successful or failed sync. */
   async refresh(catalog = this.reader.syncedCatalog()): Promise<void> {
@@ -77,7 +80,12 @@ export class PassmeshCredentialProvider {
     return this.entriesForOrigin(origin).map(({ id, path }) => ({ entryId: id, label: path }));
   }
 
-  async resolve(entryId: string, origin: string, fields: readonly Field[], passphrase: string | null = null): Promise<FillValues | null> {
+  async resolve(
+    entryId: string,
+    origin: string,
+    fields: readonly Field[],
+    passphrase: string | null = null,
+  ): Promise<FillValues | null> {
     const canonical = parseOrigin(origin);
     const catalog = this.catalog;
     if (canonical === null) return null;
@@ -96,7 +104,11 @@ export class PassmeshCredentialProvider {
     // Re-read trusted storage at selection time so removal/revocation takes
     // effect even if a popup was open while the mapping changed.
     let mappings: OriginMapping[];
-    try { mappings = await this.store.list(); } catch { return null; }
+    try {
+      mappings = await this.store.list();
+    } catch {
+      return null;
+    }
     if (!this.isCurrent(context)) return null;
     const descriptor = catalog.entries.find((entry) => entry.id === context.entryId);
     if (!descriptor) return null;
@@ -106,14 +118,26 @@ export class PassmeshCredentialProvider {
     return descriptor;
   }
 
-  private async verifiedEntry(context: LookupContext, descriptor: CatalogEntry, passphrase: string | null): Promise<VerifiedEntry | null> {
+  private async verifiedEntry(
+    context: LookupContext,
+    descriptor: CatalogEntry,
+    passphrase: string | null,
+  ): Promise<VerifiedEntry | null> {
     let entry: VerifiedEntry | null;
-    try { entry = await this.reader.readEntry(context.entryId, passphrase); } catch { return null; }
+    try {
+      entry = await this.reader.readEntry(context.entryId, passphrase);
+    } catch {
+      return null;
+    }
     if (!this.isCurrent(context)) return null;
     return matchesDescriptor(entry, descriptor) ? entry : null;
   }
 
-  private async collectValues(byName: ReadonlyMap<string, string>, fields: readonly Field[], context: ResolveContext): Promise<FillValues | null> {
+  private async collectValues(
+    byName: ReadonlyMap<string, string>,
+    fields: readonly Field[],
+    context: ResolveContext,
+  ): Promise<FillValues | null> {
     const values: FillValues = {};
     for (const field of fields) {
       if (field === 'totp') {
@@ -133,7 +157,11 @@ export class PassmeshCredentialProvider {
     const seed = byName.get('otp');
     if (seed === undefined) return { ok: true };
     let code: string;
-    try { code = await otpCode(seed, new Date()); } catch { return { ok: false }; }
+    try {
+      code = await otpCode(seed, new Date());
+    } catch {
+      return { ok: false };
+    }
     if (!(await this.stillBound(context))) return { ok: false };
     return { ok: true, value: code };
   }
@@ -145,15 +173,24 @@ export class PassmeshCredentialProvider {
 
   private isCurrent(context: LookupContext): boolean {
     const liveCatalog = this.reader.syncedCatalog();
-    return context.epoch === this.epoch && this.catalog !== null && catalogKey(this.catalog) === context.catalogBinding &&
-      liveCatalog !== null && catalogKey(liveCatalog) === context.catalogBinding;
+    return (
+      context.epoch === this.epoch &&
+      this.catalog !== null &&
+      catalogKey(this.catalog) === context.catalogBinding &&
+      liveCatalog !== null &&
+      catalogKey(liveCatalog) === context.catalogBinding
+    );
   }
 
   private async bindingStillExists(context: ResolveContext): Promise<boolean> {
     try {
-      return (await this.store.list()).some((item) =>
-        item.origin === context.canonical && item.entryId === context.entryId && item.entryPath === context.entryPath);
-    } catch { return false; }
+      return (await this.store.list()).some(
+        (item) =>
+          item.origin === context.canonical && item.entryId === context.entryId && item.entryPath === context.entryPath,
+      );
+    } catch {
+      return false;
+    }
   }
 
   private entriesForOrigin(origin: string): Array<{ id: string; path: string; fields: string[] }> {
@@ -161,7 +198,9 @@ export class PassmeshCredentialProvider {
     if (canonical === null) return [];
     const catalog = this.catalog;
     if (catalog === null) return [];
-    const allowed = new Set(this.mappings.filter((item) => item.origin === canonical).map((item) => `${item.entryId}\n${item.entryPath}`));
+    const allowed = new Set(
+      this.mappings.filter((item) => item.origin === canonical).map((item) => `${item.entryId}\n${item.entryPath}`),
+    );
     return catalog.entries
       .filter((entry) => allowed.has(`${entry.id}\n${entry.path}`))
       .map(({ id, path, fields }) => ({ id, path, fields }));

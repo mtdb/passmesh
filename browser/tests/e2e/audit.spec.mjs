@@ -1,6 +1,16 @@
 // Runtime audit (plan B12 and task 9): clean startup, no unexpected network
 // traffic, the expected manifest, and no page-visible extension resources.
-import { ALPHA, BETA, choose, clickIndicator, decorated, expect, openPopup, test, waitForRequest } from '../support/fixtures.mjs';
+import {
+  ALPHA,
+  BETA,
+  choose,
+  clickIndicator,
+  decorated,
+  expect,
+  openPopup,
+  test,
+  waitForRequest,
+} from '../support/fixtures.mjs';
 
 test('a full flow makes no requests beyond the local fixtures', async ({ context, worker, extensionId }) => {
   const hosts = new Set();

@@ -1,11 +1,12 @@
 // Manual demo with synthetic data: starts the fixture server and opens a
 // headed Chromium with dist/extension in a throwaway profile. Close the
 // browser window to stop. Run "pnpm run build" first.
-import { chromium } from '@playwright/test';
+
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
 import { startServer } from './server.mjs';
 
 const extension = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'extension');

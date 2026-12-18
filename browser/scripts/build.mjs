@@ -3,10 +3,11 @@
 //   dist/harness    TEST-ONLY probe of upstream capture and card filling
 // Upstream DuckDuckGo Autofill is bundled from its pinned source; its own build
 // is not run. Output is deterministic: no timestamps, no source maps.
-import { build } from 'esbuild';
+
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
@@ -14,7 +15,8 @@ const dist = join(root, 'dist');
 const licenses = {
   'duckduckgo-autofill.md': 'node_modules/@duckduckgo/autofill/LICENSE.md',
   'duckduckgo-content-scope-scripts.md': 'node_modules/@duckduckgo/content-scope-scripts/LICENSE.md',
-  'immutable-json-patch.md': 'node_modules/.pnpm/immutable-json-patch@6.0.2/node_modules/immutable-json-patch/LICENSE.md',
+  'immutable-json-patch.md':
+    'node_modules/.pnpm/immutable-json-patch@6.0.2/node_modules/immutable-json-patch/LICENSE.md',
   'urlpattern-polyfill.txt': 'node_modules/.pnpm/urlpattern-polyfill@10.1.0/node_modules/urlpattern-polyfill/LICENSE',
   'openpgp-lgpl-3.0.txt': 'node_modules/openpgp/LICENSE',
 };
@@ -52,14 +54,20 @@ function manifest(variant) {
     action: { default_title: 'passmesh', default_popup: 'popup.html' },
     // Site access is requested one exact HTTPS origin at a time from the popup.
     permissions: ['activeTab', 'scripting', 'storage'],
-    host_permissions: readerTest ? ['https://api.localhost/*', 'https://*.localhost/*'] : test ? ['https://api.github.com/*', 'https://*.localhost/*'] : ['https://api.github.com/*'],
+    host_permissions: readerTest
+      ? ['https://api.localhost/*', 'https://*.localhost/*']
+      : test
+        ? ['https://api.github.com/*', 'https://*.localhost/*']
+        : ['https://api.github.com/*'],
     optional_host_permissions: ['https://*/*'],
-    ...(fixturePages ? {
-      // Synthetic localhost fixtures are injected only in test builds.
-      content_scripts: [
-        { matches: ['https://*.localhost/*'], js: ['content.js'], all_frames: true, run_at: 'document_idle' },
-      ],
-    } : {}),
+    ...(fixturePages
+      ? {
+          // Synthetic localhost fixtures are injected only in test builds.
+          content_scripts: [
+            { matches: ['https://*.localhost/*'], js: ['content.js'], all_frames: true, run_at: 'document_idle' },
+          ],
+        }
+      : {}),
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     },
@@ -75,7 +83,9 @@ async function bundle(entry, outfile, metafile, variant) {
     target: 'chrome127',
     define: {
       __PASSMESH_TEST__: variant === 'test' ? 'true' : 'false',
-      __PASSMESH_GITHUB_API__: JSON.stringify(variant === 'reader-test' ? 'https://api.localhost:8443' : 'https://api.github.com'),
+      __PASSMESH_GITHUB_API__: JSON.stringify(
+        variant === 'reader-test' ? 'https://api.localhost:8443' : 'https://api.github.com',
+      ),
     },
     legalComments: 'eof',
     charset: 'utf8',
@@ -94,7 +104,12 @@ async function buildVariant(variant) {
   await mkdir(meta, { recursive: true });
   const harness = variant === 'harness';
   await Promise.all([
-    bundle(harness ? 'src/harness/content.ts' : 'src/content/index.ts', join(out, 'content.js'), join(meta, 'content.json'), variant),
+    bundle(
+      harness ? 'src/harness/content.ts' : 'src/content/index.ts',
+      join(out, 'content.js'),
+      join(meta, 'content.json'),
+      variant,
+    ),
     bundle(
       harness ? 'src/harness/background.ts' : 'src/background/index.ts',
       join(out, 'background.js'),
@@ -110,7 +125,8 @@ async function buildVariant(variant) {
     writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest(variant), null, 2)}\n`),
   ]);
   await mkdir(join(out, 'licenses'));
-  for (const [name, source] of Object.entries(licenses)) await copyFile(join(root, source), join(out, 'licenses', name));
+  for (const [name, source] of Object.entries(licenses))
+    await copyFile(join(root, source), join(out, 'licenses', name));
 }
 
 await rm(dist, { recursive: true, force: true });

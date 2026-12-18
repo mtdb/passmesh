@@ -1,6 +1,6 @@
 // End-to-end synthetic Go-vault integration through the real production provider.
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,16 +14,27 @@ const ALPHA = 'https://alpha.localhost:8443';
 const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 const SAMPLE_PASSPHRASE = 'passmesh-test';
 
-test('real provider syncs, binds exact origin, unlocks, fills, and fails closed while locked', async ({ context, extensionId, server, worker }) => {
+test('real provider syncs, binds exact origin, unlocks, fills, and fails closed while locked', async ({
+  context,
+  extensionId,
+  server,
+  worker,
+}) => {
   // This integration generates a Go vault with a fresh build cache and keys.
   test.setTimeout(90_000);
   const work = await mkdtemp(join(tmpdir(), 'passmesh-reader-provider-'));
   const sampleDir = join(work, 'sample');
   await mkdir(join(work, 'gocache'));
   try {
-    const generated = spawnSync('go', ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', sampleDir], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, GOCACHE: join(work, 'gocache') },
-    });
+    const generated = spawnSync(
+      'go',
+      ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', sampleDir],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, GOCACHE: join(work, 'gocache') },
+      },
+    );
     expect(generated.status, generated.stderr || generated.stdout).toBe(0);
     const sample = JSON.parse(await readFile(join(sampleDir, 'sample.json'), 'utf8'));
     const repository = join(sampleDir, 'repository');
@@ -37,7 +48,9 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
       const path = new URL(request.url ?? '/', 'https://api.localhost').pathname;
       apiRequests.push(path);
       if (path === '/repos/synthetic/vault/git/ref/heads/main') {
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ object: { type: 'commit', sha: 'a'.repeat(40) } }));
+        response
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ object: { type: 'commit', sha: 'a'.repeat(40) } }));
       } else if (path === '/repos/synthetic/vault/contents/vault.json') {
         response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(vaultBytes);
       } else if (path === `/repos/synthetic/vault/contents/catalogs/${sample.reader_id}.pgp`) {
@@ -50,18 +63,31 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
     const page = await context.newPage();
     await page.goto(`${ALPHA}/login.html`);
     const popup = await openPopup(context, extensionId);
-    const lockedReaderKey = await openpgp.readPrivateKey({ armoredKey: await readFile(join(sampleDir, 'keys/reader-ck.asc'), 'utf8') });
+    const lockedReaderKey = await openpgp.readPrivateKey({
+      armoredKey: await readFile(join(sampleDir, 'keys/reader-ck.asc'), 'utf8'),
+    });
     const catalogKey = await openpgp.decryptKey({ privateKey: lockedReaderKey, passphrase: SAMPLE_PASSPHRASE });
     await popup.evaluate(async (record) => chrome.storage.local.set({ 'passmesh.enrollment.v1': record }), {
-      state: 'pending', repository: 'synthetic/vault', token: 'synthetic-read-only-token',
-      deviceId: sample.reader_id, deviceName: 'synthetic reader', group: 'work',
-      catalogPublicKey: catalogKey.toPublic().armor(), catalogPrivateKey: catalogKey.armor(),
-      secretPublicKey: '', secretPrivateKey: await readFile(join(sampleDir, 'keys/reader-sk.asc'), 'utf8'),
-      requestJson: '{}', requestCode: 'test-only', masterFingerprint: sample.master_fingerprint,
+      state: 'pending',
+      repository: 'synthetic/vault',
+      token: 'synthetic-read-only-token',
+      deviceId: sample.reader_id,
+      deviceName: 'synthetic reader',
+      group: 'work',
+      catalogPublicKey: catalogKey.toPublic().armor(),
+      catalogPrivateKey: catalogKey.armor(),
+      secretPublicKey: '',
+      secretPrivateKey: await readFile(join(sampleDir, 'keys/reader-sk.asc'), 'utf8'),
+      requestJson: '{}',
+      requestCode: 'test-only',
+      masterFingerprint: sample.master_fingerprint,
     });
     await popup.reload();
 
-    const siteAccess = await popup.evaluate((origin) => chrome.runtime.sendMessage({ type: 'passmesh:site-access', origin }), ALPHA);
+    const siteAccess = await popup.evaluate(
+      (origin) => chrome.runtime.sendMessage({ type: 'passmesh:site-access', origin }),
+      ALPHA,
+    );
     expect(siteAccess).toEqual({ ok: true });
     await popup.close();
     await page.reload();
@@ -87,8 +113,14 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
     const wrongOriginResult = await setup.evaluate(async (tabUrl) => {
       const [tab] = await chrome.tabs.query({ url: tabUrl });
       return chrome.scripting.executeScript({
-        target: { tabId: tab.id }, world: 'ISOLATED',
-        func: async () => chrome.runtime.sendMessage({ type: 'passmesh:request-fill', targetId: crypto.randomUUID(), fields: ['password'] }),
+        target: { tabId: tab.id },
+        world: 'ISOLATED',
+        func: async () =>
+          chrome.runtime.sendMessage({
+            type: 'passmesh:request-fill',
+            targetId: crypto.randomUUID(),
+            fields: ['password'],
+          }),
       });
     }, `${ALPHA_OTHER_PORT}/*`);
     expect(wrongOriginResult[0].result).toBeNull();
@@ -150,7 +182,13 @@ test('real provider syncs, binds exact origin, unlocks, fills, and fails closed 
     await expect(searchableItem).toBeHidden();
     await search.fill(descriptor.path);
     const field = 'password';
-    const reveal = locked.locator('li').filter({ hasText: descriptor.path }).getByLabel(`${field} value`).locator('..').getByRole('button').first();
+    const reveal = locked
+      .locator('li')
+      .filter({ hasText: descriptor.path })
+      .getByLabel(`${field} value`)
+      .locator('..')
+      .getByRole('button')
+      .first();
     const entryReadsBeforeReveal = apiRequests.filter((path) => path.endsWith(`/entries/${entryId}.pgp`)).length;
     await reveal.click();
     const revealedField = locked.getByLabel(`${field} value`);

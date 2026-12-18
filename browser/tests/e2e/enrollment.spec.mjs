@@ -17,10 +17,13 @@ async function openSetup(context, extensionId) {
 async function fillConnectionDraft(popup) {
   const fields = popup.getByRole('textbox');
   await fields.nth(0).fill(REPOSITORY);
-  await expect(popup.getByRole('link', { name: 'Create a fine-grained token ↗' }))
-    .toHaveAttribute('href', 'https://github.com/settings/personal-access-tokens/new');
+  await expect(popup.getByRole('link', { name: 'Create a fine-grained token ↗' })).toHaveAttribute(
+    'href',
+    'https://github.com/settings/personal-access-tokens/new',
+  );
   await popup.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
-  await expect.poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
+  await expect
+    .poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
     .toEqual({ 'passmesh.enrollment.repositoryDraft': REPOSITORY });
 }
 
@@ -50,11 +53,15 @@ async function submitEnrollmentForm(popup) {
 async function verifyRequest(popup) {
   const request = popup.getByRole('textbox', { name: 'Public enrollment request' });
   await expect(request).toHaveValue(/^passmesh-request:/);
-  await expect.poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft'))).toEqual({});
+  await expect
+    .poll(() => popup.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
+    .toEqual({});
   const text = await request.inputValue();
   await popup.evaluate(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', {
-      value: async (value) => { window.copiedCommand = value; },
+      value: async (value) => {
+        window.copiedCommand = value;
+      },
       configurable: true,
     });
   });
@@ -77,20 +84,33 @@ async function verifyRequest(popup) {
 }
 
 async function pinMaster(popup) {
-  const denied = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:pin-master', fingerprint: 'bad' }));
+  const denied = await popup.evaluate(() =>
+    chrome.runtime.sendMessage({ type: 'passmesh:pin-master', fingerprint: 'bad' }),
+  );
   expect(denied.ok).toBe(false);
   await popup.getByLabel('Master fingerprint from a trusted channel').fill(FINGERPRINT);
   await popup.getByRole('button', { name: 'Pin master fingerprint' }).click();
   await expect(popup.getByRole('button', { name: 'Sync verified catalog' })).toBeVisible();
-  await expect(popup.getByText('Master fingerprint pinned. Sync the catalog when the master has published this device.')).toBeVisible();
+  await expect(
+    popup.getByText('Master fingerprint pinned. Sync the catalog when the master has published this device.'),
+  ).toBeVisible();
 }
 
 async function installRuntimeMock(popup) {
   await popup.evaluate(() => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime);
     window.mockState = {
-      syncMessages: [], catalogMessages: [], mappingMessages: [], sessionMessages: [], unlockMessages: [], lockMessages: [],
-      mappings: [], sessionUnlocked: false, catalogPath: '<img src=x onerror=alert(1)>', advanceCatalogOnSync: false, syncSynced: false,
+      syncMessages: [],
+      catalogMessages: [],
+      mappingMessages: [],
+      sessionMessages: [],
+      unlockMessages: [],
+      lockMessages: [],
+      mappings: [],
+      sessionUnlocked: false,
+      catalogPath: '<img src=x onerror=alert(1)>',
+      advanceCatalogOnSync: false,
+      syncSynced: false,
     };
     window.mockSend = async (message) => {
       const state = window.mockState;
@@ -98,8 +118,16 @@ async function installRuntimeMock(popup) {
         state.sessionMessages.push(message);
         return { ok: true, unlocked: state.sessionUnlocked };
       }
-      if (message?.type === 'passmesh:unlock') { state.unlockMessages.push(message); state.sessionUnlocked = true; return { ok: true }; }
-      if (message?.type === 'passmesh:lock') { state.lockMessages.push(message); state.sessionUnlocked = false; return { ok: true }; }
+      if (message?.type === 'passmesh:unlock') {
+        state.unlockMessages.push(message);
+        state.sessionUnlocked = true;
+        return { ok: true };
+      }
+      if (message?.type === 'passmesh:lock') {
+        state.lockMessages.push(message);
+        state.sessionUnlocked = false;
+        return { ok: true };
+      }
       if (message?.type === 'passmesh:origin-mappings') return { ok: true, mappings: state.mappings };
       if (message?.type === 'passmesh:set-origin-mapping') {
         state.mappingMessages.push(message);
@@ -108,7 +136,9 @@ async function installRuntimeMock(popup) {
       }
       if (message?.type === 'passmesh:remove-origin-mapping') {
         state.mappingMessages.push(message);
-        state.mappings = state.mappings.filter((row) => row.entryId !== message.entryId || row.origin !== message.origin);
+        state.mappings = state.mappings.filter(
+          (row) => row.entryId !== message.entryId || row.origin !== message.origin,
+        );
         return { ok: true };
       }
       if (message?.type === 'passmesh:sync') {
@@ -122,7 +152,12 @@ async function installRuntimeMock(popup) {
       }
       if (message?.type === 'passmesh:catalog') {
         state.catalogMessages.push(message);
-        return { ok: true, entries: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', path: state.catalogPath, fields: ['username', 'password'] }] };
+        return {
+          ok: true,
+          entries: [
+            { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', path: state.catalogPath, fields: ['username', 'password'] },
+          ],
+        };
       }
       return send(message);
     };
@@ -132,13 +167,17 @@ async function installRuntimeMock(popup) {
 
 async function verifyPendingSync(popup) {
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
-  await expect(popup.getByText('No published catalog is ready yet. Try again after the master publishes.')).toBeVisible();
+  await expect(
+    popup.getByText('No published catalog is ready yet. Try again after the master publishes.'),
+  ).toBeVisible();
   expect(await popup.evaluate(() => window.mockState.syncMessages)).toEqual([{ type: 'passmesh:sync' }]);
   expect(await popup.locator('#app').textContent()).not.toContain('secret entry name');
 }
 
 async function verifySyncedCatalog(popup) {
-  await popup.evaluate(() => { window.mockState.syncSynced = true; });
+  await popup.evaluate(() => {
+    window.mockState.syncSynced = true;
+  });
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
   await expect(popup.getByText('Catalog verified. You can browse available entries.')).toBeVisible();
   await popup.getByRole('button', { name: 'Show available entries' }).click();
@@ -155,12 +194,18 @@ async function verifyOriginMappings(popup) {
   await expect(popup.getByText('Confirm destination: https://example.com')).toBeVisible();
   await popup.getByRole('button', { name: 'Map entry to this origin' }).click();
   await expect(popup.getByText('Mapped <img src=x onerror=alert(1)> to https://example.com.')).toBeVisible();
-  expect(await popup.evaluate(() => window.mockState.mappingMessages)).toEqual([{
-    type: 'passmesh:set-origin-mapping', origin: 'https://example.com', entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  }]);
+  expect(await popup.evaluate(() => window.mockState.mappingMessages)).toEqual([
+    {
+      type: 'passmesh:set-origin-mapping',
+      origin: 'https://example.com',
+      entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    },
+  ]);
   await popup.getByRole('button', { name: 'Remove mapping' }).click();
   expect(await popup.evaluate(() => window.mockState.mappingMessages.at(-1))).toEqual({
-    type: 'passmesh:remove-origin-mapping', origin: 'https://example.com', entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    type: 'passmesh:remove-origin-mapping',
+    origin: 'https://example.com',
+    entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   });
 }
 
@@ -168,7 +213,9 @@ async function verifySessionLifecycle(popup) {
   await popup.getByLabel('Secret key passphrase to unlock').fill('synthetic-unlock-passphrase');
   await popup.getByRole('button', { name: 'Unlock' }).click();
   await expect(popup.getByRole('button', { name: 'Lock' })).toBeVisible();
-  expect(await popup.evaluate(() => window.mockState.unlockMessages)).toEqual([{ type: 'passmesh:unlock', passphrase: 'synthetic-unlock-passphrase' }]);
+  expect(await popup.evaluate(() => window.mockState.unlockMessages)).toEqual([
+    { type: 'passmesh:unlock', passphrase: 'synthetic-unlock-passphrase' },
+  ]);
   await expect(popup.getByLabel('Secret key passphrase to unlock')).toHaveValue('');
   await popup.getByRole('button', { name: 'Lock' }).click();
   expect(await popup.evaluate(() => window.mockState.lockMessages)).toEqual([{ type: 'passmesh:lock' }]);
@@ -180,7 +227,9 @@ async function verifySessionLifecycle(popup) {
   await popup.getByLabel('Secret key passphrase to unlock').fill('synthetic-unlock-passphrase');
   await popup.getByRole('button', { name: 'Unlock' }).click();
   await expect(popup.getByRole('button', { name: 'Lock' })).toBeVisible();
-  await popup.evaluate(() => { window.mockState.advanceCatalogOnSync = true; });
+  await popup.evaluate(() => {
+    window.mockState.advanceCatalogOnSync = true;
+  });
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
   await expect(popup.getByText('Secret key is locked.')).toBeVisible();
   await expect(popup.getByRole('button', { name: 'Unlock' })).toBeVisible();
@@ -202,7 +251,10 @@ async function verifyReload(popup, firstText) {
   expect(state.masterFingerprint).toBe(FINGERPRINT);
 }
 
-test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({ context, extensionId }) => {
+test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({
+  context,
+  extensionId,
+}) => {
   const popup = await openSetup(context, extensionId);
   await fillConnectionDraft(popup);
   await popup.close();

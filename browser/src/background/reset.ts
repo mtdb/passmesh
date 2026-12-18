@@ -31,7 +31,8 @@ export async function resetLocalEnrollment(confirmed: boolean, guard: ResetGuard
     return {
       ok: true,
       status: 'reset',
-      guidance: 'This browser device is removed locally. Revoke its device in the master vault to remove future access; previously shared entries may remain readable from Git history.',
+      guidance:
+        'This browser device is removed locally. Revoke its device in the master vault to remove future access; previously shared entries may remain readable from Git history.',
     };
   } catch {
     // Fail closed: the guard stays quiesced if cleanup did not complete.

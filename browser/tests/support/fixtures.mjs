@@ -1,10 +1,11 @@
 // Playwright fixtures: a fresh, disposable Chromium profile per test with the
 // unpacked extension loaded, and the HTTPS fixture server.
-import { test as base, chromium, expect } from '@playwright/test';
+
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { test as base, chromium, expect } from '@playwright/test';
 import { startServer } from './server.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

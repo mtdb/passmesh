@@ -9,19 +9,24 @@ const HASH = /^[0-9a-f]{64}$/;
 // Match the RFC 3339 timestamps accepted by Go's time.Time JSON decoder.
 // Date.parse alone is deliberately permissive (for example, it accepts a year
 // or date-only string), which would make browser validation differ from Core.
-const RFC3339 = /^(\d{4})-(0[1-9]|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+const RFC3339 =
+  /^(\d{4})-(0[1-9]|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const controls = /\p{Cc}/u;
 const utf8 = new TextEncoder();
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const fail = (): never => { throw new Error('invalid vault data'); };
+const fail = (): never => {
+  throw new Error('invalid vault data');
+};
 const text = (v: unknown): v is string => typeof v === 'string';
 const byteLength = (value: string): number => utf8.encode(value).length;
 
 function validIssuedAt(value: string): boolean {
   const match = RFC3339.exec(value);
   if (!match) return false;
-  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const year = Number(match[1]),
+    month = Number(match[2]),
+    day = Number(match[3]);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(value));
@@ -57,7 +62,14 @@ function header(v: Obj, kind: string): void {
 
 export type VaultInfo = { schema: 1; master_public_key: string };
 export type CatalogEntry = { id: string; path: string; sha256: string; fields: string[] };
-export type Catalog = { schema: 1; kind: 'catalog'; device_id: string; generation: number; issued_at: string; entries: CatalogEntry[] };
+export type Catalog = {
+  schema: 1;
+  kind: 'catalog';
+  device_id: string;
+  generation: number;
+  issued_at: string;
+  entries: CatalogEntry[];
+};
 export type Entry = { schema: 1; kind: 'entry'; id: string; path: string; fields: { name: string; value: string }[] };
 
 export function parseVault(data: Uint8Array): VaultInfo {
@@ -128,9 +140,17 @@ export function parseCatalog(data: Uint8Array, deviceId: string): Catalog {
   header(o, 'catalog');
   if (!validCatalogIdentity(o, deviceId)) fail();
   if (!validCatalogMeta(o)) fail();
-  const ids = new Set<string>(), paths = new Set<string>();
+  const ids = new Set<string>(),
+    paths = new Set<string>();
   const entries = (o.entries as unknown[]).map((item) => parseCatalogEntry(item, ids, paths));
-  return { schema: 1, kind: 'catalog', device_id: deviceId, generation: o.generation as number, issued_at: o.issued_at as string, entries };
+  return {
+    schema: 1,
+    kind: 'catalog',
+    device_id: deviceId,
+    generation: o.generation as number,
+    issued_at: o.issued_at as string,
+    entries,
+  };
 }
 
 function matchesEntryIdentity(o: Obj, expected: CatalogEntry): boolean {
@@ -174,18 +194,25 @@ export function parseEntry(data: Uint8Array, expected: CatalogEntry): Entry {
 }
 
 export async function sha256(data: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(data.byteLength); copy.set(data);
+  const copy = new Uint8Array(data.byteLength);
+  copy.set(data);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', copy.buffer));
   return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function rollbackRegressed(previous: { generation: number; catalogHash: string }, next: { generation: number; catalogHash: string }): boolean {
+function rollbackRegressed(
+  previous: { generation: number; catalogHash: string },
+  next: { generation: number; catalogHash: string },
+): boolean {
   if (next.generation < previous.generation) return true;
   if (next.generation > previous.generation) return false;
   return next.catalogHash !== previous.catalogHash;
 }
 
-export function checkRollback(previous: { generation: number; catalogHash: string } | null, next: { generation: number; catalogHash: string }): void {
+export function checkRollback(
+  previous: { generation: number; catalogHash: string } | null,
+  next: { generation: number; catalogHash: string },
+): void {
   if (!previous) return;
   if (rollbackRegressed(previous, next)) fail();
 }

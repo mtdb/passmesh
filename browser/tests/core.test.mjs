@@ -1,18 +1,24 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdtemp, readFile, readdir, writeFile, rm, mkdir } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import * as openpgp from 'openpgp';
-import { randomUUID } from 'node:crypto';
-import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
+import { build } from 'esbuild';
+import * as openpgp from 'openpgp';
 
 async function load(path) {
-  const result = await build({ entryPoints: [new URL(path, import.meta.url).pathname], bundle: true, format: 'esm', platform: 'node', write: false });
+  const result = await build({
+    entryPoints: [new URL(path, import.meta.url).pathname],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    write: false,
+  });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
@@ -32,22 +38,97 @@ test('catalog and entry validate Core bindings and rollback tuple', async () => 
   const id = '123e4567-e89b-42d3-a456-426614174000';
   const hash = 'a'.repeat(64);
   const json = (v) => new TextEncoder().encode(JSON.stringify(v));
-  const catalog = core.parseCatalog(json({ schema: 1, kind: 'catalog', device_id: id, generation: 1, issued_at: '2026-12-17T00:00:00Z', entries: [{ id, path: 'example/login', sha256: hash, fields: ['username', 'password'] }] }), id);
+  const catalog = core.parseCatalog(
+    json({
+      schema: 1,
+      kind: 'catalog',
+      device_id: id,
+      generation: 1,
+      issued_at: '2026-12-17T00:00:00Z',
+      entries: [{ id, path: 'example/login', sha256: hash, fields: ['username', 'password'] }],
+    }),
+    id,
+  );
   assert.equal(catalog.entries[0].path, 'example/login');
-  assert.throws(() => core.parseCatalog(json({ schema: 1, kind: 'catalog', device_id: id, generation: 0, issued_at: '2026-12-17T00:00:00Z', entries: [] }), id));
-  for (const issuedAt of ['2026', '2026-12-17', '2026-12-17T00:00:00', '2026-12-17T25:00:00Z', '2026-13-17T00:00:00Z', '2026-02-30T00:00:00Z', '2025-02-29T00:00:00Z']) {
-    assert.throws(() => core.parseCatalog(json({ schema: 1, kind: 'catalog', device_id: id, generation: 1, issued_at: issuedAt, entries: [] }), id), `reject non-RFC3339 timestamp ${issuedAt}`);
+  assert.throws(() =>
+    core.parseCatalog(
+      json({
+        schema: 1,
+        kind: 'catalog',
+        device_id: id,
+        generation: 0,
+        issued_at: '2026-12-17T00:00:00Z',
+        entries: [],
+      }),
+      id,
+    ),
+  );
+  for (const issuedAt of [
+    '2026',
+    '2026-12-17',
+    '2026-12-17T00:00:00',
+    '2026-12-17T25:00:00Z',
+    '2026-13-17T00:00:00Z',
+    '2026-02-30T00:00:00Z',
+    '2025-02-29T00:00:00Z',
+  ]) {
+    assert.throws(
+      () =>
+        core.parseCatalog(
+          json({ schema: 1, kind: 'catalog', device_id: id, generation: 1, issued_at: issuedAt, entries: [] }),
+          id,
+        ),
+      `reject non-RFC3339 timestamp ${issuedAt}`,
+    );
   }
-  assert.equal(core.parseCatalog(json({ schema: 1, kind: 'catalog', device_id: id, generation: 1, issued_at: '2024-02-29T00:00:00Z', entries: [] }), id).issued_at, '2024-02-29T00:00:00Z');
-  assert.throws(() => core.parseEntry(json({ schema: 1, kind: 'entry', id, path: 'example/login', fields: [{ name: 'password', value: 'secret' }, { name: 'username', value: 'user' }] }), catalog.entries[0]));
+  assert.equal(
+    core.parseCatalog(
+      json({
+        schema: 1,
+        kind: 'catalog',
+        device_id: id,
+        generation: 1,
+        issued_at: '2024-02-29T00:00:00Z',
+        entries: [],
+      }),
+      id,
+    ).issued_at,
+    '2024-02-29T00:00:00Z',
+  );
+  assert.throws(() =>
+    core.parseEntry(
+      json({
+        schema: 1,
+        kind: 'entry',
+        id,
+        path: 'example/login',
+        fields: [
+          { name: 'password', value: 'secret' },
+          { name: 'username', value: 'user' },
+        ],
+      }),
+      catalog.entries[0],
+    ),
+  );
   assert.throws(() => core.checkRollback({ generation: 3, catalogHash: hash }, { generation: 2, catalogHash: hash }));
-  assert.throws(() => core.checkRollback({ generation: 3, catalogHash: hash }, { generation: 3, catalogHash: 'b'.repeat(64) }));
+  assert.throws(() =>
+    core.checkRollback({ generation: 3, catalogHash: hash }, { generation: 3, catalogHash: 'b'.repeat(64) }),
+  );
 });
 
 test('TOTP follows RFC 6238 and supports URI settings', async () => {
   const { otpCode, otpPeriod } = await load('../src/core/otp.ts');
-  assert.equal(await otpCode('otpauth://totp/x?digits=8&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000)), '94287082');
-  assert.equal(await otpCode('otpauth://totp/x?digits=8&algorithm=SHA256&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====', new Date(59000)), '46119246');
+  assert.equal(
+    await otpCode('otpauth://totp/x?digits=8&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000)),
+    '94287082',
+  );
+  assert.equal(
+    await otpCode(
+      'otpauth://totp/x?digits=8&algorithm=SHA256&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====',
+      new Date(59000),
+    ),
+    '46119246',
+  );
   assert.equal(await otpPeriod('otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60'), 60);
   await assert.rejects(otpCode('invalid0', new Date()));
 });
@@ -57,18 +138,28 @@ test('repository identifiers are normalized and reject untrusted hosts/paths', a
   assert.deepEqual(parseRepository('https://github.com/acme/vault.git'), { owner: 'acme', name: 'vault' });
   assert.deepEqual(parseRepository('acme/vault'), { owner: 'acme', name: 'vault' });
   assert.deepEqual(parseRepository('https://github.com/acme/vault_name.git'), { owner: 'acme', name: 'vault_name' });
-  for (const value of ['https://evil.example/acme/vault', 'https://user@github.com/acme/vault', 'acme/../vault', 'acme/vault/extra']) assert.throws(() => parseRepository(value));
+  for (const value of [
+    'https://evil.example/acme/vault',
+    'https://user@github.com/acme/vault',
+    'acme/../vault',
+    'acme/vault/extra',
+  ])
+    assert.throws(() => parseRepository(value));
 });
 
 test('secret session enforces absolute expiry, one-use timeout and operation invalidation', async () => {
   const { SecretSession, SessionError } = await load('../src/background/session.ts');
   let time = 10;
   let unlocks = 0;
-  const session = new SecretSession(async (passphrase) => {
-    unlocks++;
-    if (passphrase !== 'synthetic-passphrase') throw new SessionError('invalid-passphrase');
-    return { key: 'synthetic-key' };
-  }, 60_000, () => time);
+  const session = new SecretSession(
+    async (passphrase) => {
+      unlocks++;
+      if (passphrase !== 'synthetic-passphrase') throw new SessionError('invalid-passphrase');
+      return { key: 'synthetic-key' };
+    },
+    60_000,
+    () => time,
+  );
   await assert.rejects(session.unlock(''), (error) => error.code === 'invalid-passphrase');
   await session.unlock('synthetic-passphrase');
   assert.equal(session.unlocked, true);
@@ -81,11 +172,21 @@ test('secret session enforces absolute expiry, one-use timeout and operation inv
   assert.equal(session.unlocked, false);
   assert.equal(session.remainingMs, 0);
   assert.equal(session.deadline, time - 1);
-  await assert.rejects(session.withKey(null, async () => 'secret'), (error) => error.code === 'locked');
+  await assert.rejects(
+    session.withKey(null, async () => 'secret'),
+    (error) => error.code === 'locked',
+  );
 
-  const oneUse = new SecretSession(async () => ({ key: 'ephemeral' }), 0, () => time);
+  const oneUse = new SecretSession(
+    async () => ({ key: 'ephemeral' }),
+    0,
+    () => time,
+  );
   assert.equal(oneUse.remainingMs, 0);
-  await assert.rejects(oneUse.withKey(null, async () => 'secret'), (error) => error.code === 'locked');
+  await assert.rejects(
+    oneUse.withKey(null, async () => 'secret'),
+    (error) => error.code === 'locked',
+  );
   assert.equal(await oneUse.withKey('pass', async (key) => key.key), 'ephemeral');
   assert.equal(unlocks, 1);
 
@@ -93,11 +194,24 @@ test('secret session enforces absolute expiry, one-use timeout and operation inv
     let resolveKey;
     let wiped = 0;
     let operations = 0;
-    const derived = new Promise((resolve) => { resolveKey = resolve; });
-    const racing = new SecretSession(async () => derived, timeout, () => time, () => { wiped++; });
-    const pending = timeout === 0
-      ? racing.withKey('pass', async () => { operations++; return 'secret'; })
-      : racing.unlock('pass');
+    const derived = new Promise((resolve) => {
+      resolveKey = resolve;
+    });
+    const racing = new SecretSession(
+      async () => derived,
+      timeout,
+      () => time,
+      () => {
+        wiped++;
+      },
+    );
+    const pending =
+      timeout === 0
+        ? racing.withKey('pass', async () => {
+            operations++;
+            return 'secret';
+          })
+        : racing.unlock('pass');
     await Promise.resolve();
     racing.lock();
     resolveKey({ key: 'late-key' });
@@ -108,8 +222,17 @@ test('secret session enforces absolute expiry, one-use timeout and operation inv
 
   let release;
   let markStarted;
-  const started = new Promise((resolve) => { markStarted = resolve; });
-  const pending = session.withKey('synthetic-passphrase', () => new Promise((resolve) => { release = resolve; markStarted(); }));
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const pending = session.withKey(
+    'synthetic-passphrase',
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+        markStarted();
+      }),
+  );
   await started;
   session.lock();
   release('late result');
@@ -126,10 +249,13 @@ test('GitHub transport pins every read to one commit and keeps credentials out o
   globalThis.fetch = async (input, init) => {
     const url = new URL(input);
     requests.push({ url, init });
-    if (url.pathname.endsWith('/git/ref/heads/main')) return new Response(JSON.stringify({ object: { type: 'commit', sha } }), { status: 200 });
+    if (url.pathname.endsWith('/git/ref/heads/main'))
+      return new Response(JSON.stringify({ object: { type: 'commit', sha } }), { status: 200 });
     if (url.pathname.endsWith('/contents/vault.json')) return new Response('{"schema":1}', { status: 200 });
-    if (url.pathname.endsWith(`/contents/catalogs/${id}.pgp`)) return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
-    if (url.pathname.endsWith(`/contents/entries/${id}.pgp`)) return new Response(new Uint8Array([4, 5]), { status: 200 });
+    if (url.pathname.endsWith(`/contents/catalogs/${id}.pgp`))
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    if (url.pathname.endsWith(`/contents/entries/${id}.pgp`))
+      return new Response(new Uint8Array([4, 5]), { status: 200 });
     return new Response('', { status: 404 });
   };
   try {
@@ -149,7 +275,9 @@ test('GitHub transport pins every read to one commit and keeps credentials out o
     assert.equal(requests[0].url.searchParams.get('ref'), null, 'ref is resolved before Contents requests');
     for (const { url } of requests.slice(1)) assert.equal(url.searchParams.get('ref'), sha);
     assert.equal(requests[1].init.headers.Accept, 'application/vnd.github.raw+json');
-  } finally { globalThis.fetch = originalFetch; }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('GitHub transport rejects unsafe paths, redirects, authorization failures and oversized streams', async () => {
@@ -158,13 +286,35 @@ test('GitHub transport rejects unsafe paths, redirects, authorization failures a
   const originalFetch = globalThis.fetch;
   try {
     assert.throws(() => reader.fetchEntry('a'.repeat(40), '../vault.json.pgp'), GitHubError);
-    globalThis.fetch = async () => { throw new TypeError('redirect blocked'); };
-    await assert.rejects(reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'), (error) => error.code === 'network');
+    globalThis.fetch = async () => {
+      throw new TypeError('redirect blocked');
+    };
+    await assert.rejects(
+      reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
+      (error) => error.code === 'network',
+    );
     globalThis.fetch = async () => new Response('', { status: 401 });
-    await assert.rejects(reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'), (error) => error.code === 'invalid-token');
-    globalThis.fetch = async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(1024 * 1024 + 256 * 1024 + 1)); controller.close(); } }), { status: 200 });
-    await assert.rejects(reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'), (error) => error.code === 'too-large');
-  } finally { globalThis.fetch = originalFetch; }
+    await assert.rejects(
+      reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
+      (error) => error.code === 'invalid-token',
+    );
+    globalThis.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(1024 * 1024 + 256 * 1024 + 1));
+            controller.close();
+          },
+        }),
+        { status: 200 },
+      );
+    await assert.rejects(
+      reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
+      (error) => error.code === 'too-large',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 async function createVaultFixture(work) {
@@ -172,55 +322,120 @@ async function createVaultFixture(work) {
   const root = resolve(new URL('../..', import.meta.url).pathname);
   const gocache = join(work, 'gocache');
   await mkdir(gocache);
-  const generated = spawnSync('go', ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', temp], { cwd: root, encoding: 'utf8', env: { ...process.env, GOCACHE: gocache } });
+  const generated = spawnSync('go', ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', temp], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, GOCACHE: gocache },
+  });
   assert.equal(generated.status, 0, generated.stderr || generated.stdout);
   const cryptoDir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.core-test-'));
   const cryptoFile = join(cryptoDir, 'crypto.mjs');
-  await build({ entryPoints: [new URL('../src/core/crypto.ts', import.meta.url).pathname], bundle: true, format: 'esm', platform: 'node', external: ['openpgp'], outfile: cryptoFile });
+  await build({
+    entryPoints: [new URL('../src/core/crypto.ts', import.meta.url).pathname],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: ['openpgp'],
+    outfile: cryptoFile,
+  });
   const crypto = await import(`${pathToFileURL(cryptoFile).href}?v=${Date.now()}`);
   const format = await load('../src/core/format.ts');
   const sample = JSON.parse(await readFile(join(temp, 'sample.json'), 'utf8'));
-  const readKey = async (name) => openpgp.readPrivateKey({ armoredKey: await readFile(join(temp, 'keys', name), 'utf8') });
-  const masterPublic = await crypto.parsePublicKey(await readFile(join(temp, 'repository', 'vault.json'), 'utf8').then((text) => JSON.parse(text).master_public_key));
-  const readerCK = await openpgp.decryptKey({ privateKey: await readKey('reader-ck.asc'), passphrase: 'passmesh-test' });
-  const readerSK = await openpgp.decryptKey({ privateKey: await readKey('reader-sk.asc'), passphrase: 'passmesh-test' });
-  const masterPrivate = await openpgp.decryptKey({ privateKey: await readKey('master-sk.asc'), passphrase: 'passmesh-test' });
+  const readKey = async (name) =>
+    openpgp.readPrivateKey({ armoredKey: await readFile(join(temp, 'keys', name), 'utf8') });
+  const masterPublic = await crypto.parsePublicKey(
+    await readFile(join(temp, 'repository', 'vault.json'), 'utf8').then((text) => JSON.parse(text).master_public_key),
+  );
+  const readerCK = await openpgp.decryptKey({
+    privateKey: await readKey('reader-ck.asc'),
+    passphrase: 'passmesh-test',
+  });
+  const readerSK = await openpgp.decryptKey({
+    privateKey: await readKey('reader-sk.asc'),
+    passphrase: 'passmesh-test',
+  });
+  const masterPrivate = await openpgp.decryptKey({
+    privateKey: await readKey('master-sk.asc'),
+    passphrase: 'passmesh-test',
+  });
   const catalogCipher = new Uint8Array(await readFile(join(temp, 'repository', 'catalogs', `${sample.reader_id}.pgp`)));
   const plainCatalog = await crypto.decryptVerified(catalogCipher, readerCK, masterPublic);
   const catalog = format.parseCatalog(plainCatalog, sample.reader_id);
   const entryDescriptor = catalog.entries.find((item) => item.path === sample.entries[0].path);
   assert.ok(entryDescriptor);
-  return { temp, cryptoDir, crypto, format, sample, masterPublic, readerCK, readerSK, masterPrivate, catalogCipher, plainCatalog, catalog, entryDescriptor };
+  return {
+    temp,
+    cryptoDir,
+    crypto,
+    format,
+    sample,
+    masterPublic,
+    readerCK,
+    readerSK,
+    masterPrivate,
+    catalogCipher,
+    plainCatalog,
+    catalog,
+    entryDescriptor,
+  };
 }
 
 async function assertMultiSignatureRejected(fixture) {
   const { crypto, readerCK, masterPublic, masterPrivate } = fixture;
-  const unrelated = await openpgp.generateKey({ type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'synthetic' }], subkeys: [{ curve: 'curve25519Legacy' }] });
+  const unrelated = await openpgp.generateKey({
+    type: 'ecc',
+    curve: 'ed25519Legacy',
+    userIDs: [{ name: 'synthetic' }],
+    subkeys: [{ curve: 'curve25519Legacy' }],
+  });
   const unrelatedPrivate = await openpgp.readPrivateKey({ armoredKey: unrelated.privateKey });
   const multiplySigned = await openpgp.encrypt({
     message: await openpgp.createMessage({ binary: new TextEncoder().encode('synthetic multi-signature payload') }),
-    encryptionKeys: readerCK.toPublic(), signingKeys: [masterPrivate, unrelatedPrivate], format: 'binary',
+    encryptionKeys: readerCK.toPublic(),
+    signingKeys: [masterPrivate, unrelatedPrivate],
+    format: 'binary',
   });
-  await assert.rejects(crypto.decryptVerified(new Uint8Array(multiplySigned), readerCK, masterPublic), /signature count/,
-    'a valid master signature plus any extra signature must be rejected');
+  await assert.rejects(
+    crypto.decryptVerified(new Uint8Array(multiplySigned), readerCK, masterPublic),
+    /signature count/,
+    'a valid master signature plus any extra signature must be rejected',
+  );
 }
 
 async function buildSyncModule(moduleName) {
   const modulePath = join(new URL('.', import.meta.url).pathname, moduleName);
-  await build({ entryPoints: [new URL('../src/background/sync.ts', import.meta.url).pathname], bundle: true, format: 'esm', platform: 'node', external: ['openpgp'], outfile: modulePath });
+  await build({
+    entryPoints: [new URL('../src/background/sync.ts', import.meta.url).pathname],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: ['openpgp'],
+    outfile: modulePath,
+  });
   const loaded = await import(`${pathToFileURL(modulePath).href}?v=${Date.now()}`);
   return { loaded, modulePath };
 }
 
 function installChromeStorageMock(storage, readState) {
-  globalThis.chrome = { storage: { local: { setAccessLevel: async () => {}, get: async (key) => {
-    if (key === 'passmesh.enrollment.v1' && readState.deferred) {
-      readState.deferred = false;
-      readState.started?.();
-      await readState.gate;
-    }
-    return { [key]: storage.get(key) };
-  }, set: async (items) => { for (const [key, value] of Object.entries(items)) storage.set(key, value); } }, session: { setAccessLevel: async () => {} } } };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        setAccessLevel: async () => {},
+        get: async (key) => {
+          if (key === 'passmesh.enrollment.v1' && readState.deferred) {
+            readState.deferred = false;
+            readState.started?.();
+            await readState.gate;
+          }
+          return { [key]: storage.get(key) };
+        },
+        set: async (items) => {
+          for (const [key, value] of Object.entries(items)) storage.set(key, value);
+        },
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
 }
 
 function installFetchMock(fixture, vaultBytes, state) {
@@ -235,10 +450,13 @@ function installFetchMock(fixture, vaultBytes, state) {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const url = new URL(input);
     let response;
-    if (url.pathname.endsWith('/git/ref/heads/main')) response = Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
+    if (url.pathname.endsWith('/git/ref/heads/main'))
+      response = Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
     else if (url.pathname.endsWith('/contents/vault.json')) response = new Response(vaultBytes);
-    else if (url.pathname.endsWith(`/contents/catalogs/${sample.reader_id}.pgp`)) response = new Response(state.currentCatalog);
-    else if (url.pathname.endsWith(`/contents/entries/${catalog.entries[0].id}.pgp`)) response = new Response(state.currentEntry);
+    else if (url.pathname.endsWith(`/contents/catalogs/${sample.reader_id}.pgp`))
+      response = new Response(state.currentCatalog);
+    else if (url.pathname.endsWith(`/contents/entries/${catalog.entries[0].id}.pgp`))
+      response = new Response(state.currentEntry);
     else response = new Response('', { status: 404 });
     state.activeFetches--;
     return response;
@@ -250,18 +468,33 @@ async function createBackgroundHarness(fixture) {
   const { sample, temp, catalogCipher, entryDescriptor } = fixture;
   const storage = new Map();
   const enrollment = {
-    state: 'pending', repository: 'synthetic/vault', token: 'synthetic-token', deviceId: sample.reader_id,
-    deviceName: 'synthetic reader', group: 'synthetic', catalogPublicKey: '',
+    state: 'pending',
+    repository: 'synthetic/vault',
+    token: 'synthetic-token',
+    deviceId: sample.reader_id,
+    deviceName: 'synthetic reader',
+    group: 'synthetic',
+    catalogPublicKey: '',
     catalogPrivateKey: fixture.readerCK.armor(),
-    secretPublicKey: '', secretPrivateKey: await readFile(join(temp, 'keys', 'reader-sk.asc'), 'utf8'),
-    requestJson: '{}', requestCode: 'synthetic', masterFingerprint: sample.master_fingerprint,
+    secretPublicKey: '',
+    secretPrivateKey: await readFile(join(temp, 'keys', 'reader-sk.asc'), 'utf8'),
+    requestJson: '{}',
+    requestCode: 'synthetic',
+    masterFingerprint: sample.master_fingerprint,
   };
   storage.set('passmesh.enrollment.v1', enrollment);
   const readState = { deferred: false, gate: null, started: null };
   installChromeStorageMock(storage, readState);
   const vaultBytes = new Uint8Array(await readFile(join(temp, 'repository', 'vault.json')));
   const initialEntry = new Uint8Array(await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`)));
-  const fetchState = { activeFetches: 0, maxFetches: 0, currentCatalog: catalogCipher, currentEntry: initialEntry, fetchGate: null, fetchStarted: null };
+  const fetchState = {
+    activeFetches: 0,
+    maxFetches: 0,
+    currentCatalog: catalogCipher,
+    currentEntry: initialEntry,
+    fetchGate: null,
+    fetchStarted: null,
+  };
   installFetchMock(fixture, vaultBytes, fetchState);
   return { background, modulePath, storage, readState, fetchState };
 }
@@ -270,23 +503,41 @@ async function assertBackgroundSyncAndReads(harness, fixture) {
   const { background, storage, fetchState } = harness;
   const { format, sample, catalog, catalogCipher, entryDescriptor, temp } = fixture;
   assert.deepEqual(await Promise.all([background.syncVault(), background.syncVault()]), [
-    { ok: true, status: 'synced' }, { ok: true, status: 'synced' },
+    { ok: true, status: 'synced' },
+    { ok: true, status: 'synced' },
   ]);
   assert.equal(fetchState.maxFetches, 2, 'only the vault and catalog reads from one sync may overlap');
   assert.equal(background.syncedCatalog().entries.length, catalog.entries.length);
-  assert.equal(JSON.stringify(storage.get('passmesh.rollback.v1')).includes(catalog.entries[0].path), false, 'catalog plaintext must not be persisted');
+  assert.equal(
+    JSON.stringify(storage.get('passmesh.rollback.v1')).includes(catalog.entries[0].path),
+    false,
+    'catalog plaintext must not be persisted',
+  );
   const opened = await background.readEntry(entryDescriptor.id, 'passmesh-test');
   assert.deepEqual(opened.fields, sample.entries[0].fields);
   for (const signer of ['entry-signed-by-ck', 'entry-signed-by-sk']) {
-    fetchState.currentEntry = new Uint8Array(await readFile(join(temp, 'rejected', signer, 'entries', `${entryDescriptor.id}.pgp`)));
+    fetchState.currentEntry = new Uint8Array(
+      await readFile(join(temp, 'rejected', signer, 'entries', `${entryDescriptor.id}.pgp`)),
+    );
     const rejectedEntry = await background.readEntry(entryDescriptor.id);
-    assert.equal(rejectedEntry, null, `${signer} ciphertext must fail the accepted catalog hash without releasing fields`);
+    assert.equal(
+      rejectedEntry,
+      null,
+      `${signer} ciphertext must fail the accepted catalog hash without releasing fields`,
+    );
   }
-  fetchState.currentEntry = new Uint8Array(await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`)));
+  fetchState.currentEntry = new Uint8Array(
+    await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`)),
+  );
   fetchState.currentCatalog = catalogCipher;
   const entryCipher = await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`));
   assert.equal(await format.sha256(entryCipher), entryDescriptor.sha256);
-  const plainEntry = await fixture.crypto.decryptVerified(entryCipher, fixture.readerSK, fixture.masterPublic, 1024 * 1024);
+  const plainEntry = await fixture.crypto.decryptVerified(
+    entryCipher,
+    fixture.readerSK,
+    fixture.masterPublic,
+    1024 * 1024,
+  );
   assert.deepEqual(format.parseEntry(plainEntry, entryDescriptor), sample.entries[0]);
 }
 
@@ -294,8 +545,12 @@ async function assertBackgroundConcurrency(harness, fixture) {
   const { background, fetchState, readState } = harness;
   const { entryDescriptor } = fixture;
   let releaseFetch;
-  fetchState.fetchGate = new Promise((resolve) => { releaseFetch = resolve; });
-  const started = new Promise((resolve) => { fetchState.fetchStarted = resolve; });
+  fetchState.fetchGate = new Promise((resolve) => {
+    releaseFetch = resolve;
+  });
+  const started = new Promise((resolve) => {
+    fetchState.fetchStarted = resolve;
+  });
   const syncing = background.syncVault();
   await started;
   assert.deepEqual(await background.unlockVault('passmesh-test'), { ok: false }, 'unlock is rejected during sync');
@@ -307,9 +562,13 @@ async function assertBackgroundConcurrency(harness, fixture) {
   const { loaded: raceBackground, modulePath: raceModule } = await buildSyncModule('.sync-race.mjs');
   try {
     let releaseEnrollmentRead;
-    readState.gate = new Promise((resolve) => { releaseEnrollmentRead = resolve; });
+    readState.gate = new Promise((resolve) => {
+      releaseEnrollmentRead = resolve;
+    });
     readState.deferred = true;
-    const enrollmentRead = new Promise((resolve) => { readState.started = resolve; });
+    const enrollmentRead = new Promise((resolve) => {
+      readState.started = resolve;
+    });
     const lateUnlock = raceBackground.unlockVault('passmesh-test');
     await enrollmentRead;
     assert.deepEqual(await raceBackground.syncVault(), { ok: true, status: 'synced' });
@@ -317,7 +576,13 @@ async function assertBackgroundConcurrency(harness, fixture) {
     readState.gate = null;
     readState.started = null;
     assert.deepEqual(await lateUnlock, { ok: false }, 'unlock started before sync cannot install a key after sync');
-    assert.deepEqual(await raceBackground.secretSessionState(), { ok: true, unlocked: false, timeoutMs: 300_000, remainingMs: 0, expiresAt: 0 });
+    assert.deepEqual(await raceBackground.secretSessionState(), {
+      ok: true,
+      unlocked: false,
+      timeoutMs: 300_000,
+      remainingMs: 0,
+      expiresAt: 0,
+    });
   } finally {
     await rm(raceModule, { force: true });
   }
@@ -327,13 +592,19 @@ async function assertBackgroundRejections(harness, fixture) {
   const { background, storage, fetchState } = harness;
   const { sample, temp, catalogCipher } = fixture;
   for (const signer of ['signed-by-ck', 'signed-by-sk']) {
-    fetchState.currentCatalog = new Uint8Array(await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)));
+    fetchState.currentCatalog = new Uint8Array(
+      await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)),
+    );
     assert.deepEqual(await background.syncVault(), { ok: false, status: 'error' }, `${signer} must be rejected`);
     assert.equal(background.syncedCatalog(), null, 'failed sync must release no catalog');
   }
   fetchState.currentCatalog = catalogCipher;
   storage.delete('passmesh.rollback.v1');
-  assert.deepEqual(await background.syncVault(), { ok: false, status: 'error' }, 'missing rollback state after prior sync must fail closed');
+  assert.deepEqual(
+    await background.syncVault(),
+    { ok: false, status: 'error' },
+    'missing rollback state after prior sync must fail closed',
+  );
 }
 
 async function exerciseBackgroundIntegration(fixture) {
@@ -350,27 +621,47 @@ async function exerciseBackgroundIntegration(fixture) {
 async function assertBrowserBundle(fixture, work) {
   const { temp, catalogCipher, plainCatalog } = fixture;
   const browserBundle = join(work, 'browser-crypto.js');
-  await build({ entryPoints: [new URL('../src/core/crypto.ts', import.meta.url).pathname], bundle: true, format: 'iife', platform: 'browser', globalName: 'PassmeshCrypto', outfile: browserBundle });
-  const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<!doctype html><meta charset="utf-8"><title>crypto fixture</title>'); });
-  await new Promise((resolveListen, rejectListen) => { server.once('error', rejectListen); server.listen(0, '127.0.0.1', resolveListen); });
+  await build({
+    entryPoints: [new URL('../src/core/crypto.ts', import.meta.url).pathname],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    globalName: 'PassmeshCrypto',
+    outfile: browserBundle,
+  });
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<!doctype html><meta charset="utf-8"><title>crypto fixture</title>');
+  });
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', resolveListen);
+  });
   let browser;
   try {
     const address = server.address();
     assert.ok(address && typeof address === 'object');
-    browser = await chromium.launch({ headless: true, executablePath: process.env.PASSMESH_CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.PASSMESH_CHROMIUM ?? '/usr/bin/chromium',
+      args: ['--no-sandbox'],
+    });
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${address.port}/`);
     await page.addScriptTag({ path: browserBundle });
-    const browserPlain = await page.evaluate(async ({ key, pub, cipher }) => {
-      const privateKey = await globalThis.PassmeshCrypto.unlockPrivateKey(key, 'passmesh-test');
-      const master = await globalThis.PassmeshCrypto.parsePublicKey(pub);
-      const data = await globalThis.PassmeshCrypto.decryptVerified(new Uint8Array(cipher), privateKey, master);
-      return btoa(String.fromCharCode(...data));
-    }, {
-      key: await readFile(join(temp, 'keys', 'reader-ck.asc'), 'utf8'),
-      pub: JSON.parse(await readFile(join(temp, 'repository', 'vault.json'), 'utf8')).master_public_key,
-      cipher: [...catalogCipher],
-    });
+    const browserPlain = await page.evaluate(
+      async ({ key, pub, cipher }) => {
+        const privateKey = await globalThis.PassmeshCrypto.unlockPrivateKey(key, 'passmesh-test');
+        const master = await globalThis.PassmeshCrypto.parsePublicKey(pub);
+        const data = await globalThis.PassmeshCrypto.decryptVerified(new Uint8Array(cipher), privateKey, master);
+        return btoa(String.fromCharCode(...data));
+      },
+      {
+        key: await readFile(join(temp, 'keys', 'reader-ck.asc'), 'utf8'),
+        pub: JSON.parse(await readFile(join(temp, 'repository', 'vault.json'), 'utf8')).master_public_key,
+        cipher: [...catalogCipher],
+      },
+    );
     assert.equal(browserPlain, Buffer.from(plainCatalog).toString('base64'));
   } finally {
     if (browser) await browser.close();
@@ -402,7 +693,14 @@ async function assertSyncRejectedCatalogs(fixture, rejected) {
     const plaintext = await crypto.decryptVerified(ciphertext, readerCK, masterPublic);
     const changedCatalog = format.parseCatalog(plaintext, sample.reader_id);
     const changedHash = await format.sha256(ciphertext);
-    assert.throws(() => format.checkRollback({ generation: catalog.generation, catalogHash }, { generation: changedCatalog.generation, catalogHash: changedHash }), `rollback fixture should reject: ${name}`);
+    assert.throws(
+      () =>
+        format.checkRollback(
+          { generation: catalog.generation, catalogHash },
+          { generation: changedCatalog.generation, catalogHash: changedHash },
+        ),
+      `rollback fixture should reject: ${name}`,
+    );
   }
 }
 
@@ -412,7 +710,11 @@ async function assertRejectedEntries(fixture, rejected) {
     const path = join(temp, 'rejected', name, 'entries', `${entryDescriptor.id}.pgp`);
     if (name === 'entry-wrong-hash') {
       const ciphertext = new Uint8Array(await readFile(path));
-      assert.notEqual(await format.sha256(ciphertext), entryDescriptor.sha256, 'wrong-hash fixture must fail the catalog hash binding');
+      assert.notEqual(
+        await format.sha256(ciphertext),
+        entryDescriptor.sha256,
+        'wrong-hash fixture must fail the catalog hash binding',
+      );
       continue;
     }
     await assert.rejects(async () => {
@@ -445,24 +747,37 @@ test('OpenPGP.js reads Go sample vault and rejects every adversarial crypto fixt
 test('Go accepts browser-generated OpenPGP v4 enrollment keys', async () => {
   const temp = await mkdtemp(join(tmpdir(), 'passmesh-browser-key-'));
   try {
-  const [ck, sk] = await Promise.all(['ck', 'sk'].map(() => openpgp.generateKey({
-    type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'passmesh' }],
-    subkeys: [{ curve: 'curve25519Legacy' }], format: 'armored',
-  })));
-  const request = {
-    schema: 1, kind: 'request', device_id: randomUUID(), name: 'browser-test',
-    ck: ck.publicKey, sk: sk.publicKey,
-  };
-  const requestPath = join(temp, 'request.json');
-  await writeFile(requestPath, JSON.stringify(request));
-  const root = resolve(new URL('../..', import.meta.url).pathname);
-  await mkdir(join(temp, 'gocache'));
-  const result = spawnSync('go', ['test', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, GOCACHE: join(temp, 'gocache'), PASSMESH_BROWSER_REQUEST_FILE: requestPath },
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+    const [ck, sk] = await Promise.all(
+      ['ck', 'sk'].map(() =>
+        openpgp.generateKey({
+          type: 'ecc',
+          curve: 'ed25519Legacy',
+          userIDs: [{ name: 'passmesh' }],
+          subkeys: [{ curve: 'curve25519Legacy' }],
+          format: 'armored',
+        }),
+      ),
+    );
+    const request = {
+      schema: 1,
+      kind: 'request',
+      device_id: randomUUID(),
+      name: 'browser-test',
+      ck: ck.publicKey,
+      sk: sk.publicKey,
+    };
+    const requestPath = join(temp, 'request.json');
+    await writeFile(requestPath, JSON.stringify(request));
+    const root = resolve(new URL('../..', import.meta.url).pathname);
+    await mkdir(join(temp, 'gocache'));
+    const result = spawnSync('go', ['test', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, GOCACHE: join(temp, 'gocache'), PASSMESH_BROWSER_REQUEST_FILE: requestPath },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
   } finally {
-  await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true });
   }
 });
 
@@ -474,18 +789,29 @@ test('broker drops in-flight authorization after a newer request or sync invalid
     runtime: {
       id: 'test-extension',
       getURL: () => 'chrome-extension://test-extension/',
-      onMessage: { addListener: (value) => { listener = value; } },
+      onMessage: {
+        addListener: (value) => {
+          listener = value;
+        },
+      },
     },
     permissions: { contains: async () => true },
     action: { openPopup: async () => undefined },
-    tabs: { sendMessage: async (...args) => { tabsMessages.push(args); return { ok: true, filled: ['username'], skipped: 0 }; } },
+    tabs: {
+      sendMessage: async (...args) => {
+        tabsMessages.push(args);
+        return { ok: true, filled: ['username'], skipped: 0 };
+      },
+    },
   };
   try {
     const broker = await load('../src/background/broker.ts');
     let resolveCount = 0;
     const starts = Array.from({ length: 2 }, () => {
       let resolve;
-      const promise = new Promise((done) => { resolve = done; });
+      const promise = new Promise((done) => {
+        resolve = done;
+      });
       return { promise, resolve };
     });
     const releases = [];
@@ -495,30 +821,46 @@ test('broker drops in-flight authorization after a newer request or sync invalid
       resolve: () => {
         const index = resolveCount++;
         starts[index].resolve();
-        return new Promise((resolve) => { releases[index] = resolve; });
+        return new Promise((resolve) => {
+          releases[index] = resolve;
+        });
       },
     };
     broker.startBroker({ provider, fields: ['username', 'password', 'totp'] });
     const pageSender = {
-      id: 'test-extension', tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
-      frameId: 0, documentId: 'doc-1', origin: 'https://example.test', documentLifecycle: 'active',
+      id: 'test-extension',
+      tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
+      frameId: 0,
+      documentId: 'doc-1',
+      origin: 'https://example.test',
+      documentLifecycle: 'active',
     };
     const popupSender = {
-      id: 'test-extension', origin: 'null',
+      id: 'test-extension',
+      origin: 'null',
       url: 'chrome-extension://test-extension/popup.html',
     };
     const send = (message, sender) => new Promise((resolve) => listener(message, sender, resolve));
-    assert.deepEqual(await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender), { accepted: true });
+    assert.deepEqual(
+      await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender),
+      { accepted: true },
+    );
     const pending = await send({ type: 'passmesh:get-pending' }, popupSender);
     const auth = send({ type: 'passmesh:authorize', requestId: pending.requestId, entryId: 'entry-one' }, popupSender);
     await starts[0].promise;
-    assert.deepEqual(await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender), { accepted: true });
+    assert.deepEqual(
+      await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender),
+      { accepted: true },
+    );
     releases[0]({ username: 'synthetic-user' });
     assert.deepEqual(await auth, { ok: false, reason: 'request-expired' });
     assert.equal(tabsMessages.length, 0);
 
     const pending2 = await send({ type: 'passmesh:get-pending' }, popupSender);
-    const auth2 = send({ type: 'passmesh:authorize', requestId: pending2.requestId, entryId: 'entry-one' }, popupSender);
+    const auth2 = send(
+      { type: 'passmesh:authorize', requestId: pending2.requestId, entryId: 'entry-one' },
+      popupSender,
+    );
     await starts[1].promise;
     broker.invalidatePendingAuthorization();
     releases[1]({ username: 'synthetic-user' });
@@ -537,7 +879,11 @@ test('broker rejects provider values outside the fields requested by the user', 
     runtime: {
       id: 'test-extension',
       getURL: () => 'chrome-extension://test-extension/',
-      onMessage: { addListener: (value) => { listener = value; } },
+      onMessage: {
+        addListener: (value) => {
+          listener = value;
+        },
+      },
     },
     permissions: { contains: async () => true },
     action: { openPopup: async () => undefined },
@@ -552,17 +898,28 @@ test('broker rejects provider values outside the fields requested by the user', 
     };
     broker.startBroker({ provider, fields: ['username', 'password', 'totp'] });
     const pageSender = {
-      id: 'test-extension', tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
-      frameId: 0, documentId: 'doc-1', origin: 'https://example.test', documentLifecycle: 'active',
+      id: 'test-extension',
+      tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
+      frameId: 0,
+      documentId: 'doc-1',
+      origin: 'https://example.test',
+      documentLifecycle: 'active',
     };
     const popupSender = {
-      id: 'test-extension', origin: 'null',
+      id: 'test-extension',
+      origin: 'null',
       url: 'chrome-extension://test-extension/popup.html',
     };
     const send = (message, sender) => new Promise((resolve) => listener(message, sender, resolve));
-    assert.deepEqual(await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender), { accepted: true });
+    assert.deepEqual(
+      await send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['username'] }, pageSender),
+      { accepted: true },
+    );
     const pending = await send({ type: 'passmesh:get-pending' }, popupSender);
-    const result = await send({ type: 'passmesh:authorize', requestId: pending.requestId, entryId: 'entry-one' }, popupSender);
+    const result = await send(
+      { type: 'passmesh:authorize', requestId: pending.requestId, entryId: 'entry-one' },
+      popupSender,
+    );
     assert.deepEqual(result, { ok: false, reason: 'entry-not-allowed' });
   } finally {
     if (savedChrome === undefined) delete globalThis.chrome;
@@ -575,10 +932,17 @@ async function createProviderFixture() {
   const { PassmeshCredentialProvider } = await load('../src/background/passmesh-provider.ts');
   const id = '123e4567-e89b-42d3-a456-426614174000';
   const otherId = '123e4567-e89b-42d3-a456-426614174001';
-  const catalog = { schema: 1, kind: 'catalog', device_id: id, generation: 1, issued_at: '2026-12-17T00:00:00Z', entries: [
-    { id, path: 'example/login', sha256: 'a'.repeat(64), fields: ['username', 'password'] },
-    { id: otherId, path: 'example/backup', sha256: 'b'.repeat(64), fields: ['password'] },
-  ] };
+  const catalog = {
+    schema: 1,
+    kind: 'catalog',
+    device_id: id,
+    generation: 1,
+    issued_at: '2026-12-17T00:00:00Z',
+    entries: [
+      { id, path: 'example/login', sha256: 'a'.repeat(64), fields: ['username', 'password'] },
+      { id: otherId, path: 'example/backup', sha256: 'b'.repeat(64), fields: ['password'] },
+    ],
+  };
   const store = new OriginMappingStore();
   await store.set('https://example.test', id, 'example/login');
   await store.set('https://example.test', otherId, 'example/backup');
@@ -588,9 +952,18 @@ async function createProviderFixture() {
     syncedCatalog: () => catalog,
     readEntry: async (entryId) => {
       reads++;
-      return entryId === id ? { schema: 1, kind: 'entry', id, path: 'example/login', fields: [
-        { name: 'username', value: 'synthetic-user' }, { name: 'password', value: 'synthetic-password' },
-      ] } : null;
+      return entryId === id
+        ? {
+            schema: 1,
+            kind: 'entry',
+            id,
+            path: 'example/login',
+            fields: [
+              { name: 'username', value: 'synthetic-user' },
+              { name: 'password', value: 'synthetic-password' },
+            ],
+          }
+        : null;
     },
   };
   const provider = new PassmeshCredentialProvider(reader, store);
@@ -601,14 +974,22 @@ async function createProviderFixture() {
 test('Passmesh provider requires an exact local origin binding and verified catalog entry', async () => {
   const savedChrome = globalThis.chrome;
   const data = new Map();
-  globalThis.chrome = { storage: { local: {
-    get: async (key) => ({ [key]: data.get(key) }),
-    set: async (record) => { for (const [key, value] of Object.entries(record)) data.set(key, value); },
-  }, session: { setAccessLevel: async () => {} } } };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: data.get(key) }),
+        set: async (record) => {
+          for (const [key, value] of Object.entries(record)) data.set(key, value);
+        },
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
   try {
     const { store, provider, reader, catalog, id, otherId, readCount } = await createProviderFixture();
     assert.deepEqual(provider.candidates('https://example.test'), [
-      { entryId: id, label: 'example/login' }, { entryId: otherId, label: 'example/backup' },
+      { entryId: id, label: 'example/login' },
+      { entryId: otherId, label: 'example/backup' },
     ]);
     assert.deepEqual(provider.candidates('https://sub.example.test'), []);
     assert.deepEqual(provider.availability('https://example.test'), { username: true, password: true, totp: false });
@@ -619,21 +1000,34 @@ test('Passmesh provider requires an exact local origin binding and verified cata
     catalog.entries[0].path = 'example/renamed';
     await provider.refresh();
     assert.deepEqual(provider.candidates('https://example.test'), [{ entryId: otherId, label: 'example/backup' }]);
-    assert.deepEqual((await store.list()).map(({ entryId }) => entryId), [otherId]);
+    assert.deepEqual(
+      (await store.list()).map(({ entryId }) => entryId),
+      [otherId],
+    );
 
     await store.set('https://example.test', id, 'example/renamed');
     await provider.refresh();
     let markReadStarted;
-    const readStarted = new Promise((resolve) => { markReadStarted = resolve; });
+    const readStarted = new Promise((resolve) => {
+      markReadStarted = resolve;
+    });
     let releaseRead;
     reader.readEntry = async () => {
       markReadStarted();
-      return new Promise((resolve) => { releaseRead = resolve; });
+      return new Promise((resolve) => {
+        releaseRead = resolve;
+      });
     };
     const pending = provider.resolve(id, 'https://example.test', ['username']);
     await readStarted;
     await store.remove('https://example.test', id);
-    releaseRead({ schema: 1, kind: 'entry', id, path: 'example/renamed', fields: [{ name: 'username', value: 'synthetic-user' }] });
+    releaseRead({
+      schema: 1,
+      kind: 'entry',
+      id,
+      path: 'example/renamed',
+      fields: [{ name: 'username', value: 'synthetic-user' }],
+    });
     assert.equal(await pending, null);
   } finally {
     if (savedChrome === undefined) delete globalThis.chrome;

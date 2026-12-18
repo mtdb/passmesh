@@ -59,7 +59,10 @@ export class SecretSession<Key> {
     return this.withTimedKey(passphrase, operation);
   }
 
-  private async withOneUseKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
+  private async withOneUseKey<Result>(
+    passphrase: string | null,
+    operation: (key: Key) => Promise<Result>,
+  ): Promise<Result> {
     if (passphrase === null) throw new SessionError('locked');
     if (passphrase.length === 0) throw new SessionError('locked');
     const epoch = ++this.epoch;
@@ -74,7 +77,10 @@ export class SecretSession<Key> {
     }
   }
 
-  private async withTimedKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
+  private async withTimedKey<Result>(
+    passphrase: string | null,
+    operation: (key: Key) => Promise<Result>,
+  ): Promise<Result> {
     if (passphrase !== null) await this.unlock(passphrase);
     if (!this.unlocked || this.key === null) {
       this.lock();
