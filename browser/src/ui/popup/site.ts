@@ -17,7 +17,7 @@ export async function renderSiteTab(
     return;
   }
   const site = element('section', 'site-card');
-  site.append(paragraph('Current site', 'eyebrow'), paragraph(origin, 'origin heading-sm'));
+  site.append(paragraph(new URL(origin).hostname, 'heading-sm'), paragraph(origin, 'hint'));
   if (catalog === null) {
     panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
     return;
@@ -52,6 +52,12 @@ function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElem
 
 function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
   const form = element('div', 'inline-form');
+  const toggle = createButton('+  Link an entry', 'link-entry');
+  const picker = element('div', 'link-picker');
+  picker.hidden = true;
+  toggle.addEventListener('click', () => {
+    picker.hidden = !picker.hidden;
+  });
   const select = element('select');
   select.setAttribute('aria-label', 'Entry to link');
   const linkedIds = new Set(linked.map((row) => row.entryId));
@@ -66,7 +72,8 @@ function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElemen
   link.addEventListener('click', () => {
     void changeLink(context, 'passmesh:set-origin-mapping', select.value, link);
   });
-  form.append(select, link);
+  picker.append(select, link);
+  form.append(toggle, picker);
   return form;
 }
 

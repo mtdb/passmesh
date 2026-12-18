@@ -11,11 +11,13 @@ export function mountLockChip(chip: HTMLButtonElement, unlockHost: HTMLElement):
     const session = await sessionState();
     chip.hidden = session === null;
     if (session === null) return;
+    const wasUnlocked = unlocked;
     unlocked = session.unlocked && session.timeoutMs !== 0;
     expiresAt = session.expiresAt;
     chip.disabled = session.timeoutMs === 0;
     chip.classList.toggle('unlocked', unlocked);
     chip.textContent = session.timeoutMs === 0 ? 'One-time unlock' : unlocked ? countdown(expiresAt) : 'Locked';
+    if (wasUnlocked && !unlocked) announceSessionChange();
   };
   chip.addEventListener('click', () => {
     void (unlocked ? lock() : unlockSession(unlockHost));

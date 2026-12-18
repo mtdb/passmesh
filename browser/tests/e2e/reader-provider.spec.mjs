@@ -122,6 +122,7 @@ test('real provider syncs, links an exact origin, unlocks inline, fills, and fai
     await expect(sitePopup.getByText(ALPHA, { exact: true })).toBeVisible();
     await sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` }).click();
     await expect(sitePopup.getByText('No entry is linked to this site yet.')).toBeVisible();
+    await sitePopup.getByRole('button', { name: 'Link an entry' }).click();
     await sitePopup.getByRole('combobox', { name: 'Entry to link' }).selectOption(entryId);
     await sitePopup.getByRole('button', { name: 'Link to this site' }).click();
     await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();

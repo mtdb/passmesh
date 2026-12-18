@@ -1,9 +1,9 @@
 // "All entries" tab: searchable entry names, and a detail view where each
 // field is revealed or copied only after an explicit request.
 
-import { type CatalogEntryView, isRecord, send, sessionState } from '../api.js';
+import { type CatalogEntryView, isRecord, send, sendOk, sessionState } from '../api.js';
 import { createButton, element, flashLabel, paragraph, statusLine } from '../dom.js';
-import { announceSessionChange, authorizeSecret } from '../unlock.js';
+import { announceSessionChange, authorizeSecret, SESSION_CHANGED, unlockSession } from '../unlock.js';
 
 const ONE_TIME_REVEAL_MS = 15_000;
 const MAX_REVEAL_MS = 15 * 60_000;
@@ -36,7 +36,15 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[]
 function entryItem(panel: HTMLElement, catalog: CatalogEntryView[], entry: CatalogEntryView): HTMLLIElement {
   const item = element('li');
   item.dataset.entryPath = entry.path.toLowerCase();
-  const open = createButton(entry.path, 'choice entry-choice');
+  const open = createButton('', 'choice entry-choice');
+  open.setAttribute('aria-label', entry.path);
+  const parts = entry.path.split('/');
+  const name = parts.pop() ?? entry.path;
+  const icon = element('span', 'entry-icon', '◇');
+  const label = element('span', 'entry-label');
+  if (parts.length) label.append(element('span', 'entry-path', `${parts.join('/')}/`));
+  label.append(element('strong', undefined, name));
+  open.append(icon, label, element('span', 'entry-chevron', '›'));
   open.addEventListener('click', () => renderEntryDetail(panel, catalog, entry));
   item.append(open);
   return item;
@@ -53,7 +61,34 @@ function renderEntryDetail(panel: HTMLElement, catalog: CatalogEntryView[], entr
   const context = { entryId: entry.id, unlockHost, status };
   for (const name of entry.fields) fields.append(fieldRow(context, name));
   if (entry.fields.length === 0) fields.append(paragraph('This entry has no fields.', 'hint'));
-  panel.replaceChildren(back, paragraph(entry.path, 'heading-sm entry-title'), fields, unlockHost, status);
+  const title = element('div', 'detail-title');
+  const name = entry.path.split('/').pop() ?? entry.path;
+  const labels = element('div');
+  labels.append(paragraph(name.charAt(0).toUpperCase() + name.slice(1), 'heading-sm'), paragraph(entry.path, 'hint'));
+  title.append(element('span', 'detail-icon', '◇'), labels);
+  const action = createButton('🔒  Unlock to view or copy', 'primary detail-unlock');
+  const refresh = async (): Promise<void> => {
+    const session = await sessionState();
+    if (!panel.contains(action)) return;
+    const unlocked = session?.unlocked === true && session.timeoutMs !== 0;
+    const oneTime = session?.timeoutMs === 0;
+    fields.classList.toggle('locked-fields', !unlocked && !oneTime);
+    action.textContent = unlocked ? '🔒  Lock now' : '🔒  Unlock to view or copy';
+    action.className = unlocked ? 'secondary detail-unlock detail-lock' : 'primary detail-unlock';
+    action.hidden = oneTime;
+    action.onclick = () => {
+      void (unlocked
+        ? sendOk({ type: 'passmesh:lock' }).then(() => announceSessionChange())
+        : unlockSession(unlockHost));
+    };
+  };
+  const onSessionChange = (): void => {
+    if (!panel.contains(action)) document.removeEventListener(SESSION_CHANGED, onSessionChange);
+    else void refresh();
+  };
+  document.addEventListener(SESSION_CHANGED, onSessionChange);
+  panel.replaceChildren(back, title, fields, action, unlockHost, status);
+  void refresh();
 }
 
 type FieldContext = { entryId: string; unlockHost: HTMLElement; status: HTMLParagraphElement };
@@ -63,6 +98,7 @@ function fieldRow(context: FieldContext, name: string): HTMLDivElement {
   const row = element('div', 'field-row');
   const value = element('input');
   value.type = 'password';
+  value.placeholder = '••••••••••';
   value.readOnly = true;
   value.disabled = true;
   value.setAttribute('aria-label', `${name} value`);
@@ -72,16 +108,33 @@ function fieldRow(context: FieldContext, name: string): HTMLDivElement {
   const copy = createButton('▢', 'secondary small field-action');
   copy.setAttribute('aria-label', `Copy ${name}`);
   copy.title = `Copy ${name}`;
-  copy.disabled = true;
   const controls = { value, reveal, copy };
   reveal.addEventListener('click', () => {
     void toggleReveal(context, name, controls);
   });
   copy.addEventListener('click', () => {
-    void navigator.clipboard.writeText(value.value).then(() => flashLabel(copy, 'Copied', 'Copy'));
+    void copyField(context, name, copy);
   });
   row.append(paragraph(name, 'field-name'), value, reveal, copy);
   return row;
+}
+
+async function copyField(context: FieldContext, name: string, copy: HTMLButtonElement): Promise<void> {
+  const grant = await authorizeSecret(context.unlockHost, 'copy this field');
+  if (grant === null) return;
+  const response = await send({
+    type: 'passmesh:read-field',
+    entryId: context.entryId,
+    fieldName: name,
+    passphrase: grant.passphrase,
+  }).catch(() => null);
+  if (!isRecord(response) || response.name !== name || typeof response.value !== 'string') {
+    context.status.textContent = 'Could not copy this field. Check the passphrase or sync again.';
+    return;
+  }
+  if (grant.passphrase !== null) announceSessionChange();
+  await navigator.clipboard.writeText(response.value);
+  flashLabel(copy, 'Copied', '▢');
 }
 
 async function toggleReveal(context: FieldContext, name: string, controls: FieldControls): Promise<void> {
@@ -153,8 +206,7 @@ function hideValue(controls: FieldControls): void {
     'aria-label',
     `Reveal ${controls.value.getAttribute('aria-label')?.replace(/ value$/, '') ?? 'field'}`,
   );
-  controls.copy.disabled = true;
-  controls.copy.textContent = 'Copy';
+  controls.copy.textContent = '▢';
 }
 
 /** Clears every revealed value under `root`, for lock, sync and timeout changes. */

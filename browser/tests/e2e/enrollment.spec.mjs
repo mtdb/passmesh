@@ -292,8 +292,11 @@ async function verifyPopupStates(context, extensionId) {
   await popup.getByRole('button', { name: 'Sync verified catalog' }).click();
   await expect(popup.getByText('Catalog verified · 1 entry')).toBeVisible();
   await popup.getByRole('tab', { name: 'All entries' }).click();
-  await expect(popup.getByRole('button', { name: '<img src=x onerror=alert(1)>' })).toBeVisible();
+  const entry = popup.getByRole('button', { name: '<img src=x onerror=alert(1)>' });
+  await expect(entry).toBeVisible();
   expect(await popup.locator('#app img').count()).toBe(0);
+  await entry.click();
+  await expect(popup.getByRole('button', { name: /Unlock to view or copy/ })).toBeVisible();
 }
 
 test('trusted enrollment creates a stable public request and pins only a manual fingerprint', async ({
