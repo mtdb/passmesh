@@ -3,15 +3,16 @@
 
 import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
-import { type EntryIcons, loadEntryIcons } from '../entry-icons.js';
-import { entryIcon, setIcon } from '../icons.js';
-import { siteIcon } from './site-icon.js';
+import { type EntryIcons, loadEntryIcons, saveEntryIcon } from '../entry-icons.js';
+import { setIcon } from '../icons.js';
+import { cachedFavicon, preferredIcon, siteIcon } from './site-icon.js';
 
 type SiteContext = {
   panel: HTMLElement;
   catalog: CatalogEntryView[];
   origin: string;
   faviconPage: string | null;
+  images: EntryIcons;
   status: HTMLParagraphElement;
 };
 
@@ -20,6 +21,7 @@ export async function renderSiteTab(
   catalog: CatalogEntryView[] | null,
   origin: string | null,
   faviconPage: string | null = null,
+  notice = '',
 ): Promise<void> {
   panel.replaceChildren();
   if (origin === null) {
@@ -39,25 +41,24 @@ export async function renderSiteTab(
     panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
     return;
   }
-  const context = { panel, catalog, origin, faviconPage, status: statusLine() };
+  const context: SiteContext = { panel, catalog, origin, faviconPage, images: {}, status: statusLine() };
+  context.status.textContent = notice;
   const linked = mappings.filter((row) => row.origin === origin);
   const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
-  let images: EntryIcons = {};
   try {
-    images = await loadEntryIcons();
+    context.images = await loadEntryIcons();
   } catch {
     context.status.textContent = 'Could not load saved entry icons.';
   }
-  if (linked.length === 1 && linked[0]) {
-    const artwork = entryIcon(linked[0].entryPath, images[linked[0].entryId]);
-    artwork.classList.add('site-icon');
-    tile.replaceWith(artwork);
-  }
-  panel.append(site, linkedHeading, linkedList(context, linked, images), linkForm(context, linked), context.status);
+  // The heading shows the single linked entry's saved icon when it has one.
+  const only = linked.length === 1 ? linked[0] : undefined;
+  const saved = only ? context.images[only.entryId] : undefined;
+  if (saved) tile.replaceWith(siteIcon(hostname, faviconPage, saved));
+  panel.append(site, linkedHeading, linkedList(context, linked), linkForm(context, linked), context.status);
   panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
 }
 
-function linkedList(context: SiteContext, linked: OriginMappingView[], images: EntryIcons): HTMLElement {
+function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
   if (linked.length === 0) return paragraph('No entry is linked to this site yet.', 'hint');
   const list = element('ul', 'rows');
   for (const row of linked) {
@@ -67,7 +68,8 @@ function linkedList(context: SiteContext, linked: OriginMappingView[], images: E
     unlink.addEventListener('click', () => {
       void changeLink(context, 'passmesh:remove-origin-mapping', row.entryId, unlink);
     });
-    item.append(entryIcon(row.entryPath, images[row.entryId]), paragraph(row.entryPath, 'grow'), unlink);
+    const artwork = preferredIcon(row.entryPath, context.images[row.entryId], context.faviconPage);
+    item.append(artwork, paragraph(row.entryPath, 'grow'), unlink);
     list.append(item);
   }
   return list;
@@ -110,9 +112,23 @@ async function changeLink(
   button.disabled = true;
   const result = (await send({ type, origin: context.origin, entryId }).catch(() => null)) as { ok?: unknown } | null;
   if (result?.ok === true) {
-    await renderSiteTab(context.panel, context.catalog, context.origin, context.faviconPage);
+    const notice = type === 'passmesh:set-origin-mapping' ? await saveSiteIcon(context, entryId) : '';
+    await renderSiteTab(context.panel, context.catalog, context.origin, context.faviconPage, notice);
     return;
   }
   button.disabled = false;
   context.status.textContent = 'Could not change the link. Sync and try again.';
+}
+
+/** Saves the site's cached favicon as a newly linked entry's icon unless it already has one. */
+async function saveSiteIcon(context: SiteContext, entryId: string): Promise<string> {
+  if (context.faviconPage === null) return '';
+  try {
+    // Re-read so a custom icon is never overwritten, even if the earlier load failed.
+    if ((await loadEntryIcons())[entryId]) return '';
+    await saveEntryIcon(entryId, await cachedFavicon(context.faviconPage));
+    return '';
+  } catch {
+    return 'Linked, but could not save the site icon.';
+  }
 }

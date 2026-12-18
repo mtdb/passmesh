@@ -136,6 +136,41 @@ test('real provider syncs, links an exact origin, unlocks inline, fills, and fai
     await sitePopup.getByRole('button', { name: 'Link to this site' }).click();
     await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();
     await expect(sitePopup.locator('.rows .entry-icon img')).toBeVisible();
+    // Without a custom icon, a single linked entry keeps the site's icon.
+    await sitePopup.evaluate(() => chrome.storage.local.remove('passmesh.entry-icons.v1'));
+    await page.bringToFront();
+    await sitePopup.reload();
+    await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();
+    await expect(sitePopup.locator('.site-card .site-icon')).toHaveText('A');
+
+    // Linking from a page with a cached favicon saves it as the entry's icon.
+    await sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` }).click();
+    await expect(sitePopup.getByText('No entry is linked to this site yet.')).toBeVisible();
+    const branded = await context.newPage();
+    await branded.goto(`${ALPHA}/branded.html`);
+    await expect
+      .poll(() =>
+        sitePopup.evaluate(
+          async (url) => (await chrome.tabs.query({ url }))[0]?.favIconUrl ?? '',
+          `${ALPHA}/branded.html`,
+        ),
+      )
+      .toBe(`${ALPHA}/branded-icon.png`);
+    await branded.bringToFront();
+    await sitePopup.reload();
+    await expect(sitePopup.locator('.site-card .site-icon img')).toBeVisible();
+    await sitePopup.getByRole('button', { name: 'Link an entry' }).click();
+    await sitePopup.getByRole('combobox', { name: 'Entry to link' }).selectOption(entryId);
+    await sitePopup.getByRole('button', { name: 'Link to this site' }).click();
+    await expect(sitePopup.getByRole('button', { name: `Unlink ${descriptor.path}` })).toBeVisible();
+    const savedIcon = await sitePopup.evaluate(
+      async (id) => (await chrome.storage.local.get('passmesh.entry-icons.v1'))['passmesh.entry-icons.v1']?.[id] ?? '',
+      entryId,
+    );
+    expect(savedIcon).toMatch(/^data:image\/png;base64,/);
+    await expect(sitePopup.locator('.rows .entry-icon img')).toHaveAttribute('src', savedIcon);
+    await expect(sitePopup.locator('.site-card .site-icon img')).toHaveAttribute('src', savedIcon);
+    await branded.close();
     await sitePopup.close();
 
     // A same host with a different port shares browser host permission but has

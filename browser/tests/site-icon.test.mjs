@@ -9,7 +9,7 @@ const result = await build({
   platform: 'node',
   write: false,
 });
-const { domainName, siteIcon } = await import(
+const { cachedFavicon, domainName, preferredIcon, siteIcon } = await import(
   `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`
 );
 
@@ -40,6 +40,9 @@ test('site artwork uses Chrome’s local favicon resource and preserves the init
         replaceChildren: (child) => {
           node.child = child;
         },
+        append: (child) => {
+          node.child = child;
+        },
       };
       elements.push(node);
       return node;
@@ -58,8 +61,60 @@ test('site artwork uses Chrome’s local favicon resource and preserves the init
     assert.equal(tile.child, image);
     const fallback = siteIcon('app.netflix.com', null);
     assert.equal(fallback.textContent, 'N');
+    const count = elements.length;
+    const saved = preferredIcon('dev/github', 'data:image/png;base64,c3ludGhldGlj', 'https://github.test/login');
+    assert.equal(elements.length, count + 2);
+    assert.equal(saved.child.src, 'data:image/png;base64,c3ludGhldGlj');
+    assert.equal(saved.textContent, undefined);
+    const row = preferredIcon('dev/github', undefined, null);
+    assert.equal(row.textContent, 'G');
+    assert.equal(elements.length, count + 3);
   } finally {
     globalThis.document = previous.document;
     globalThis.chrome = previous.chrome;
+  }
+});
+
+test('saving a site icon reads only Chrome’s local favicon cache and stores a bounded PNG', async () => {
+  const previous = { chrome: globalThis.chrome, document: globalThis.document, bitmap: globalThis.createImageBitmap };
+  const sources = [];
+  let decodeFails = false;
+  let encoded = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+  globalThis.chrome = { runtime: { getURL: (path) => `chrome-extension://synthetic${path}` } };
+  globalThis.createImageBitmap = async () => ({ width: 32, height: 32, close: () => {} });
+  globalThis.document = {
+    createElement: (tag) => {
+      if (tag === 'img')
+        return {
+          naturalWidth: 32,
+          naturalHeight: 32,
+          set src(value) {
+            sources.push(value);
+          },
+          decode: async () => {
+            if (decodeFails) throw new Error('synthetic decode failure');
+          },
+        };
+      return {
+        getContext: () => ({ drawImage: () => {} }),
+        toBlob: (callback, type) => callback(type === 'image/png' ? encoded : null),
+        toDataURL: () => 'data:image/png;base64,c3ludGhldGlj',
+      };
+    },
+  };
+  try {
+    assert.equal(await cachedFavicon('https://alpha.test/login'), 'data:image/png;base64,c3ludGhldGlj');
+    assert.equal(sources.length, 1);
+    assert.match(sources[0], /^chrome-extension:\/\/synthetic\/_favicon\//);
+    assert.equal(new URL(sources[0]).searchParams.get('pageUrl'), 'https://alpha.test/login');
+    decodeFails = true;
+    await assert.rejects(cachedFavicon('https://alpha.test/login'));
+    decodeFails = false;
+    encoded = null;
+    await assert.rejects(cachedFavicon('https://alpha.test/login'));
+  } finally {
+    globalThis.chrome = previous.chrome;
+    globalThis.document = previous.document;
+    globalThis.createImageBitmap = previous.bitmap;
   }
 });
