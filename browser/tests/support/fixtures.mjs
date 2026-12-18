@@ -104,8 +104,35 @@ export async function choose(popup, label) {
   return result.textContent();
 }
 
+/** Broker counters, exposed only by test builds. They hold message types and counts, never values. */
 export async function stats(worker) {
-  return worker.evaluate(() => globalThis.__passmeshSpike);
+  return worker.evaluate(() => globalThis.__passmeshStats);
+}
+
+/**
+ * Stops the extension's service worker, as Chrome does when it is idle. A CDP
+ * session on an extension page sees the worker; the host page has no script,
+ * so it does not wake the worker again.
+ */
+export async function stopWorker(context, extensionId) {
+  const host = await context.newPage();
+  await host.goto(`chrome-extension://${extensionId}/THIRD_PARTY_NOTICES.md`);
+  const cdp = await context.newCDPSession(host);
+  const versions = new Map();
+  const statuses = [];
+  cdp.on('ServiceWorker.workerVersionUpdated', ({ versions: updates }) => {
+    for (const version of updates) {
+      if (!version.scriptURL.endsWith('/background.js')) continue;
+      versions.set(version.versionId, version);
+      statuses.push(version.runningStatus);
+    }
+  });
+  await cdp.send('ServiceWorker.enable');
+  await expect.poll(() => [...versions.values()].some((version) => version.runningStatus === 'running')).toBe(true);
+  statuses.length = 0;
+  for (const versionId of versions.keys()) await cdp.send('ServiceWorker.stopWorker', { versionId });
+  await expect.poll(() => statuses.includes('stopped')).toBe(true);
+  await host.close();
 }
 
 export async function waitForRequest(worker, count = 1) {

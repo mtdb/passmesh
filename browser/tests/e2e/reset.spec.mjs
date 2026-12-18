@@ -1,11 +1,5 @@
 // Chromium end-to-end reset coverage: confirmation, cleanup, re-enrollment,
 // worker invalidation, and races with pending sync, enrollment and mappings.
-import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import * as openpgp from 'openpgp';
 import {
   ALPHA,
   clickIndicator,
@@ -18,11 +12,17 @@ import {
   test,
   waitForRequest,
 } from '../support/fixtures.mjs';
+import {
+  createSampleVault,
+  removeSampleVault,
+  SAMPLE_PASSPHRASE,
+  seedEnrollment,
+  sendBytes,
+  vaultApi,
+} from '../support/vault.mjs';
 
 test.use({ variant: 'reader-test' });
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const SAMPLE_PASSPHRASE = 'passmesh-test';
 const GUIDANCE =
   'This browser device is removed locally. Revoke its device in the master vault to remove future access; previously shared entries may remain readable from Git history.';
 const LOCAL_KEYS = [
@@ -33,97 +33,19 @@ const LOCAL_KEYS = [
   'passmesh.entry-icons.v1',
 ];
 
-let work;
 let vault;
 
 test.beforeAll(async () => {
-  work = await mkdtemp(join(tmpdir(), 'passmesh-reset-'));
-  const sampleDir = join(work, 'sample');
-  await mkdir(join(work, 'gocache'));
-  const generated = spawnSync(
-    'go',
-    ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', sampleDir],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...process.env, GOCACHE: join(work, 'gocache') },
-    },
-  );
-  if (generated.status !== 0) throw new Error(generated.stderr || generated.stdout || 'sample vault generation failed');
-  const info = JSON.parse(await readFile(join(sampleDir, 'sample.json'), 'utf8'));
-  const repository = join(sampleDir, 'repository');
-  const descriptor = info.entries[0];
-  const lockedReaderKey = await openpgp.readPrivateKey({
-    armoredKey: await readFile(join(sampleDir, 'keys/reader-ck.asc'), 'utf8'),
-  });
-  const catalogKey = await openpgp.decryptKey({ privateKey: lockedReaderKey, passphrase: SAMPLE_PASSPHRASE });
-  vault = {
-    info,
-    entryId: descriptor.id,
-    entryPath: descriptor.path,
-    vaultBytes: await readFile(join(repository, 'vault.json')),
-    catalogBytes: await readFile(join(repository, 'catalogs', `${info.reader_id}.pgp`)),
-    entryBytes: await readFile(join(repository, 'entries', `${descriptor.id}.pgp`)),
-    enrollment: {
-      state: 'pending',
-      repository: 'synthetic/vault',
-      token: 'synthetic-old-token',
-      deviceId: info.reader_id,
-      deviceName: 'synthetic reader',
-      group: 'work',
-      catalogPublicKey: catalogKey.toPublic().armor(),
-      catalogPrivateKey: catalogKey.armor(),
-      secretPublicKey: '',
-      secretPrivateKey: await readFile(join(sampleDir, 'keys/reader-sk.asc'), 'utf8'),
-      requestJson: '{}',
-      requestCode: 'test-only',
-      masterFingerprint: info.master_fingerprint,
-    },
-  };
+  vault = await createSampleVault();
 });
 
 test.afterAll(async () => {
-  if (work) await rm(work, { recursive: true, force: true });
+  await removeSampleVault(vault);
 });
 
 test.afterEach(({ server }) => {
   server.setApiResponder(null);
 });
-
-function sendBytes(response, data) {
-  response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(data);
-}
-
-function apiPath(request) {
-  return new URL(request.url ?? '/', 'https://api.localhost').pathname;
-}
-
-function createApiResponder(options = {}) {
-  return (request, response) => {
-    const path = apiPath(request);
-    if (path === '/repos/synthetic/vault/git/ref/heads/main') {
-      response
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ object: { type: 'commit', sha: 'a'.repeat(40) } }));
-    } else if (path === '/repos/synthetic/vault/contents/vault.json') {
-      sendBytes(response, vault.vaultBytes);
-    } else if (path === `/repos/synthetic/vault/contents/catalogs/${vault.info.reader_id}.pgp`) {
-      if (options.onCatalog) options.onCatalog(response);
-      else sendBytes(response, vault.catalogBytes);
-    } else if (path === `/repos/synthetic/vault/contents/entries/${vault.entryId}.pgp`) {
-      sendBytes(response, vault.entryBytes);
-    } else {
-      response.writeHead(404).end('not found');
-    }
-  };
-}
-
-async function seedEnrollment(popup, overrides = {}) {
-  await popup.evaluate((record) => chrome.storage.local.set({ 'passmesh.enrollment.v1': record }), {
-    ...vault.enrollment,
-    ...overrides,
-  });
-}
 
 async function prepopulateState(popup) {
   await popup.evaluate(
@@ -167,7 +89,7 @@ async function storedState(popup) {
 /** Seeds a pinned but not yet approved enrollment; setup resumes at step 5. */
 async function seedAndOpen(context, extensionId) {
   const options = await openOptions(context, extensionId);
-  await seedEnrollment(options);
+  await seedEnrollment(options, vault);
   await options.reload();
   await expect(options.getByRole('button', { name: 'Start over' })).toBeVisible();
   return options;
@@ -204,7 +126,7 @@ test('confirmation cancel keeps local state; accepted reset clears it and allows
 }) => {
   test.setTimeout(60_000);
   const popup = await openOptions(context, extensionId);
-  await seedEnrollment(popup, { syncInitialized: true });
+  await seedEnrollment(popup, vault, { syncInitialized: true });
   await prepopulateState(popup);
   await popup.reload();
   const reset = popup.getByRole('button', { name: 'Remove this browser device' });
@@ -274,7 +196,7 @@ test('reset clears worker catalog, session and pending fill grants', async ({
   worker,
 }) => {
   test.setTimeout(90_000);
-  server.setApiResponder(createApiResponder());
+  server.setApiResponder(vaultApi(vault));
   const page = await context.newPage();
   await page.goto(`${ALPHA}/login.html`);
   const options = await seedAndOpen(context, extensionId);
@@ -329,7 +251,7 @@ test('reset during a pending sync waits, blocks concurrent resets and leaves no 
     markCatalogStarted = done;
   });
   server.setApiResponder(
-    createApiResponder({
+    vaultApi(vault, {
       onCatalog: async (response) => {
         markCatalogStarted();
         await catalogGate;
@@ -400,7 +322,7 @@ test('reset rejects a stale enrollment save', async ({ context, extensionId, wor
 
 test('reset racing with mapping writes cannot leave or recreate mappings', async ({ context, extensionId, server }) => {
   test.setTimeout(90_000);
-  server.setApiResponder(createApiResponder());
+  server.setApiResponder(vaultApi(vault));
   const popup = await seedAndOpen(context, extensionId);
   expect(await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:sync' }))).toEqual({
     ok: true,

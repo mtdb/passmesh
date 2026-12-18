@@ -1,14 +1,5 @@
 import { initializeEnrollmentStorage } from './enrollment-store.js';
 
-const LOCAL_KEYS = [
-  'passmesh.enrollment.v1',
-  'passmesh.rollback.v1',
-  'passmesh.catalog-cache.v1',
-  'passmesh.secret.timeout.v1',
-  'passmesh.origin-mappings.v1',
-  'passmesh.entry-icons.v1',
-] as const;
-
 export type ResetResult =
   | { ok: true; status: 'reset'; guidance: string }
   | { ok: false; reason: 'confirmation-required' | 'reset-failed' };
@@ -28,8 +19,10 @@ export async function resetLocalEnrollment(confirmed: boolean, guard: ResetGuard
   try {
     await initializeEnrollmentStorage();
     await guard.quiesce();
-    await chrome.storage.local.remove([...LOCAL_KEYS]);
+    // Both areas hold only passmesh state, so clearing them cannot miss a key.
+    await chrome.storage.local.clear();
     await chrome.storage.session.clear();
+    await chrome.alarms.clearAll();
     return {
       ok: true,
       status: 'reset',

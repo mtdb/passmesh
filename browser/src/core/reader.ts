@@ -10,6 +10,7 @@ import {
   type Catalog,
   type CatalogEntry,
   checkRollback,
+  MAX_ENTRY_BYTES,
   parseCatalog,
   parseEntry,
   parseVault,
@@ -34,7 +35,8 @@ export class ReaderSyncError extends Error {
   }
 }
 
-export type ReaderState = {
+/** What a reader persists after a verified sync: identity and rollback state, never plaintext. */
+export type RollbackState = {
   repository: Repository;
   deviceId: string;
   masterFingerprint: string;
@@ -42,17 +44,17 @@ export type ReaderState = {
   generation: number;
   catalogHash: string;
   commit: string;
-  catalog: Catalog;
 };
+export type ReaderState = RollbackState & { catalog: Catalog };
 export interface StateStore {
-  read(): Promise<ReaderState | null>;
+  read(): Promise<RollbackState | null>;
   // Implementations must atomically replace the complete record.
-  write(state: ReaderState, encryptedCatalog: Uint8Array): Promise<void>;
-  readCatalog(): Promise<{ state: ReaderState; encryptedCatalog: Uint8Array } | null>;
+  write(state: RollbackState, encryptedCatalog: Uint8Array): Promise<void>;
+  readCatalog(): Promise<{ state: RollbackState; encryptedCatalog: Uint8Array } | null>;
 }
 
 function identityChanged(
-  previous: ReaderState,
+  previous: RollbackState,
   repository: Repository,
   deviceId: string,
   masterFingerprint: string,
@@ -83,14 +85,18 @@ async function classified<Result>(reason: ReaderSyncFailure, operation: () => Pr
 
 export class ReaderCore {
   private accepted: ReaderState | null = null;
+  private readonly pinned: string;
+
   constructor(
     private readonly github: GitHubReader,
     private readonly store: StateStore,
     private readonly deviceId: string,
-    private readonly pinnedFingerprint: string,
+    pinnedFingerprint: string,
     private readonly catalogKey: () => Promise<PrivateKey>,
     private readonly secretKey: () => Promise<PrivateKey>,
-  ) {}
+  ) {
+    this.pinned = pinnedFingerprint.toLowerCase();
+  }
 
   async sync(): Promise<Catalog> {
     const snapshot = await this.github.sync(this.deviceId);
@@ -101,7 +107,7 @@ export class ReaderCore {
     await classified('rollback', () =>
       this.checkPrevious(snapshot.repository, master.fingerprint, { generation: catalog.generation, catalogHash }),
     );
-    const next: ReaderState = {
+    const next: RollbackState = {
       repository: snapshot.repository,
       deviceId: this.deviceId,
       masterFingerprint: master.fingerprint,
@@ -109,10 +115,9 @@ export class ReaderCore {
       generation: catalog.generation,
       catalogHash,
       commit: snapshot.commit,
-      catalog,
     };
     await classified('storage', () => this.store.write(next, snapshot.catalog));
-    this.accepted = next;
+    this.accepted = { ...next, catalog };
     return catalog;
   }
 
@@ -121,13 +126,13 @@ export class ReaderCore {
     const cached = await this.store.readCatalog();
     if (!cached) return null;
     const { state, encryptedCatalog } = cached;
-    if (state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinnedFingerprint.toLowerCase())
+    if (state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinned)
       throw new ReaderSyncError('rollback');
     const hash = await sha256(encryptedCatalog);
     if (hash !== state.catalogHash) throw new ReaderSyncError('rollback');
     const master = await classified('master', async () => {
       const key = await parsePublicKey(state.masterPublicKey);
-      if ((await fingerprint(key)) !== this.pinnedFingerprint.toLowerCase()) throw new ReaderSyncError('master');
+      if (fingerprint(key) !== this.pinned) throw new ReaderSyncError('master');
       return key;
     });
     const plaintext = await this.decryptCatalog(encryptedCatalog, master);
@@ -140,8 +145,8 @@ export class ReaderCore {
   private async verifiedMaster(vaultBytes: Uint8Array): Promise<VerifiedMaster> {
     const armored = parseVault(vaultBytes).master_public_key;
     const key = await parsePublicKey(armored);
-    const actual = await fingerprint(key);
-    if (actual !== this.pinnedFingerprint.toLowerCase()) throw new ReaderSyncError('master');
+    const actual = fingerprint(key);
+    if (actual !== this.pinned) throw new ReaderSyncError('master');
     return { key, armored, fingerprint: actual };
   }
 
@@ -171,16 +176,20 @@ export class ReaderCore {
     unlockedKey?: PrivateKey,
   ): Promise<{ id: string; path: string; fields: { name: string; value: string }[] }> {
     const state = this.accepted;
-    if (!state || state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinnedFingerprint.toLowerCase())
+    if (!state || state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinned)
       throw new Error('synchronize before reading entries');
     const descriptor: CatalogEntry | undefined = state.catalog.entries.find((entry) => entry.id === entryId);
     if (!descriptor) throw new Error('entry is not in the verified catalog');
     const ciphertext = await this.github.fetchEntry(state.commit, entryId);
     if ((await sha256(ciphertext)) !== descriptor.sha256) throw new Error('entry hash mismatch');
     const master = await parsePublicKey(state.masterPublicKey);
-    if ((await fingerprint(master)) !== this.pinnedFingerprint.toLowerCase())
-      throw new Error('master fingerprint mismatch');
-    const plaintext = await decryptVerified(ciphertext, unlockedKey ?? (await this.secretKey()), master, 1024 * 1024);
+    if (fingerprint(master) !== this.pinned) throw new Error('master fingerprint mismatch');
+    const plaintext = await decryptVerified(
+      ciphertext,
+      unlockedKey ?? (await this.secretKey()),
+      master,
+      MAX_ENTRY_BYTES,
+    );
     const entry = parseEntry(plaintext, descriptor);
     return { id: entry.id, path: entry.path, fields: entry.fields };
   }

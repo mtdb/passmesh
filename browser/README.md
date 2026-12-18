@@ -42,17 +42,20 @@ Setup and settings live on the options page (`options.html`), which opens in
 a tab. Setup has five steps: repository and token, device details, secret-key
 passphrase, approval on the master, and pinning the master fingerprint. The
 request step copies a `passmesh device add` command to run on the master;
-"Check for approval" then fetches and verifies the device catalog. Catalog
-contents remain in memory and must be synchronized again after the worker
-stops.
+"Check for approval" then fetches and verifies the device catalog. The
+encrypted catalog is cached; when Chrome restarts the service worker, the
+cache is verified again before the extension answers a fill request.
 
 The toolbar popup shows a pending fill request, or the "This site" and "All
 entries" tabs. To fill a login, link an entry to the site in "This site", click
 the passmesh icon in the login field, and select the entry; a locked secret key
 is unlocked inline. The secret key locks after five minutes by default; the
-timeout is configurable in settings, including a one-use option, and the worker
-may stop sooner. Field copy and reveal are explicit; clipboard contents may
-remain available to other applications. Compatibility, security-review and
+timeout is configurable in settings, including a one-use option. A timed
+unlock is kept in `chrome.storage.session` so that it lasts through service
+worker restarts; it ends at the deadline, on lock or sync, and when the browser
+or extension restarts. Field copy and reveal are explicit. passmesh does not
+clear the clipboard: a copied value stays available to other applications until
+something else is copied. Compatibility, security-review and
 release gates are still outstanding. The repository field is retained for the
 current browser session; the token and passphrase are not retained as setup
 drafts. The setup screen links to GitHub's fine-grained token creation page.
@@ -64,8 +67,9 @@ root runs the same checks as `pnpm run check`.
 pnpm install --frozen-lockfile   # dependency install scripts are disabled
 pnpm run lint                    # Biome lint and format check
 pnpm run typecheck
-pnpm run build                   # dist/extension, dist/test and dist/harness (TEST ONLY)
+pnpm run build                   # dist/extension, plus dist/test, dist/reader-test and dist/harness (TEST ONLY)
 pnpm run audit:bundle            # import boundaries, forbidden APIs, manifest
+pnpm run test:core               # Node unit tests
 pnpm run test:e2e                # headless Chromium with the unpacked extension
 pnpm run check                   # all of the above
 pnpm run demo                    # headed demo with synthetic fixtures

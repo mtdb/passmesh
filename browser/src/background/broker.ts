@@ -9,10 +9,12 @@ import {
   type FillRequest,
   type FillResult,
   type FillValues,
+  isRequestedFillValues,
   newId,
   type PendingView,
   parseAvailabilityRequest,
   parseFillRequest,
+  parseFillResult,
 } from '../shared/messages.js';
 import { dispatchTrustedRequest, linkPendingRequest } from './broker-trusted.js';
 
@@ -29,16 +31,18 @@ type Pending = DocumentContext & {
   epoch: number;
 };
 
-// Spike diagnostics, readable only from extension contexts. They contain
-// message types and counters, never values. Removed in M1.
-export type SpikeStats = { messages: Record<string, number>; rejected: Record<string, number>; resolved: number };
+// Counters for end-to-end tests: message types and counts, never values.
+// Only test builds expose them to the worker's global scope.
+export type BrokerStats = { messages: Record<string, number>; rejected: Record<string, number>; resolved: number };
 
 export type BrokerOptions = {
   provider: CredentialProvider;
   fields: readonly Field[];
   linkPending?: (origin: string, entryId: string) => Promise<boolean>;
-  // Extra message handlers for the test-only harness build.
-  extra?: (message: unknown, sender: Sender) => Promise<unknown> | undefined;
+  /** Settles once worker state is restored after a restart; fill messages wait for it. */
+  ready?: Promise<void>;
+  /** Handles other messages, such as trusted page commands; resolves to undefined when it does not. */
+  extra?: (message: unknown, sender: Sender) => Promise<unknown>;
 };
 
 /** Narrow provider boundary shared by the fake M0 provider and the reader core. */
@@ -55,7 +59,7 @@ export type CredentialProvider = {
 };
 
 class Broker {
-  readonly stats: SpikeStats = { messages: {}, rejected: {}, resolved: 0 };
+  readonly stats: BrokerStats = { messages: {}, rejected: {}, resolved: 0 };
   private readonly extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
   // At most one outstanding request: a newer click replaces it, which also
   // invalidates any popup still showing the old one.
@@ -65,6 +69,7 @@ class Broker {
   constructor(private readonly options: BrokerOptions) {}
 
   async handle(message: unknown, sender: Sender): Promise<unknown> {
+    await this.options.ready;
     if (parseAvailabilityRequest(message) !== null) return this.availability(sender);
     const request = parseFillRequest(message, this.options.fields);
     if (request !== null) return this.requestFill(request, sender);
@@ -75,7 +80,8 @@ class Broker {
       reject: () => this.reject('untrusted-ui'),
     });
     if (trustedResult.handled) return trustedResult.value;
-    return this.options.extra?.(message, sender) ?? this.reject('unknown-message');
+    const value = await this.options.extra?.(message, sender);
+    return value === undefined ? this.reject('unknown-message') : value;
   }
 
   private reject(reason: string): null {
@@ -142,14 +148,9 @@ class Broker {
     return { accepted: true };
   }
 
+  /** Chrome's site access controls can withhold a site even with install-time host access. */
   private async hasSitePermission(origin: string): Promise<boolean> {
-    const exactSite = await chrome.permissions.contains({ origins: [sitePattern(origin)] }).catch(() => false);
-    if (exactSite) return true;
-    // Test builds statically grant only the synthetic localhost fixtures.
-    return (
-      new URL(origin).hostname.endsWith('.localhost') &&
-      chrome.permissions.contains({ origins: ['https://*.localhost/*'] }).catch(() => false)
-    );
+    return chrome.permissions.contains({ origins: [sitePattern(origin)] }).catch(() => false);
   }
 
   private live(): Pending | null {
@@ -193,8 +194,7 @@ class Broker {
     if (!(await this.grantIsValid(current.origin, epoch))) return { ok: false, reason: 'request-expired' };
     const values = await this.options.provider.resolve(entryId, current.origin, current.fields, passphrase);
     if (epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
-    if (values === null) return { ok: false, reason: 'entry-not-allowed' };
-    if (!isRequestedFillValues(values, current.fields, this.options.fields))
+    if (values === null || !isRequestedFillValues(values, current.fields, this.options.fields))
       return { ok: false, reason: 'entry-not-allowed' };
     this.stats.resolved++;
     return this.deliverFill(current, values, epoch);
@@ -216,7 +216,7 @@ class Broker {
         { frameId: current.frameId, documentId: current.documentId },
       );
       if (epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
-      return isFillResult(reply) ? reply : { ok: false, reason: 'target-unavailable' };
+      return parseFillResult(reply) ?? { ok: false, reason: 'target-unavailable' };
     } catch {
       return { ok: false, reason: 'target-unavailable' };
     }
@@ -250,7 +250,7 @@ function emptyAvailability(): Availability {
   return { username: false, password: false, totp: false };
 }
 
-export function startBroker(options: BrokerOptions): SpikeStats {
+export function startBroker(options: BrokerOptions): BrokerStats {
   const broker = new Broker(options);
   activeBroker = broker;
   // Registered synchronously at startup, as MV3 requires.
@@ -260,29 +260,6 @@ export function startBroker(options: BrokerOptions): SpikeStats {
     return true;
   });
   return broker.stats;
-}
-
-function isRequestedFillValues(values: FillValues, requested: readonly Field[], allowed: readonly Field[]): boolean {
-  if (values === null) return false;
-  if (typeof values !== 'object' || Array.isArray(values)) return false;
-  const entries = Object.entries(values);
-  if (entries.length === 0) return false;
-  const requestedSet = new Set(requested);
-  const allowedSet = new Set(allowed);
-  return entries.every(([field, value]) => isValidFillEntry(field, value, allowedSet, requestedSet));
-}
-
-function isValidFillEntry(
-  field: string,
-  value: unknown,
-  allowed: ReadonlySet<Field>,
-  requested: ReadonlySet<Field>,
-): boolean {
-  if (!allowed.has(field as Field)) return false;
-  if (!requested.has(field as Field)) return false;
-  if (typeof value !== 'string') return false;
-  if (value.length === 0) return false;
-  return new TextEncoder().encode(value).byteLength <= 1024 * 1024;
 }
 
 // The document identity Chrome attaches to a content script message.
@@ -299,10 +276,4 @@ function topOrigin(url: string | undefined): string | null {
   } catch {
     return null;
   }
-}
-
-function isFillResult(value: unknown): value is FillResult {
-  if (typeof value !== 'object' || value === null) return false;
-  const result = value as Record<string, unknown>;
-  return result.ok === true ? Array.isArray(result.filled) : typeof result.reason === 'string';
 }

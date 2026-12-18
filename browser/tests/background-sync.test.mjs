@@ -22,20 +22,38 @@ async function load(path) {
   }
 }
 
+const ENROLLMENT = {
+  state: 'pending',
+  repository: 'synthetic/vault',
+  token: 'old-token',
+  deviceId: '123e4567-e89b-42d3-a456-426614174000',
+  deviceName: 'browser',
+  group: 'work',
+  catalogPublicKey: 'ck-public',
+  catalogPrivateKey: 'ck-private',
+  secretPublicKey: 'sk-public',
+  secretPrivateKey: 'sk-private',
+  requestJson: '{}',
+  requestCode: 'code',
+  masterFingerprint: 'a'.repeat(40),
+};
+
 test('rollback storage persists metadata only and rejects a missing record after sync', async () => {
   const values = new Map();
   globalThis.chrome = {
     storage: {
       local: {
+        setAccessLevel: async () => {},
         get: async (key) => ({ [key]: values.get(key) }),
         set: async (record) => {
           for (const [key, value] of Object.entries(record)) values.set(key, value);
         },
       },
+      session: { setAccessLevel: async () => {} },
     },
   };
-  values.set('passmesh.enrollment.v1', { state: 'pending', syncInitialized: false });
-  const { RollbackStore } = await load('../src/background/sync.ts');
+  values.set('passmesh.enrollment.v1', { ...ENROLLMENT, syncInitialized: false });
+  const { RollbackStore } = await load('../src/background/rollback-store.ts');
   const store = new RollbackStore(
     { owner: 'synthetic', name: 'vault' },
     '123e4567-e89b-42d3-a456-426614174000',
@@ -76,22 +94,7 @@ test('rollback storage persists metadata only and rejects a missing record after
 });
 
 test('replacement GitHub token preserves enrollment keys, pin and rollback metadata', async () => {
-  const record = {
-    state: 'pending',
-    repository: 'synthetic/vault',
-    token: 'old-token',
-    deviceId: 'id',
-    deviceName: 'browser',
-    group: 'work',
-    catalogPublicKey: 'ck-public',
-    catalogPrivateKey: 'ck-private',
-    secretPublicKey: 'sk-public',
-    secretPrivateKey: 'sk-private',
-    requestJson: '{}',
-    requestCode: 'code',
-    masterFingerprint: 'a'.repeat(40),
-  };
-  let stored = record;
+  let stored = ENROLLMENT;
   globalThis.chrome = {
     storage: {
       local: {

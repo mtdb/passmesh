@@ -24,7 +24,7 @@ capabilities.
 | B02 dynamic modal and controlled input | Automated modal and controlled-input scenarios. |
 | B03 username-first, password-second and OTP | Automated two-step and OTP scenarios; standalone OTP is not offered by upstream. |
 | B04 form-less login, Shadow DOM and same-origin iframe | Open Shadow DOM and same-origin iframe pass. Form-less login and closed Shadow DOM have no compatibility claim or test. |
-| B05 unmapped/deceptive origin, port/subdomain, HTTP and cross-origin frame | Unmapped host, different port, cross-origin frame and non-HTTPS mapping input rejection are tested. A dedicated deceptive suffix/subdomain fill attempt is not present. |
+| B05 unmapped/deceptive origin, port/subdomain, HTTP and cross-origin frame | Unmapped host, different port, cross-origin frame and non-HTTPS mapping input rejection are tested. Forms whose `action`, a submit control's `formaction` or a `<base>` URL would send the login to another origin or over HTTP are refused, including when page markup clobbers `form.action` or `baseURI` (`action-security.spec.mjs`). A dedicated deceptive suffix/subdomain fill attempt is not present. |
 | B06 hidden/disabled/decoy and changed target | Eight visual decoy cases, disabled and readonly targets, and a disconnected target are tested. |
 | B07 navigation/frame removal race | Navigation before selection and target replacement are tested. Frame removal during a pending request is not separately covered. |
 | B08 replay, forgery, arbitrary entry/origin | Replayed authorization, forged sender/request and another-origin entry rejection are covered by the login/security specs. |
@@ -32,6 +32,12 @@ capabilities.
 | B10 focus/load and submit behavior | No fill is triggered by normal page load; production typing/submission emits no Passmesh messages, and successful fills do not submit. |
 | B11 signup/change-password capture | Signup/new-password classification and no production runtime messages on typing/submission are tested. |
 | B12 package/network audit | Bundle audit and fixture-only request audit are part of the browser check; verify the latest command result below before treating these as current passes. |
+
+Service worker restarts are covered in `worker-state.spec.mjs`: after Chrome
+stops the worker, fills still work from the verified cache and a timed unlock is
+kept; locking removes the stored unlock; a catalog restore racing a reset leaves
+no reader state; concurrent enrollments create one device; and a replaced
+passphrase prompt does not leave its action stuck.
 
 Unsupported or unverified behavior remains a compatibility limitation only where
 the plan permits it. Any authorization bypass, secret leakage, invalid

@@ -1,17 +1,19 @@
 // Settings for an approved device: vault status and sync, secret key timeout,
 // linked sites, token replacement and device removal.
 
+import { SESSION_TIMEOUTS_MS, type SessionTimeout } from '../../shared/messages.js';
 import { type EnrollmentView, loadCatalog, sendOk, sessionState, syncCatalog } from '../api.js';
 import { createButton, element, labeledInput, labeledSelect, paragraph, statusLine } from '../dom.js';
 import { bindRemoval } from './remove.js';
 import { sitesSection } from './sites.js';
 
-const TIMEOUTS = [
-  ['0', 'Every use (one-time)'],
-  ['60000', '1 minute'],
-  ['300000', '5 minutes'],
-  ['900000', '15 minutes'],
-] as const;
+const TIMEOUT_LABELS: Record<SessionTimeout, string> = {
+  0: 'Every use (one-time)',
+  60000: '1 minute',
+  300000: '5 minutes',
+  900000: '15 minutes',
+};
+const TIMEOUTS = SESSION_TIMEOUTS_MS.map((ms) => [String(ms), TIMEOUT_LABELS[ms]] as const);
 
 type Page = { app: HTMLElement; state: EnrollmentView; onReset: (guidance: string) => void };
 

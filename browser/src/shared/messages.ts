@@ -1,6 +1,8 @@
 // Runtime message contracts. Every message is validated on receipt: content
 // scripts run next to a hostile page, so their payloads are untrusted.
 
+import { hasExactKeys, isRecord, isUuid } from './guards.js';
+
 export const LOGIN_FIELDS = ['username', 'password', 'totp'] as const;
 export type LoginField = (typeof LOGIN_FIELDS)[number];
 
@@ -48,17 +50,32 @@ export type PendingView = {
   popupOpened: boolean;
 };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ENTRY_ID = /^[a-z0-9-]{1,64}$/;
-const MAX_VALUE_BYTES = 4096;
+const MAX_PASSPHRASE = 4096;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+/** The largest value one fill may insert into a page field. */
+export const MAX_FILL_VALUE_BYTES = 4096;
+
+/** Secret key session lengths in milliseconds; 0 asks for the passphrase on every use. */
+export const SESSION_TIMEOUTS_MS = [0, 60_000, 300_000, 900_000] as const;
+export type SessionTimeout = (typeof SESSION_TIMEOUTS_MS)[number];
+export const DEFAULT_SESSION_TIMEOUT_MS: SessionTimeout = 300_000;
+
+export function isSessionTimeout(value: unknown): value is SessionTimeout {
+  return (SESSION_TIMEOUTS_MS as readonly unknown[]).includes(value);
 }
 
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const own = Object.keys(value);
-  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+/** A secret key passphrase as accepted in a message. */
+export function isPassphrase(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_PASSPHRASE;
+}
+
+/** Entry icons are stored as small PNG data URLs, never as SVG or remote URLs. */
+export const MAX_ICON_DATA_URL = 64 * 1024;
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+
+export function isIconDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_ICON_DATA_URL && PNG_DATA_URL.test(value);
 }
 
 function isFieldList(value: unknown, allowed: readonly Field[]): value is Field[] {
@@ -69,6 +86,10 @@ function isFieldList(value: unknown, allowed: readonly Field[]): value is Field[
     new Set(value).size === value.length &&
     value.every((field) => typeof field === 'string' && (allowed as readonly string[]).includes(field))
   );
+}
+
+function isEntryId(value: unknown): value is string {
+  return typeof value === 'string' && ENTRY_ID.test(value);
 }
 
 export function newId(): string {
@@ -84,7 +105,7 @@ export function parseAvailabilityRequest(message: unknown): AvailabilityRequest 
 export function parseFillRequest(message: unknown, allowed: readonly Field[]): FillRequest | null {
   if (!isRecord(message) || !hasExactKeys(message, ['type', 'targetId', 'fields'])) return null;
   const { type, targetId, fields } = message;
-  if (type !== 'passmesh:request-fill' || typeof targetId !== 'string' || !UUID.test(targetId)) return null;
+  if (type !== 'passmesh:request-fill' || !isUuid(targetId)) return null;
   if (!isFieldList(fields, allowed)) return null;
   return { type, targetId, fields };
 }
@@ -97,73 +118,62 @@ export function parsePendingQuery(message: unknown): PendingQuery | null {
 
 export function parseLinkPending(message: unknown): LinkPending | null {
   if (!isRecord(message) || !hasExactKeys(message, ['type', 'requestId', 'entryId'])) return null;
-  if (message.type !== 'passmesh:link-pending' || !isUuidString(message.requestId) || !isEntryId(message.entryId))
+  if (message.type !== 'passmesh:link-pending' || !isUuid(message.requestId) || !isEntryId(message.entryId))
     return null;
   return { type: 'passmesh:link-pending', requestId: message.requestId, entryId: message.entryId };
 }
 
-function hasAuthorizeKeys(message: Record<string, unknown>): boolean {
-  if (hasExactKeys(message, ['type', 'requestId', 'entryId'])) return true;
-  return hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']);
-}
-
-function isUuidString(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  return UUID.test(value);
-}
-
-function isEntryId(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  return ENTRY_ID.test(value);
-}
-
-function validPassphrase(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  if (value.length === 0) return false;
-  return value.length <= 4096;
-}
-
-function parseAuthorizePassphrase(message: Record<string, unknown>): string | null | undefined {
-  if (!Object.hasOwn(message, 'passphrase')) return undefined;
-  const value = message.passphrase;
-  if (!validPassphrase(value)) return null;
-  return value;
-}
-
 export function parseAuthorize(message: unknown): Authorize | null {
-  if (!isRecord(message)) return null;
-  if (!hasAuthorizeKeys(message)) return null;
-  if (message.type !== 'passmesh:authorize') return null;
-  const requestId = message.requestId;
-  if (!isUuidString(requestId)) return null;
-  const entryId = message.entryId;
-  if (!isEntryId(entryId)) return null;
-  const passphrase = parseAuthorizePassphrase(message);
-  if (passphrase === null) return null;
-  const authorize: Authorize = { type: 'passmesh:authorize', requestId, entryId };
-  if (passphrase !== undefined) authorize.passphrase = passphrase;
-  return authorize;
+  if (!isRecord(message) || message.type !== 'passmesh:authorize') return null;
+  const withPassphrase = hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']);
+  if (!withPassphrase && !hasExactKeys(message, ['type', 'requestId', 'entryId'])) return null;
+  const { requestId, entryId, passphrase } = message;
+  if (!isUuid(requestId) || !isEntryId(entryId)) return null;
+  if (!withPassphrase) return { type: 'passmesh:authorize', requestId, entryId };
+  return isPassphrase(passphrase) ? { type: 'passmesh:authorize', requestId, entryId, passphrase } : null;
 }
 
 export function parseFillCommand(message: unknown, allowed: readonly Field[]): FillCommand | null {
   if (!isRecord(message) || !hasExactKeys(message, ['type', 'targetId', 'values'])) return null;
   const { type, targetId, values } = message;
-  if (type !== 'passmesh:fill' || typeof targetId !== 'string' || !UUID.test(targetId)) return null;
-  const parsed = parseFillValues(values, allowed);
-  return parsed === null ? null : { type, targetId, values: parsed };
-}
-
-function parseFillValues(values: unknown, allowed: readonly Field[]): FillValues | null {
-  if (!isRecord(values)) return null;
-  const entries = Object.entries(values);
-  const valid =
-    entries.length > 0 &&
-    entries.every(([field, value]) => (allowed as readonly string[]).includes(field) && isFillValue(value));
-  return valid ? (Object.fromEntries(entries) as FillValues) : null;
+  if (type !== 'passmesh:fill' || !isUuid(targetId)) return null;
+  if (!isRecord(values) || !isRequestedFillValues(values, allowed, allowed)) return null;
+  return { type, targetId, values: { ...values } as FillValues };
 }
 
 function isFillValue(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && new TextEncoder().encode(value).length <= MAX_VALUE_BYTES;
+  return (
+    typeof value === 'string' && value.length > 0 && new TextEncoder().encode(value).length <= MAX_FILL_VALUE_BYTES
+  );
+}
+
+/**
+ * Non-empty values of at most MAX_FILL_VALUE_BYTES, each for a field that is
+ * both allowed and requested. The worker and the content script apply the
+ * same rule, so a value the worker releases is never refused by the page.
+ */
+export function isRequestedFillValues(
+  values: Record<string, unknown>,
+  requested: readonly Field[],
+  allowed: readonly Field[],
+): boolean {
+  const entries = Object.entries(values);
+  return (
+    entries.length > 0 &&
+    entries.every(
+      ([field, value]) =>
+        (allowed as readonly string[]).includes(field) &&
+        (requested as readonly string[]).includes(field) &&
+        isFillValue(value),
+    )
+  );
+}
+
+export function parseFillResult(value: unknown): FillResult | null {
+  if (!isRecord(value)) return null;
+  if (value.ok === true)
+    return Array.isArray(value.filled) && typeof value.skipped === 'number' ? (value as FillResult) : null;
+  return value.ok === false && typeof value.reason === 'string' ? (value as FillResult) : null;
 }
 
 export function isAvailability(value: unknown): value is Availability {

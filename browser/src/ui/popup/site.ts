@@ -1,7 +1,7 @@
 // "This site" tab: the entries linked to the active tab's exact HTTPS origin.
 // A link is required before the site can request a fill.
 
-import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
+import { type CatalogEntryView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { type EntryIcons, loadEntryIcons, saveEntryIcon } from '../entry-icons.js';
 import { setIcon } from '../icons.js';
@@ -110,8 +110,7 @@ async function changeLink(
   button: HTMLButtonElement,
 ): Promise<void> {
   button.disabled = true;
-  const result = (await send({ type, origin: context.origin, entryId }).catch(() => null)) as { ok?: unknown } | null;
-  if (result?.ok === true) {
+  if (await sendOk({ type, origin: context.origin, entryId })) {
     const notice = type === 'passmesh:set-origin-mapping' ? await saveSiteIcon(context, entryId) : '';
     await renderSiteTab(context.panel, context.catalog, context.origin, context.faviconPage, notice);
     return;

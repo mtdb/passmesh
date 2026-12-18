@@ -53,7 +53,12 @@ type Prompt = PromptOptions & {
   resolve: (secret: string | null) => void;
 };
 
+/** The open prompt of each host. A new prompt cancels the one it replaces, so no caller waits forever. */
+const openPrompts = new WeakMap<HTMLElement, Prompt>();
+
 function promptPassphrase(options: PromptOptions): Promise<string | null> {
+  const previous = openPrompts.get(options.host);
+  if (previous !== undefined) finish(previous, null);
   return new Promise((resolve) => {
     const form = element('form', 'unlock-panel');
     form.append(paragraph(options.intro, 'hint'));
@@ -69,6 +74,7 @@ function promptPassphrase(options: PromptOptions): Promise<string | null> {
     options.host.hidden = false;
     input.focus();
     const prompt: Prompt = { ...options, input, status, submit, resolve };
+    openPrompts.set(options.host, prompt);
     cancel.addEventListener('click', () => finish(prompt, null));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -98,7 +104,10 @@ async function submitPassphrase(prompt: Prompt): Promise<void> {
 
 function finish(prompt: Prompt, secret: string | null): void {
   prompt.input.value = '';
-  prompt.host.replaceChildren();
-  prompt.host.hidden = true;
+  if (openPrompts.get(prompt.host) === prompt) {
+    openPrompts.delete(prompt.host);
+    prompt.host.replaceChildren();
+    prompt.host.hidden = true;
+  }
   prompt.resolve(secret);
 }

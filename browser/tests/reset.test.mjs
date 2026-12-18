@@ -20,13 +20,14 @@ test('local reset requires confirmation and quiesces before removing enrollment 
     storage: {
       local: {
         setAccessLevel: async (value) => calls.push(['local-access', value]),
-        remove: async (keys) => calls.push(['remove', keys]),
+        clear: async () => calls.push(['local-clear']),
       },
       session: {
         setAccessLevel: async (value) => calls.push(['session-access', value]),
         clear: async () => calls.push(['session-clear']),
       },
     },
+    alarms: { clearAll: async () => calls.push(['alarms-clear']) },
   };
   try {
     const { resetLocalEnrollment } = await load('../src/background/reset.ts');
@@ -45,16 +46,9 @@ test('local reset requires confirmation and quiesces before removing enrollment 
     assert.equal(result.ok, true);
     assert.equal(quiesced, true);
     assert.match(result.guidance, /Revoke its device in the master vault/);
-    assert.ok(calls.findIndex(([name]) => name === 'quiesce') < calls.findIndex(([name]) => name === 'remove'));
-    assert.deepEqual(calls.find(([name]) => name === 'remove')[1], [
-      'passmesh.enrollment.v1',
-      'passmesh.rollback.v1',
-      'passmesh.catalog-cache.v1',
-      'passmesh.secret.timeout.v1',
-      'passmesh.origin-mappings.v1',
-      'passmesh.entry-icons.v1',
-    ]);
+    assert.ok(calls.findIndex(([name]) => name === 'quiesce') < calls.findIndex(([name]) => name === 'local-clear'));
     assert.ok(calls.some(([name]) => name === 'session-clear'));
+    assert.ok(calls.some(([name]) => name === 'alarms-clear'));
   } finally {
     if (savedChrome === undefined) delete globalThis.chrome;
     else globalThis.chrome = savedChrome;
@@ -67,7 +61,7 @@ test('reset failure reports no success and leaves operations quiesced', async ()
     storage: {
       local: {
         setAccessLevel: async () => {},
-        remove: async () => {
+        clear: async () => {
           throw new Error('synthetic storage failure');
         },
       },

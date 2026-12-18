@@ -1,10 +1,23 @@
 // Typed calls from trusted extension pages to the background worker. Every
 // response is parsed defensively; anything unexpected is treated as failure.
 
+import { isRecord, isUuid } from '../shared/guards.js';
+import {
+  CARD_FIELDS,
+  type Candidate,
+  type Field,
+  type FillResult,
+  LOGIN_FIELDS,
+  type PendingView,
+  parseFillResult,
+} from '../shared/messages.js';
 import { exactHttpsOrigin } from './dom.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export { isRecord };
+
 const MAX_ROWS = 10_000;
+// Card fields appear only in the test-only harness build.
+const FIELDS: readonly unknown[] = [...LOGIN_FIELDS, ...CARD_FIELDS];
 
 export type CatalogEntryView = { id: string; path: string; fields: string[] };
 export type OriginMappingView = { origin: string; entryId: string; entryPath: string };
@@ -21,10 +34,6 @@ export type EnrollmentView = {
 export type SessionView = { unlocked: boolean; timeoutMs: number; expiresAt: number };
 export type SyncOutcome = { ok: true } | { ok: false; message: string };
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export async function send(message: Record<string, unknown>): Promise<unknown> {
   return chrome.runtime.sendMessage(message);
 }
@@ -36,6 +45,44 @@ export async function sendOk(message: Record<string, unknown>): Promise<boolean>
   } catch {
     return false;
   }
+}
+
+/** The pending fill request, if the worker has one for the popup. */
+export async function pendingFill(): Promise<PendingView | null> {
+  try {
+    return parsePendingView(await send({ type: 'passmesh:get-pending' }));
+  } catch {
+    return null;
+  }
+}
+
+/** Authorizes the pending fill with one entry; any unexpected reply counts as an expired request. */
+export async function authorizeFill(
+  requestId: string,
+  entryId: string,
+  passphrase: string | null,
+): Promise<FillResult> {
+  const message = { type: 'passmesh:authorize', requestId, entryId, ...(passphrase === null ? {} : { passphrase }) };
+  const result = await send(message).catch(() => null);
+  return parseFillResult(result) ?? { ok: false, reason: 'request-expired' };
+}
+
+function parseCandidates(value: unknown): Candidate[] | null {
+  if (!Array.isArray(value) || value.length > MAX_ROWS) return null;
+  const valid = value.every(
+    (item) => isRecord(item) && typeof item.entryId === 'string' && typeof item.label === 'string',
+  );
+  return valid ? value.map(({ entryId, label }) => ({ entryId, label })) : null;
+}
+
+export function parsePendingView(value: unknown): PendingView | null {
+  if (!isRecord(value) || !isUuid(value.requestId) || typeof value.origin !== 'string') return null;
+  const { requestId, origin, inFrame, fields, popupOpened } = value;
+  const candidates = parseCandidates(value.candidates);
+  const entries = parseCandidates(value.entries);
+  if (typeof inFrame !== 'boolean' || typeof popupOpened !== 'boolean' || !candidates || !entries) return null;
+  if (!Array.isArray(fields) || !fields.every((field) => FIELDS.includes(field))) return null;
+  return { requestId, origin, inFrame, fields: fields as Field[], candidates, entries, popupOpened };
 }
 
 export async function enrollmentState(): Promise<EnrollmentView | null> {
@@ -136,7 +183,7 @@ export function parseCatalogView(value: unknown): CatalogEntryView[] | null {
 function parseCatalogEntry(candidate: unknown): CatalogEntryView | null {
   if (!isRecord(candidate)) return null;
   const { id, path } = candidate;
-  if (typeof id !== 'string' || !UUID.test(id)) return null;
+  if (!isUuid(id)) return null;
   if (typeof path !== 'string' || path.length === 0 || path.length > 1024) return null;
   const fields = parseFields(candidate.fields);
   return fields === null ? null : { id, path, fields };

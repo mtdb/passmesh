@@ -1,7 +1,8 @@
 import { validPath } from '../core/format.js';
+import { hasExactKeys, hasStringFields, isRecord, isUuid } from '../shared/guards.js';
+import { LOCAL_KEYS } from '../shared/storage-keys.js';
 
-const STORAGE_KEY = 'passmesh.origin-mappings.v1';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const STORAGE_KEY = LOCAL_KEYS.originMappings;
 
 export type OriginMapping = { origin: string; entryId: string; entryPath: string };
 
@@ -20,7 +21,7 @@ export class OriginMappingStore {
   async list(): Promise<OriginMapping[]> {
     const raw = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
     if (raw === undefined) return [];
-    if (!Array.isArray(raw)) throw new Error('origin mappings are invalid');
+    if (!Array.isArray(raw)) invalidMappings();
     const result = raw.map(parseMapping);
     const keys = result.map(({ origin, entryId }) => `${origin}\n${entryId}`);
     if (new Set(keys).size !== keys.length) throw new Error('origin mappings are duplicated');
@@ -31,30 +32,28 @@ export class OriginMappingStore {
     const mapping = parseMapping({ origin, entryId, entryPath });
     await this.mutate(async (current) => {
       const next = current.filter((item) => item.origin !== mapping.origin || item.entryId !== mapping.entryId);
-      next.push(mapping);
-      return next;
+      return [...next, mapping];
     });
   }
 
   async remove(origin: string, entryId: string): Promise<void> {
     const canonical = canonicalHttpsOrigin(origin);
-    if (!UUID.test(entryId)) throw new Error('invalid origin mapping');
+    if (!isUuid(entryId)) invalidMapping();
     await this.mutate(async (current) =>
       current.filter((item) => item.origin !== canonical || item.entryId !== entryId),
     );
   }
 
+  /** Drops links whose entry left the catalog or changed path; returns the links that remain. */
   async removeStale(catalogEntries: ReadonlyArray<{ id: string; path: string }>): Promise<OriginMapping[]> {
     const currentEntries = new Map(catalogEntries.map(({ id, path }) => [id, path]));
-    let remaining: OriginMapping[] = [];
-    await this.mutate(async (current) => {
-      remaining = current.filter((mapping) => currentEntries.get(mapping.entryId) === mapping.entryPath);
-      return remaining;
-    });
-    return remaining;
+    return this.mutate(async (current) =>
+      current.filter((mapping) => currentEntries.get(mapping.entryId) === mapping.entryPath),
+    );
   }
 
-  private async mutate(update: (current: OriginMapping[]) => Promise<OriginMapping[]>): Promise<void> {
+  /** Applies `update` to the stored list, one mutation at a time, writing only when it changed. */
+  private async mutate(update: (current: OriginMapping[]) => Promise<OriginMapping[]>): Promise<OriginMapping[]> {
     let release!: () => void;
     const previous = this.serial;
     this.serial = new Promise<void>((resolve) => {
@@ -62,8 +61,10 @@ export class OriginMappingStore {
     });
     await previous;
     try {
-      const next = await update(await this.list());
-      await chrome.storage.local.set({ [STORAGE_KEY]: next });
+      const current = await this.list();
+      const next = await update(current);
+      if (JSON.stringify(next) !== JSON.stringify(current)) await chrome.storage.local.set({ [STORAGE_KEY]: next });
+      return next;
     } finally {
       release();
     }
@@ -91,24 +92,18 @@ export function canonicalHttpsOrigin(value: string): string {
   return url.origin;
 }
 
-function hasStringKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
-  return keys.every((key) => typeof record[key] === 'string');
-}
-
-type MappingRecord = { origin: string; entryId: string; entryPath: string };
-
-function isMappingRecord(value: unknown): value is MappingRecord {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 3) return false;
-  return hasStringKeys(record, ['origin', 'entryId', 'entryPath']);
+function isMappingRecord(value: unknown): value is OriginMapping {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ['origin', 'entryId', 'entryPath']) &&
+    hasStringFields(value, ['origin', 'entryId', 'entryPath'])
+  );
 }
 
 function parseMapping(value: unknown): OriginMapping {
   if (!isMappingRecord(value)) return invalidMappings();
   const origin = canonicalHttpsOrigin(value.origin);
   const { entryId, entryPath } = value;
-  if (!UUID.test(entryId)) invalidMappings();
-  if (!validPath(entryPath)) invalidMappings();
+  if (!isUuid(entryId) || !validPath(entryPath)) invalidMappings();
   return { origin, entryId, entryPath };
 }

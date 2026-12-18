@@ -1,10 +1,11 @@
+import { isUuid } from '../shared/guards.js';
 import { parseStrictJson } from './strict-json.js';
 
 export const MAX_VAULT_BYTES = 64 * 1024;
 export const MAX_CATALOG_BYTES = 10 * 1024 * 1024;
 export const MAX_ENTRY_BYTES = 1024 * 1024;
+/** Allowance for OpenPGP packet overhead when bounding an encrypted file. */
 export const CIPHER_OVERHEAD = 256 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HASH = /^[0-9a-f]{64}$/;
 // Match the RFC 3339 timestamps accepted by Go's time.Time JSON decoder.
 // Date.parse alone is deliberately permissive (for example, it accepts a year
@@ -32,7 +33,8 @@ function validIssuedAt(value: string): boolean {
   return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(value));
 }
 
-function boundedName(v: unknown): v is string {
+/** A field, device or group name: NFC, 1-128 bytes, no control characters. */
+export function validName(v: unknown): v is string {
   if (!text(v)) return false;
   const size = byteLength(v);
   if (size === 0) return false;
@@ -83,14 +85,11 @@ export function parseVault(data: Uint8Array): VaultInfo {
 }
 
 function validCatalogIdentity(o: Obj, deviceId: string): boolean {
-  if (o.device_id !== deviceId) return false;
-  return UUID.test(deviceId);
+  return o.device_id === deviceId && isUuid(deviceId);
 }
 
 function validGeneration(value: unknown): boolean {
-  if (!Number.isSafeInteger(value)) return false;
-  const generation = value as number;
-  return generation >= 1 && generation <= Number.MAX_SAFE_INTEGER;
+  return Number.isSafeInteger(value) && (value as number) >= 1;
 }
 
 function validCatalogMeta(o: Obj): boolean {
@@ -105,12 +104,11 @@ function validCatalogFields(fields: unknown): fields is string[] {
   if (!Array.isArray(fields)) return false;
   if (fields.length < 1) return false;
   if (fields.length > 256) return false;
-  return fields.every(boundedName);
+  return fields.every(validName);
 }
 
 function validEntryDescriptor(e: Obj): boolean {
-  if (!text(e.id)) return false;
-  if (!UUID.test(e.id)) return false;
+  if (!isUuid(e.id)) return false;
   if (!validPath(e.path)) return false;
   if (!text(e.sha256)) return false;
   if (!HASH.test(e.sha256)) return false;
@@ -166,7 +164,7 @@ function hasExpectedFieldCount(fields: unknown, count: number): fields is unknow
 function parseEntryField(field: unknown): { name: string; value: string } {
   if (!object(field)) fail();
   const f = field as Obj;
-  if (!boundedName(f.name)) fail();
+  if (!validName(f.name)) fail();
   if (!text(f.value)) fail();
   return { name: f.name as string, value: f.value as string };
 }

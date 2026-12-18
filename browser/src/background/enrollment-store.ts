@@ -1,3 +1,6 @@
+import { hasStringFields, isRecord } from '../shared/guards.js';
+import { LOCAL_KEYS } from '../shared/storage-keys.js';
+
 export type PendingEnrollment = {
   state: 'pending';
   repository: string;
@@ -16,7 +19,10 @@ export type PendingEnrollment = {
   syncInitialized?: boolean;
 };
 
-const STORAGE_KEY = 'passmesh.enrollment.v1';
+/** An enrollment whose master fingerprint the user has pinned. */
+export type PinnedEnrollment = PendingEnrollment & { masterFingerprint: string };
+
+const KEY = LOCAL_KEYS.enrollment;
 const STRING_FIELDS = [
   'repository',
   'token',
@@ -32,6 +38,7 @@ const STRING_FIELDS = [
 ] as const;
 let ready: Promise<void> | null = null;
 
+/** Restricts both storage areas to trusted extension contexts before any secret is read or written. */
 export function initializeEnrollmentStorage(): Promise<void> {
   ready ??= Promise.all([
     chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }),
@@ -40,41 +47,45 @@ export function initializeEnrollmentStorage(): Promise<void> {
   return ready;
 }
 
+/** A fine-grained token as GitHub issues it: printable ASCII, bounded. */
+export function validToken(token: string): boolean {
+  return token.trim().length > 0 && token.length <= 512 && !/[^\x20-\x7e]/.test(token);
+}
+
 export async function readPendingEnrollment(): Promise<PendingEnrollment | null> {
   await initializeEnrollmentStorage();
-  const record = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+  const record = (await chrome.storage.local.get(KEY))[KEY];
   if (record === undefined) return null;
   if (!isPendingEnrollment(record)) throw new Error('stored enrollment is invalid');
   return record;
 }
 
+export async function readPinnedEnrollment(): Promise<PinnedEnrollment | null> {
+  const enrollment = await readPendingEnrollment();
+  return enrollment?.masterFingerprint ? (enrollment as PinnedEnrollment) : null;
+}
+
+/** The storage item for `enrollment`, for callers that must write it atomically with other items. */
+export function enrollmentItem(enrollment: PendingEnrollment): Record<string, PendingEnrollment> {
+  return { [KEY]: enrollment };
+}
+
 export async function writePendingEnrollment(enrollment: PendingEnrollment): Promise<void> {
   await initializeEnrollmentStorage();
-  await chrome.storage.local.set({ [STORAGE_KEY]: enrollment });
+  await chrome.storage.local.set(enrollmentItem(enrollment));
 }
 
 /** Replaces only the repository credential, preserving device keys and pins. */
 export async function replaceRepositoryToken(token: string): Promise<boolean> {
-  if (!token.trim() || token.length > 512 || /[^\x20-\x7e]/.test(token)) return false;
+  if (!validToken(token)) return false;
   const enrollment = await readPendingEnrollment();
   if (enrollment === null) return false;
   await writePendingEnrollment({ ...enrollment, token });
   return true;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasStringFields(record: Record<string, unknown>, fields: readonly string[]): boolean {
-  return fields.every((field) => typeof record[field] === 'string');
-}
-
 function isPendingEnrollment(value: unknown): value is PendingEnrollment {
-  if (!isRecord(value)) return false;
-  if (value.state !== 'pending') return false;
-  if (!hasStringFields(value, STRING_FIELDS)) return false;
-  const fingerprint = value.masterFingerprint;
-  if (fingerprint === null) return true;
-  return typeof fingerprint === 'string';
+  if (!isRecord(value) || value.state !== 'pending' || !hasStringFields(value, STRING_FIELDS)) return false;
+  if (value.syncInitialized !== undefined && typeof value.syncInitialized !== 'boolean') return false;
+  return value.masterFingerprint === null || typeof value.masterFingerprint === 'string';
 }

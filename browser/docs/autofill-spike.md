@@ -173,8 +173,8 @@ there.
 | F5 | One global pending request: a click in another tab replaces it, and the open popup's authorization then fails with `request-expired`. The popup always shows the requesting origin. | Acceptable for the spike. Per-tab requests in M1. |
 | F6 | Upstream only decorates credential fields in forms it scores as login or hybrid. Standalone OTP pages and unusual forms get no indicator. | Needs the trusted manual fallback planned for M4. |
 | F7 | The availability endpoint answered any HTTPS same-origin document with origin-specific booleans, creating an existence oracle. | **Removed from the content path.** The transport now returns static generic booleans; tests verify no availability message is sent. |
-| F8 | `globalThis.__passmeshSpike` counters in the service worker. Readable only by extension contexts; no values. | Spike-only. Remove in M1. |
-| F9 | `chrome.storage` is not used at all in the spike, so storage access levels were not exercised. | M3. |
+| F8 | `globalThis.__passmeshSpike` counters in the service worker. Readable only by extension contexts; no values. | Resolved: renamed `__passmeshStats` and defined only in test builds; the bundle audit fails if the production build contains it. |
+| F9 | `chrome.storage` is not used at all in the spike, so storage access levels were not exercised. | Resolved: the extension now uses `chrome.storage.local` and `chrome.storage.session` with `TRUSTED_CONTEXTS` access; `security.spec.mjs` verifies content scripts cannot read them. |
 
 Clickjacking the icon only opens the trusted popup, which shows the real origin and
 still requires a selection there. Upstream's `setValue` dispatches synthetic

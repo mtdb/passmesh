@@ -1,14 +1,10 @@
+import { isUuid } from '../shared/guards.js';
 import { parsePublicKey } from './crypto.js';
+import { validName } from './format.js';
 
 export { generateDeviceKeys } from './crypto.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const control = /\p{Cc}/u;
-const utf8 = new TextEncoder();
-const validName = (value: string): boolean => {
-  const size = utf8.encode(value).length;
-  return size > 0 && size <= 128 && value.normalize('NFC') === value && !control.test(value);
-};
+const MAX_REQUEST_BYTES = 64 * 1024;
 
 export type EnrollmentRequestInput = { deviceId: string; name: string; group?: string; ck: string; sk: string };
 export type EnrollmentRequest = { bytes: Uint8Array; json: string; code: string };
@@ -18,16 +14,9 @@ function invalidInput(): never {
 }
 
 function assertValidInput(input: EnrollmentRequestInput): void {
-  if (!UUID.test(input.deviceId)) invalidInput();
+  if (!isUuid(input.deviceId)) invalidInput();
   if (!validName(input.name)) invalidInput();
-  if (input.group === undefined) return;
-  if (!validName(input.group)) invalidInput();
-}
-
-function optionalGroup(input: EnrollmentRequestInput): { group?: string } {
-  if (input.group === undefined) return {};
-  if (input.group === '') return {};
-  return { group: input.group };
+  if (input.group !== undefined && !validName(input.group)) invalidInput();
 }
 
 function requestJson(input: EnrollmentRequestInput): string {
@@ -36,7 +25,7 @@ function requestJson(input: EnrollmentRequestInput): string {
     kind: 'request',
     device_id: input.deviceId,
     name: input.name,
-    ...optionalGroup(input),
+    ...(input.group === undefined ? {} : { group: input.group }),
     ck: input.ck,
     sk: input.sk,
   };
@@ -49,7 +38,7 @@ export async function createEnrollmentRequest(input: EnrollmentRequestInput): Pr
   if (ck.getFingerprint() === sk.getFingerprint()) throw new Error('catalog and secret keys must be independent');
   const json = requestJson(input);
   const bytes = new TextEncoder().encode(json);
-  if (bytes.byteLength > 64 * 1024) throw new Error('enrollment request is too large');
+  if (bytes.byteLength > MAX_REQUEST_BYTES) throw new Error('enrollment request is too large');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   const hex = [...digest]
     .slice(0, 16)

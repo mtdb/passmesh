@@ -54,16 +54,14 @@ function decodeSecret(seed: string, algorithm: OtpParams['algorithm'], digits: n
   return { secret: decodeBase32(seed), algorithm, digits, period };
 }
 
+// Matched as text rather than with URL: Chrome before 130 did not parse the
+// host of non-special schemes such as otpauth:, so URL.hostname was empty.
+const TOTP_URI = /^otpauth:\/\/totp(?:\/[^?#]*)?\?([^#]*)(?:#.*)?$/i;
+
 function parseOtpUri(value: string): OtpParams {
-  let uri: URL;
-  try {
-    uri = new URL(value);
-  } catch {
-    throw INVALID;
-  }
-  if (uri.protocol !== 'otpauth:') throw INVALID;
-  if (uri.hostname.toLowerCase() !== 'totp') throw INVALID;
-  const params = uri.searchParams;
+  const query = TOTP_URI.exec(value)?.[1];
+  if (query === undefined) throw INVALID;
+  const params = new URLSearchParams(query);
   const algorithm = parseAlgorithm(params.get('algorithm'));
   const digits = integerParam(params, 'digits', 6, [6, 8]);
   const period = integerParam(params, 'period', 30, [1, 3600]);
@@ -71,12 +69,8 @@ function parseOtpUri(value: string): OtpParams {
 }
 
 function parse(value: string): OtpParams {
-  if (/^otpauth:\/\//i.test(value)) return parseOtpUri(value);
+  if (/^otpauth:/i.test(value)) return parseOtpUri(value);
   return decodeSecret(value, 'SHA-1', 6, 30);
-}
-
-export async function otpPeriod(value: string): Promise<number> {
-  return parse(value).period;
 }
 
 export async function otpCode(value: string, now: Date): Promise<string> {

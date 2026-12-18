@@ -47,14 +47,3 @@ async function readIconBody(body: ReadableStream<Uint8Array>): Promise<string> {
   for (const chunk of chunks) for (const byte of chunk) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
-
-export async function storeEntryIcon(entryId: string, image: string | null): Promise<void> {
-  const key = 'passmesh.entry-icons.v1';
-  const stored: unknown = (await chrome.storage.local.get(key))[key];
-  if (stored !== undefined && (typeof stored !== 'object' || stored === null || Array.isArray(stored)))
-    throw new Error('invalid icons');
-  const icons = { ...(stored as Record<string, unknown> | undefined) };
-  if (image === null) delete icons[entryId];
-  else icons[entryId] = image;
-  await chrome.storage.local.set({ [key]: icons });
-}

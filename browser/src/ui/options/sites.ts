@@ -1,7 +1,7 @@
 // Settings section listing every exact-origin link, with a form to add one
 // for any HTTPS origin. Links are local to this browser.
 
-import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
+import { type CatalogEntryView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
 import { createButton, element, exactHttpsOrigin, labeledInput, paragraph, statusLine } from '../dom.js';
 
 type Sites = { section: HTMLElement; body: HTMLElement; catalog: CatalogEntryView[]; status: HTMLParagraphElement };
@@ -83,8 +83,7 @@ async function addLink(sites: Sites, originText: string, entryId: string): Promi
 }
 
 async function change(sites: Sites, message: Record<string, unknown>, success: string): Promise<void> {
-  const result = (await send(message).catch(() => null)) as { ok?: unknown } | null;
-  if (result?.ok !== true) {
+  if (!(await sendOk(message))) {
     sites.status.textContent = 'Could not change this link. Sync and try again.';
     return;
   }

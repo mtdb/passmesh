@@ -1,7 +1,7 @@
 // Audits the built extensions (run after build). Fails on:
 //   - import-boundary violations, from esbuild metafiles
 //   - remote code, eval-like constructs, native messaging or network APIs
-//   - manifest permissions beyond the spike's empty set
+//   - manifest permissions beyond the reviewed set
 // Lists every URL literal in the bundles for review (informational).
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -53,6 +53,7 @@ const productionCode = await readFile(join(root, 'dist/extension/background.js')
 if (!productionCode.includes('https://api.github.com'))
   fail('production GitHub API endpoint is not fixed to api.github.com');
 if (productionCode.includes('https://api.localhost')) fail('production contains the test GitHub API endpoint');
+if (productionCode.includes('__passmeshStats')) fail('production exposes the test broker counters');
 
 // 2. Forbidden constructs in the production bundles.
 const forbidden = [
@@ -100,7 +101,8 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
     await readFile(join(root, 'dist', variant, path)).catch(() => fail(`${variant}: missing icon ${path}`));
   }
   if (
-    JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'favicon', 'storage'])
+    JSON.stringify([...(manifest.permissions ?? [])].sort()) !==
+    JSON.stringify(['activeTab', 'alarms', 'favicon', 'storage', 'unlimitedStorage'])
   ) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }

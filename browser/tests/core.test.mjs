@@ -117,7 +117,7 @@ test('catalog and entry validate Core bindings and rollback tuple', async () => 
 });
 
 test('TOTP follows RFC 6238 and supports URI settings', async () => {
-  const { otpCode, otpPeriod } = await load('../src/core/otp.ts');
+  const { otpCode } = await load('../src/core/otp.ts');
   assert.equal(
     await otpCode('otpauth://totp/x?digits=8&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000)),
     '94287082',
@@ -129,8 +129,25 @@ test('TOTP follows RFC 6238 and supports URI settings', async () => {
     ),
     '46119246',
   );
-  assert.equal(await otpPeriod('otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60'), 60);
-  await assert.rejects(otpCode('invalid0', new Date()));
+  const sixtySeconds = 'otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60';
+  assert.equal(await otpCode(sixtySeconds, new Date(0)), await otpCode(sixtySeconds, new Date(59_999)));
+  assert.notEqual(await otpCode(sixtySeconds, new Date(0)), await otpCode(sixtySeconds, new Date(60_000)));
+  // The scheme and type are case-insensitive; the label and fragment are ignored.
+  const plain = await otpCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000));
+  for (const uri of [
+    'OTPAUTH://TOTP/Issuer:alice%40example.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'otpauth://totp?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ#ignored',
+  ])
+    assert.equal(await otpCode(uri, new Date(59000)), plain, uri);
+  for (const invalid of [
+    'invalid0',
+    'otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'otpauth://totp/x',
+    'otpauth://totp.example/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=9',
+  ])
+    await assert.rejects(otpCode(invalid, new Date()), invalid);
 });
 
 test('repository identifiers are normalized and reject untrusted hosts/paths', async () => {
@@ -240,6 +257,71 @@ test('secret session enforces absolute expiry, one-use timeout and operation inv
   assert.equal(session.unlocked, false);
 });
 
+test('secret session persistence keeps only a live timed unlock and clears it on lock', async () => {
+  const { SecretSession } = await load('../src/background/session.ts');
+  let time = 1_000;
+  let saved = null;
+  const persistence = {
+    save: async (key, expiresAt) => {
+      saved = { key, expiresAt };
+    },
+    load: async () => saved,
+    clear: async () => {
+      saved = null;
+    },
+  };
+  const unlockKey = async (passphrase) => {
+    if (passphrase !== 'synthetic-passphrase') throw new Error('wrong passphrase');
+    return { key: 'synthetic-key' };
+  };
+  const create = (timeout = 60_000) =>
+    new SecretSession(
+      unlockKey,
+      timeout,
+      () => time,
+      () => {},
+      persistence,
+    );
+
+  const first = create();
+  await first.unlock('synthetic-passphrase');
+  assert.deepEqual(saved, { key: { key: 'synthetic-key' }, expiresAt: 61_000 });
+
+  // A new worker adopts the saved key with its original, absolute deadline.
+  time = 31_000;
+  const restarted = create();
+  await restarted.restore();
+  assert.equal(restarted.unlocked, true);
+  assert.equal(restarted.deadline, 61_000);
+
+  // An expired copy is dropped and removed.
+  time = 61_000;
+  const late = create();
+  await late.restore();
+  assert.equal(late.unlocked, false);
+  assert.equal(saved, null);
+
+  // A copy longer than the configured timeout is not trusted; one-time mode never restores.
+  saved = { key: { key: 'synthetic-key' }, expiresAt: time + 900_000 };
+  await create(60_000).restore();
+  assert.equal(saved, null);
+  saved = { key: { key: 'synthetic-key' }, expiresAt: time + 1_000 };
+  const oneTime = create(0);
+  await oneTime.restore();
+  assert.equal(oneTime.unlocked, false);
+
+  // Lock and a failed unlock both remove the stored copy.
+  const locking = create();
+  await locking.unlock('synthetic-passphrase');
+  locking.lock();
+  await Promise.resolve();
+  assert.equal(saved, null);
+  await locking.unlock('synthetic-passphrase');
+  await assert.rejects(locking.unlock('wrong'));
+  assert.equal(saved, null);
+  assert.equal(locking.unlocked, false);
+});
+
 test('GitHub transport pins every read to one commit and keeps credentials out of URLs', async () => {
   const { GitHubReader, parseRepository } = await load('../src/core/github.ts');
   const id = '123e4567-e89b-42d3-a456-426614174000';
@@ -285,7 +367,7 @@ test('GitHub transport rejects unsafe paths, redirects, authorization failures a
   const reader = new GitHubReader(parseRepository('acme/vault'), 'synthetic-token');
   const originalFetch = globalThis.fetch;
   try {
-    assert.throws(() => reader.fetchEntry('a'.repeat(40), '../vault.json.pgp'), GitHubError);
+    await assert.rejects(reader.fetchEntry('a'.repeat(40), '../vault.json.pgp'), GitHubError);
     globalThis.fetch = async () => {
       throw new TypeError('redirect blocked');
     };
@@ -416,8 +498,36 @@ async function buildSyncModule(moduleName) {
   return { loaded, modulePath };
 }
 
+/** chrome.storage.session and chrome.alarms backed by plain maps. */
+function memoryAreas() {
+  const session = new Map();
+  const alarms = new Map();
+  return {
+    session: {
+      setAccessLevel: async () => {},
+      get: async (key) => ({ [key]: session.get(key) }),
+      set: async (items) => {
+        for (const [key, value] of Object.entries(items)) session.set(key, value);
+      },
+      remove: async (key) => {
+        session.delete(key);
+      },
+      values: session,
+    },
+    alarms: {
+      create: async (name, info) => {
+        alarms.set(name, info);
+      },
+      clear: async (name) => alarms.delete(name),
+      values: alarms,
+    },
+  };
+}
+
 function installChromeStorageMock(storage, readState) {
+  const { session, alarms } = memoryAreas();
   globalThis.chrome = {
+    alarms,
     storage: {
       local: {
         setAccessLevel: async () => {},
@@ -433,9 +543,10 @@ function installChromeStorageMock(storage, readState) {
           for (const [key, value] of Object.entries(items)) storage.set(key, value);
         },
       },
-      session: { setAccessLevel: async () => {} },
+      session,
     },
   };
+  return { session, alarms };
 }
 
 function installFetchMock(fixture, vaultBytes, state) {
@@ -484,7 +595,7 @@ async function createBackgroundHarness(fixture) {
   };
   storage.set('passmesh.enrollment.v1', enrollment);
   const readState = { deferred: false, gate: null, started: null };
-  installChromeStorageMock(storage, readState);
+  const areas = installChromeStorageMock(storage, readState);
   const vaultBytes = new Uint8Array(await readFile(join(temp, 'repository', 'vault.json')));
   const initialEntry = new Uint8Array(await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`)));
   const fetchState = {
@@ -496,7 +607,7 @@ async function createBackgroundHarness(fixture) {
     fetchStarted: null,
   };
   installFetchMock(fixture, vaultBytes, fetchState);
-  return { background, modulePath, storage, readState, fetchState };
+  return { background, modulePath, storage, readState, fetchState, ...areas };
 }
 
 async function assertBackgroundSyncAndReads(harness, fixture) {
@@ -515,6 +626,7 @@ async function assertBackgroundSyncAndReads(harness, fixture) {
   );
   const opened = await background.readEntry(entryDescriptor.id, 'passmesh-test');
   assert.deepEqual(opened.fields, sample.entries[0].fields);
+  await assertUnlockSurvivesRestart(harness, fixture);
   for (const signer of ['entry-signed-by-ck', 'entry-signed-by-sk']) {
     fetchState.currentEntry = new Uint8Array(
       await readFile(join(temp, 'rejected', signer, 'entries', `${entryDescriptor.id}.pgp`)),
@@ -539,6 +651,27 @@ async function assertBackgroundSyncAndReads(harness, fixture) {
     1024 * 1024,
   );
   assert.deepEqual(format.parseEntry(plainEntry, entryDescriptor), sample.entries[0]);
+}
+
+/** A fresh module instance stands in for the worker Chrome starts after stopping an idle one. */
+async function assertUnlockSurvivesRestart(harness, fixture) {
+  const { session, alarms } = harness;
+  const { sample, entryDescriptor } = fixture;
+  const stored = session.values.get('passmesh.unlocked-secret.v1');
+  assert.equal(stored.deviceId, sample.reader_id);
+  assert.ok(stored.expiresAt > Date.now());
+  assert.equal(alarms.values.get('passmesh.secret-expiry').when, stored.expiresAt);
+  const { loaded: restarted, modulePath } = await buildSyncModule('.sync-restart.mjs');
+  try {
+    assert.equal((await restarted.secretSessionState()).unlocked, true, 'a restarted worker keeps the timed unlock');
+    const reopened = await restarted.readEntry(entryDescriptor.id);
+    assert.deepEqual(reopened.fields, sample.entries[0].fields, 'no passphrase is needed after the restart');
+    await restarted.lockVault();
+    assert.equal(session.values.has('passmesh.unlocked-secret.v1'), false, 'lock removes the stored key');
+    assert.equal(alarms.values.has('passmesh.secret-expiry'), false, 'lock removes the expiry alarm');
+  } finally {
+    await rm(modulePath, { force: true });
+  }
 }
 
 async function assertBackgroundConcurrency(harness, fixture) {
@@ -571,10 +704,12 @@ async function assertBackgroundConcurrency(harness, fixture) {
     });
     const lateUnlock = raceBackground.unlockVault('passmesh-test');
     await enrollmentRead;
-    assert.deepEqual(await raceBackground.syncVault(), { ok: true, status: 'synced' });
+    // The sync waits for the unlock's serialized step, but invalidates it at once.
+    const racingSync = raceBackground.syncVault();
     releaseEnrollmentRead();
     readState.gate = null;
     readState.started = null;
+    assert.deepEqual(await racingSync, { ok: true, status: 'synced' });
     assert.deepEqual(await lateUnlock, { ok: false }, 'unlock started before sync cannot install a key after sync');
     assert.deepEqual(await raceBackground.secretSessionState(), {
       ok: true,

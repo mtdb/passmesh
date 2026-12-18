@@ -1,3 +1,6 @@
+import { isUuid } from '../shared/guards.js';
+import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES, MAX_ENTRY_BYTES, MAX_VAULT_BYTES } from './format.js';
+
 declare const __PASSMESH_GITHUB_API__: string;
 const API = typeof __PASSMESH_GITHUB_API__ === 'string' ? __PASSMESH_GITHUB_API__ : 'https://api.github.com';
 const API_VERSION = '2022-11-28';
@@ -83,14 +86,13 @@ export function parseRepository(input: string): Repository {
   return repository;
 }
 
-function safePath(path: string): string {
-  if (
-    path !== 'vault.json' &&
-    !/^catalogs\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path) &&
-    !/^entries\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pgp$/.test(path)
-  )
-    throw new GitHubError('invalid-response');
-  return path;
+const COMMIT = /^[0-9a-f]{40,64}$/;
+
+/** Only the vault file, a catalog or an entry may be requested. */
+function isVaultPath(path: string): boolean {
+  if (path === 'vault.json') return true;
+  const match = /^(?:catalogs|entries)\/([^/]+)\.pgp$/.exec(path);
+  return match !== null && isUuid(match[1]);
 }
 
 function validRequestInput(url: URL, token: string): boolean {
@@ -195,44 +197,43 @@ function parseCommitSha(bytes: Uint8Array): string {
   const object = (body as { object?: { type?: unknown; sha?: unknown } }).object;
   if (object?.type !== 'commit') throw new GitHubError('invalid-response');
   if (typeof object.sha !== 'string') throw new GitHubError('invalid-response');
-  if (!/^[0-9a-f]{40,64}$/.test(object.sha)) throw new GitHubError('invalid-response');
+  if (!COMMIT.test(object.sha)) throw new GitHubError('invalid-response');
   return object.sha;
 }
 
 export class GitHubReader {
+  private readonly base: string;
+
   constructor(
     private readonly repository: Repository,
     private readonly token: string,
-  ) {}
+  ) {
+    this.base = `${API}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
+  }
 
   async sync(deviceId: string): Promise<SyncSnapshot> {
-    const base = `/repos/${encodeURIComponent(this.repository.owner)}/${encodeURIComponent(this.repository.name)}`;
-    const ref = new URL(`${API}${base}/git/ref/heads/main`);
-    const refBytes = await request(ref, this.token, 'application/vnd.github+json', 64 * 1024);
-    const commit = parseCommitSha(refBytes);
-    const fetchFile = async (path: string, cap: number) =>
-      request(
-        new URL(`${API}${base}/contents/${safePath(path).split('/').map(encodeURIComponent).join('/')}?ref=${commit}`),
-        this.token,
-        'application/vnd.github.raw+json',
-        cap,
-      );
+    const ref = await request(
+      new URL(`${this.base}/git/ref/heads/main`),
+      this.token,
+      'application/vnd.github+json',
+      64 * 1024,
+    );
+    const commit = parseCommitSha(ref);
     const [vault, catalog] = await Promise.all([
-      fetchFile('vault.json', 64 * 1024),
-      fetchFile(`catalogs/${deviceId}.pgp`, 10 * 1024 * 1024 + 256 * 1024),
+      this.file(commit, 'vault.json', MAX_VAULT_BYTES),
+      this.file(commit, `catalogs/${deviceId}.pgp`, MAX_CATALOG_BYTES + CIPHER_OVERHEAD),
     ]);
     return { repository: this.repository, commit, vault, catalog };
   }
 
-  fetchEntry(commit: string, entryId: string): Promise<Uint8Array> {
-    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new GitHubError('invalid-response');
-    const base = `/repos/${encodeURIComponent(this.repository.owner)}/${encodeURIComponent(this.repository.name)}`;
-    const path = safePath(`entries/${entryId}.pgp`);
-    return request(
-      new URL(`${API}${base}/contents/${path}?ref=${commit}`),
-      this.token,
-      'application/vnd.github.raw+json',
-      1024 * 1024 + 256 * 1024,
-    );
+  async fetchEntry(commit: string, entryId: string): Promise<Uint8Array> {
+    return this.file(commit, `entries/${entryId}.pgp`, MAX_ENTRY_BYTES + CIPHER_OVERHEAD);
+  }
+
+  /** One file in raw format at exactly `commit`. */
+  private async file(commit: string, path: string, maxBytes: number): Promise<Uint8Array> {
+    if (!COMMIT.test(commit) || !isVaultPath(path)) throw new GitHubError('invalid-response');
+    const url = new URL(`${this.base}/contents/${path}?ref=${commit}`);
+    return request(url, this.token, 'application/vnd.github.raw+json', maxBytes);
   }
 }

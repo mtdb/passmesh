@@ -228,12 +228,37 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
   }
 }
 
-/** Refuse to fill a form that will submit credentials over HTTP or to another origin. */
+// Form properties are read through the DOM prototypes: a form's named controls
+// shadow its own properties (<input name="action"> replaces form.action), and
+// named images or forms shadow document properties such as baseURI.
+const getAttribute = Element.prototype.getAttribute;
+const hasAttribute = Element.prototype.hasAttribute;
+const formControls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements')?.get;
+const baseUri = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI')?.get;
+
+/** Where a submission would go: an empty or missing action submits to the document itself. */
+function submissionUrl(action: string | null): URL {
+  if (!action) return new URL(location.href);
+  if (baseUri === undefined) throw new Error('base URL unavailable');
+  return new URL(action, baseUri.call(document) as string);
+}
+
+/** The form's action and every submit control's formaction, which overrides it. */
+function submissionTargets(form: HTMLFormElement): Array<string | null> {
+  if (formControls === undefined) throw new Error('form controls unavailable');
+  const controls = [...(formControls.call(form) as HTMLFormControlsCollection)];
+  const overrides = controls.filter((control) => hasAttribute.call(control, 'formaction'));
+  return [getAttribute.call(form, 'action'), ...overrides.map((control) => getAttribute.call(control, 'formaction'))];
+}
+
+/** Refuse to fill a form that could submit credentials over HTTP or to another origin. */
 function hasSafeFormAction(element: HTMLElement): boolean {
-  if (!(element instanceof HTMLFormElement)) return false;
+  if (!(element instanceof HTMLFormElement) || location.protocol !== 'https:') return false;
   try {
-    const action = new URL(element.action, location.href);
-    return location.protocol === 'https:' && action.protocol === 'https:' && action.origin === location.origin;
+    return submissionTargets(element).every((action) => {
+      const url = submissionUrl(action);
+      return url.protocol === 'https:' && url.origin === location.origin;
+    });
   } catch {
     return false;
   }

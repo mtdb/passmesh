@@ -1,28 +1,31 @@
+// The reader's state in the service worker: the verified catalog, the reader
+// core for the current enrollment and its secret key session. Catalog
+// plaintext stays in worker memory. Every change runs through the serial
+// queue; operation epochs discard results that a sync, lock or reset made stale.
+
 import * as openpgp from 'openpgp';
 import { unlockPrivateKey } from '../core/crypto.js';
 import type { Catalog } from '../core/format.js';
 import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
-import { ReaderCore, type ReaderState, ReaderSyncError, type StateStore } from '../core/reader.js';
-import { type PendingEnrollment, readPendingEnrollment, replaceRepositoryToken } from './enrollment-store.js';
+import { ReaderCore, ReaderSyncError } from '../core/reader.js';
+import { DEFAULT_SESSION_TIMEOUT_MS, isSessionTimeout, type SessionTimeout } from '../shared/messages.js';
+import { LOCAL_KEYS } from '../shared/storage-keys.js';
+import { type PinnedEnrollment, readPinnedEnrollment } from './enrollment-store.js';
+import { runSerialized } from './lifecycle.js';
+import { RollbackStore } from './rollback-store.js';
+import { clearStoredSecretKey, removeExpiredSecretKey, secretKeyStore } from './secret-key-store.js';
 import { SecretSession } from './session.js';
 
-const ROLLBACK_KEY = 'passmesh.rollback.v1';
-const CATALOG_CACHE_KEY = 'passmesh.catalog-cache.v1';
-const SESSION_TIMEOUT_KEY = 'passmesh.secret.timeout.v1';
-let core: ReaderCore | null = null;
-let lastCatalog: Catalog | null = null;
-let serial: Promise<void> = Promise.resolve();
-let secretSession: SecretSession<openpgp.PrivateKey> | null = null;
-let activeIdentity = '';
-let syncsInProgress = 0;
-let operationEpoch = 0;
-
-type RollbackRecord = Pick<
-  ReaderState,
-  'repository' | 'deviceId' | 'masterFingerprint' | 'masterPublicKey' | 'generation' | 'catalogHash' | 'commit'
->;
-type EntryContext = { core: ReaderCore; session: SecretSession<openpgp.PrivateKey> };
+type Reader = {
+  /** Changes when the repository, device, pin or token changes. */
+  identity: string;
+  core: ReaderCore;
+  session: SecretSession<openpgp.PrivateKey>;
+  /** The catalog this core last verified, from a sync or the encrypted cache. */
+  catalog: Catalog | null;
+};
+export type VerifiedEntry = { id: string; path: string; fields: { name: string; value: string }[] };
 export type SyncFailure =
   | 'github-auth'
   | 'github-permission'
@@ -30,61 +33,74 @@ export type SyncFailure =
   | 'github-rate-limit'
   | 'github-network'
   | 'github-response'
-  | 'master'
-  | 'catalog'
-  | 'catalog-format'
-  | 'catalog-decryption'
-  | 'catalog-signature'
-  | 'catalog-packet'
-  | 'rollback'
-  | 'storage'
+  | ReaderSyncError['reason']
   | 'unknown';
+export type SyncResult =
+  | { ok: true; status: 'synced' }
+  | { ok: false; status: 'pending' }
+  | { ok: false; status: 'error'; reason: SyncFailure };
+
+let reader: Reader | null = null;
+let syncsInProgress = 0;
+let operationEpoch = 0;
+/** Set while a local reset removes storage; nothing may load state until it resumes. */
+let quiesced = false;
+
+const GITHUB_FAILURES: Record<GitHubError['code'], SyncFailure> = {
+  'invalid-token': 'github-auth',
+  forbidden: 'github-permission',
+  'not-found': 'github-not-found',
+  'rate-limited': 'github-rate-limit',
+  network: 'github-network',
+  http: 'github-response',
+  'too-large': 'github-response',
+  'invalid-response': 'github-response',
+};
 
 function syncFailure(error: unknown): SyncFailure {
   if (error instanceof ReaderSyncError) return error.reason;
-  if (!(error instanceof GitHubError)) return 'unknown';
-  switch (error.code) {
-    case 'invalid-token':
-      return 'github-auth';
-    case 'forbidden':
-      return 'github-permission';
-    case 'not-found':
-      return 'github-not-found';
-    case 'rate-limited':
-      return 'github-rate-limit';
-    case 'network':
-      return 'github-network';
-    default:
-      return 'github-response';
-  }
+  if (error instanceof GitHubError) return GITHUB_FAILURES[error.code];
+  return 'unknown';
 }
 
 function wipeKey(key: openpgp.PrivateKey): void {
+  // Best effort: OpenPGP.js clears the key's secret parameters, but JavaScript cannot guarantee erasure.
   (key as unknown as { clearPrivateParams(): void }).clearPrivateParams();
 }
 
-function enrollmentIdentity(enrollment: PendingEnrollment): string {
-  return `${enrollment.repository}|${enrollment.deviceId}|${enrollment.masterFingerprint}|${enrollment.token}`;
+/** Fails closed at once: later results of earlier operations are discarded and the key is locked. */
+function invalidate(): void {
+  operationEpoch++;
+  reader?.session.lock();
 }
 
-function createSession(enrollment: PendingEnrollment, timeoutMs: number): SecretSession<openpgp.PrivateKey> {
-  return new SecretSession(
-    (value) => unlockPrivateKey(enrollment.secretPrivateKey, value),
+async function configuredTimeout(): Promise<SessionTimeout> {
+  const value = (await chrome.storage.local.get(LOCAL_KEYS.sessionTimeout))[LOCAL_KEYS.sessionTimeout];
+  return isSessionTimeout(value) ? value : DEFAULT_SESSION_TIMEOUT_MS;
+}
+
+async function createSession(
+  enrollment: PinnedEnrollment,
+  timeoutMs: SessionTimeout,
+): Promise<SecretSession<openpgp.PrivateKey>> {
+  const session = new SecretSession(
+    (passphrase) => unlockPrivateKey(enrollment.secretPrivateKey, passphrase),
     timeoutMs,
     Date.now,
     wipeKey,
+    secretKeyStore(enrollment.deviceId, enrollment.secretPrivateKey),
   );
+  await session.restore();
+  return session;
 }
 
-async function createCore(enrollment: PendingEnrollment, masterFingerprint: string): Promise<ReaderCore> {
-  const repo = parseRepository(enrollment.repository);
-  const store = new RollbackStore(repo, enrollment.deviceId, masterFingerprint);
-  const github = new GitHubReader(repo, enrollment.token);
+function createCore(enrollment: PinnedEnrollment): ReaderCore {
+  const repository = parseRepository(enrollment.repository);
   return new ReaderCore(
-    github,
-    store,
+    new GitHubReader(repository, enrollment.token),
+    new RollbackStore(repository, enrollment.deviceId, enrollment.masterFingerprint),
     enrollment.deviceId,
-    masterFingerprint,
+    enrollment.masterFingerprint,
     async () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
     async () => {
       throw new Error('secret unlock required');
@@ -92,176 +108,135 @@ async function createCore(enrollment: PendingEnrollment, masterFingerprint: stri
   );
 }
 
-/** Trusted popup entry point. Catalog plaintext remains in worker memory only. */
-export async function syncVault(): Promise<
-  | { ok: true; status: 'synced' }
-  | { ok: false; status: 'pending' }
-  | { ok: false; status: 'error'; reason: SyncFailure }
-> {
-  lastCatalog = null;
-  operationEpoch++;
-  secretSession?.lock();
-  syncsInProgress++;
-  const release = await acquireSerial();
-  lastCatalog = null;
+/** The reader for the stored enrollment, created once per identity. Call only while serialized. */
+async function loadReader(): Promise<Reader | null> {
+  const enrollment = await readPinnedEnrollment();
+  if (enrollment === null) return null;
+  const identity = [enrollment.repository, enrollment.deviceId, enrollment.masterFingerprint, enrollment.token].join(
+    '\n',
+  );
+  if (reader?.identity === identity) return reader;
+  reader?.session.lock();
+  reader = null;
+  const session = await createSession(enrollment, await configuredTimeout());
+  reader = { identity, core: createCore(enrollment), session, catalog: null };
+  return reader;
+}
+
+/** Loads the reverified encrypted cache unless a catalog is already held. */
+async function restoreCatalog(target: Reader): Promise<void> {
+  if (target.catalog !== null) return;
   try {
-    const enrollment = await readPendingEnrollment();
-    if (!enrollment || enrollment.masterFingerprint === null) return { ok: false, status: 'pending' };
-    const identity = enrollmentIdentity(enrollment);
-    if (identity !== activeIdentity) {
-      secretSession?.lock();
-      core = null;
-      activeIdentity = identity;
-      secretSession = createSession(enrollment, await configuredTimeout());
-    }
-    if (!core) core = await createCore(enrollment, enrollment.masterFingerprint);
-    await restoreCatalog(core);
-    lastCatalog = await core.sync();
-    return { ok: true, status: 'synced' };
-  } catch (error) {
-    if (syncFailure(error) === 'github-network' && core) await restoreCatalog(core).catch(() => undefined);
-    else lastCatalog = null;
-    secretSession?.lock();
-    return { ok: false, status: 'error', reason: syncFailure(error) };
+    target.catalog = await target.core.restore();
+  } catch {
+    target.catalog = null;
+  }
+}
+
+/** Trusted entry point. A sync always locks the secret key. */
+export async function syncVault(): Promise<SyncResult> {
+  invalidate();
+  if (reader) reader.catalog = null;
+  syncsInProgress++;
+  try {
+    return await runSerialized(() => syncSerialized());
   } finally {
     syncsInProgress--;
-    release();
   }
 }
 
-async function restoreCatalog(target: ReaderCore): Promise<void> {
-  if (lastCatalog !== null) return;
+async function syncSerialized(): Promise<SyncResult> {
+  if (quiesced) return { ok: false, status: 'error', reason: 'unknown' };
+  let target: Reader | null = null;
   try {
-    lastCatalog = await target.restore();
-  } catch {
-    lastCatalog = null;
+    target = await loadReader();
+    if (target === null) return { ok: false, status: 'pending' };
+    target.catalog = null;
+    target.catalog = await target.core.sync();
+    return { ok: true, status: 'synced' };
+  } catch (error) {
+    const reason = syncFailure(error);
+    // Offline, the reverified cache stays usable; any other failure fails closed.
+    if (target !== null && reason === 'github-network') await restoreCatalog(target);
+    return { ok: false, status: 'error', reason };
   }
 }
 
-/** Rehydrates the encrypted cache without contacting GitHub; it is reverified by ReaderCore. */
-export async function restoreCachedCatalog(): Promise<Catalog | null> {
-  const enrollment = await readPendingEnrollment();
-  if (!enrollment?.masterFingerprint) return null;
-  const identity = enrollmentIdentity(enrollment);
-  if (identity !== activeIdentity) {
-    secretSession?.lock();
-    core = null;
-    activeIdentity = identity;
-    secretSession = createSession(enrollment, await configuredTimeout());
-  }
-  core ??= await createCore(enrollment, enrollment.masterFingerprint);
-  await restoreCatalog(core);
-  return lastCatalog;
+/**
+ * Loads the reader and the reverified encrypted catalog cache without
+ * contacting GitHub, for example after Chrome restarted the worker.
+ */
+export async function restoreVault(): Promise<Catalog | null> {
+  return runSerialized(async () => {
+    if (quiesced) return null;
+    const target = await loadReader();
+    if (target === null) return null;
+    await restoreCatalog(target);
+    return target.catalog;
+  });
 }
 
 export function syncedCatalog(): Catalog | null {
-  return lastCatalog;
+  return reader?.catalog ?? null;
 }
+
 export function currentReadEpoch(): number {
   return operationEpoch;
 }
-export function vaultSyncInProgress(): boolean {
-  return syncsInProgress > 0;
-}
-export async function replaceTokenSerialized(token: string): Promise<boolean> {
-  return runSerialized(() => replaceRepositoryToken(token));
-}
 
-export async function runSerialized<Result>(operation: () => Promise<Result>): Promise<Result> {
-  const release = await acquireSerial();
-  try {
-    return await operation();
-  } finally {
-    release();
-  }
-}
-
+/** Blocks loading, clears worker state and waits for active work, before a reset removes storage. */
 export async function quiesceVault(): Promise<void> {
-  operationEpoch++;
-  secretSession?.lock();
+  quiesced = true;
+  invalidate();
   await runSerialized(async () => {
-    operationEpoch++;
-    secretSession?.lock();
-    secretSession = null;
-    core = null;
-    lastCatalog = null;
-    activeIdentity = '';
+    invalidate();
+    reader = null;
   });
+  await clearStoredSecretKey();
 }
 
-async function acquireSerial(): Promise<() => void> {
-  let release!: () => void;
-  const previous = serial;
-  serial = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await previous;
-  return release;
+/** Allows loading again after a successful reset. */
+export function resumeVault(): void {
+  quiesced = false;
 }
 
-export async function setSessionTimeout(timeoutMs: number): Promise<{ ok: boolean }> {
-  if (![0, 60_000, 300_000, 900_000].includes(timeoutMs)) return { ok: false };
+export async function setSessionTimeout(timeoutMs: unknown): Promise<{ ok: boolean }> {
+  if (!isSessionTimeout(timeoutMs)) return { ok: false };
   return runSerialized(async () => {
-    await chrome.storage.local.set({ [SESSION_TIMEOUT_KEY]: timeoutMs });
-    operationEpoch++;
-    secretSession?.lock();
-    const enrollment = await readPendingEnrollment();
-    if (enrollment?.masterFingerprint) {
-      secretSession = createSession(enrollment, timeoutMs);
-    }
+    await chrome.storage.local.set({ [LOCAL_KEYS.sessionTimeout]: timeoutMs });
+    invalidate();
+    const enrollment = await readPinnedEnrollment();
+    if (reader !== null && enrollment !== null) reader.session = await createSession(enrollment, timeoutMs);
     return { ok: true };
   });
-}
-
-async function configuredTimeout(): Promise<number> {
-  const value = (await chrome.storage.local.get(SESSION_TIMEOUT_KEY))[SESSION_TIMEOUT_KEY];
-  return typeof value === 'number' && [0, 60_000, 300_000, 900_000].includes(value) ? value : 300_000;
-}
-
-async function prepareUnlockSession(epoch: number): Promise<void> {
-  if (secretSession !== null) return;
-  const enrollment = await readPendingEnrollment();
-  if (epoch !== operationEpoch) return;
-  if (syncsInProgress > 0) return;
-  if (!enrollment) return;
-  if (enrollment.masterFingerprint === null) return;
-  const identity = enrollmentIdentity(enrollment);
-  if (identity === activeIdentity) return;
-  core = null;
-  activeIdentity = identity;
-  secretSession = createSession(enrollment, await configuredTimeout());
-}
-
-function unlockStillCurrent(epoch: number, target: SecretSession<openpgp.PrivateKey>): boolean {
-  if (epoch !== operationEpoch) return false;
-  if (target !== secretSession) return false;
-  return syncsInProgress === 0;
 }
 
 export async function unlockVault(passphrase: string): Promise<{ ok: boolean }> {
   const epoch = operationEpoch;
+  if (syncsInProgress > 0) return { ok: false };
   try {
-    if (syncsInProgress > 0) return { ok: false };
-    await prepareUnlockSession(epoch);
-    if (epoch !== operationEpoch) return { ok: false };
-    if (syncsInProgress > 0) return { ok: false };
-    if (!secretSession) return { ok: false };
-    const targetSession = secretSession;
-    await targetSession.unlock(passphrase);
-    if (!unlockStillCurrent(epoch, targetSession)) {
-      targetSession.lock();
-      return { ok: false };
-    }
-    return { ok: true };
+    const session = await runSerialized(async () => (quiesced ? null : ((await loadReader())?.session ?? null)));
+    if (session === null || epoch !== operationEpoch || syncsInProgress > 0) return { ok: false };
+    await session.unlock(passphrase);
+    if (epoch === operationEpoch && reader?.session === session && syncsInProgress === 0) return { ok: true };
+    session.lock();
   } catch {
-    return { ok: false };
+    // A wrong passphrase, a stale request or an invalid enrollment all leave the key locked.
   }
+  return { ok: false };
 }
 
-export function lockVault(): { ok: boolean } {
-  operationEpoch++;
-  secretSession?.lock();
+/** Locks the key in memory and removes any copy kept for worker restarts. */
+export async function lockVault(): Promise<{ ok: true }> {
+  invalidate();
+  await clearStoredSecretKey();
   return { ok: true };
+}
+
+/** Called by the expiry alarm; a restarted worker may hold no session, so storage is checked too. */
+export async function expireSecretSession(): Promise<void> {
+  if (reader !== null && !reader.session.unlocked) reader.session.lock();
+  await removeExpiredSecretKey();
 }
 
 export async function secretSessionState(): Promise<{
@@ -271,191 +246,38 @@ export async function secretSessionState(): Promise<{
   remainingMs: number;
   expiresAt: number;
 }> {
+  if (reader === null) await restoreVault().catch(() => null);
+  const session = reader?.session;
   return {
     ok: true,
-    unlocked: secretSession?.unlocked ?? false,
+    unlocked: session?.unlocked ?? false,
     timeoutMs: await configuredTimeout(),
-    remainingMs: secretSession?.remainingMs ?? 0,
-    expiresAt: secretSession?.deadline ?? 0,
+    remainingMs: session?.remainingMs ?? 0,
+    expiresAt: session?.deadline ?? 0,
   };
 }
 
-function readableEntryContext(entryId: string): EntryContext | null {
-  const coreAtStart = core;
-  if (!coreAtStart) return null;
-  const sessionAtStart = secretSession;
-  if (!sessionAtStart) return null;
-  if (!lastCatalog) return null;
-  if (!lastCatalog.entries.some((entry) => entry.id === entryId)) return null;
-  return { core: coreAtStart, session: sessionAtStart };
-}
-
-export async function readEntry(
-  entryId: string,
-  passphrase: string | null = null,
-): Promise<{ id: string; path: string; fields: { name: string; value: string }[] } | null> {
-  const context = readableEntryContext(entryId);
-  if (context === null) return null;
+/** Decrypts one entry of the verified catalog, or returns null if locked, stale or not readable. */
+export async function readEntry(entryId: string, passphrase: string | null = null): Promise<VerifiedEntry | null> {
+  const target = reader;
+  if (!target?.catalog?.entries.some((entry) => entry.id === entryId)) return null;
+  const session = target.session;
   try {
-    const entry = await context.session.withKey(passphrase, (key) => context.core.entry(entryId, key));
-    if (core !== context.core) return null;
-    if (secretSession !== context.session) return null;
-    return entry;
+    const entry = await session.withKey(passphrase, (key) => target.core.entry(entryId, key));
+    return reader === target && target.session === session ? entry : null;
   } catch {
     return null;
   }
 }
 
-async function entryFieldValue(
-  entry: { fields: { name: string; value: string }[] } | null,
-  fieldName: string,
-): Promise<string | null> {
-  if (!entry) return null;
-  const field = entry.fields.find((item) => item.name === fieldName);
-  if (!field) return null;
-  if (fieldName === 'otp') return otpCode(field.value, new Date());
-  return field.value;
-}
-
+/** One field's value; an `otp` field yields the current code, never the seed. */
 export async function readFieldValue(
   entryId: string,
   fieldName: string,
   passphrase: string | null = null,
 ): Promise<string | null> {
-  const context = readableEntryContext(entryId);
-  if (context === null) return null;
-  try {
-    const value = await context.session.withKey(passphrase, async (key) => {
-      const entry = await context.core.entry(entryId, key);
-      return entryFieldValue(entry, fieldName);
-    });
-    if (core !== context.core) return null;
-    if (secretSession !== context.session) return null;
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-export class RollbackStore implements StateStore {
-  constructor(
-    private readonly repository: { owner: string; name: string },
-    private readonly deviceId: string,
-    private readonly masterFingerprint: string,
-  ) {}
-
-  async read(): Promise<ReaderState | null> {
-    const raw = (await chrome.storage.local.get(ROLLBACK_KEY))[ROLLBACK_KEY];
-    if (raw === undefined) return this.readMissingRollback();
-    if (!isRollbackRecord(raw)) throw new Error('rollback state invalid; re-enrollment required');
-    if (!this.matchesIdentity(raw)) throw new Error('rollback state invalid; re-enrollment required');
-    return {
-      ...raw,
-      catalog: {
-        schema: 1,
-        kind: 'catalog',
-        device_id: this.deviceId,
-        generation: raw.generation,
-        issued_at: '',
-        entries: [],
-      },
-    };
-  }
-
-  private async readMissingRollback(): Promise<ReaderState | null> {
-    const enrollment = (await chrome.storage.local.get('passmesh.enrollment.v1'))['passmesh.enrollment.v1'];
-    if (!enrollment || typeof enrollment !== 'object') return null;
-    if ((enrollment as Record<string, unknown>).syncInitialized !== true) return null;
-    throw new Error('rollback state missing; re-enrollment required');
-  }
-
-  private matchesIdentity(raw: RollbackRecord): boolean {
-    if (raw.deviceId !== this.deviceId) return false;
-    if (raw.masterFingerprint !== this.masterFingerprint) return false;
-    if (raw.repository.owner !== this.repository.owner) return false;
-    return raw.repository.name === this.repository.name;
-  }
-
-  async write(state: ReaderState, encryptedCatalog: Uint8Array): Promise<void> {
-    const record: RollbackRecord = {
-      repository: state.repository,
-      deviceId: state.deviceId,
-      masterFingerprint: state.masterFingerprint,
-      masterPublicKey: state.masterPublicKey,
-      generation: state.generation,
-      catalogHash: state.catalogHash,
-      commit: state.commit,
-    };
-    const stored = (await chrome.storage.local.get('passmesh.enrollment.v1'))['passmesh.enrollment.v1'];
-    if (!stored || typeof stored !== 'object') throw new Error('enrollment missing');
-    await chrome.storage.local.set({
-      [ROLLBACK_KEY]: record,
-      [CATALOG_CACHE_KEY]: { ...record, ciphertext: bytesToBase64(encryptedCatalog) },
-      'passmesh.enrollment.v1': { ...stored, syncInitialized: true },
-    });
-  }
-
-  async readCatalog(): Promise<{ state: ReaderState; encryptedCatalog: Uint8Array } | null> {
-    const raw = (await chrome.storage.local.get(CATALOG_CACHE_KEY))[CATALOG_CACHE_KEY];
-    if (raw === undefined) return null;
-    if (!isRecord(raw) || typeof raw.ciphertext !== 'string')
-      throw new Error('cached catalog invalid; re-enrollment required');
-    const ciphertext = raw.ciphertext;
-    const state = await this.read();
-    if (!state || !isRollbackRecord(raw)) throw new Error('cached catalog invalid; re-enrollment required');
-    if (!sameRollbackRecord(raw, state)) throw new Error('cached catalog invalid; re-enrollment required');
-    return { state, encryptedCatalog: base64ToBytes(ciphertext) };
-  }
-}
-
-function sameRollbackRecord(a: RollbackRecord, b: RollbackRecord): boolean {
-  return (
-    a.repository.owner === b.repository.owner &&
-    a.repository.name === b.repository.name &&
-    a.deviceId === b.deviceId &&
-    a.masterFingerprint === b.masterFingerprint &&
-    a.generation === b.generation &&
-    a.catalogHash === b.catalogHash &&
-    a.commit === b.commit &&
-    a.masterPublicKey === b.masterPublicKey
-  );
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-function base64ToBytes(value: string): Uint8Array {
-  if (
-    value.length > 14 * 1024 * 1024 ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
-  )
-    throw new Error('cached catalog invalid; re-enrollment required');
-  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object') return false;
-  return !Array.isArray(value);
-}
-
-function isRepository(value: unknown): value is { owner: string; name: string } {
-  if (!isRecord(value)) return false;
-  if (typeof value.owner !== 'string') return false;
-  return typeof value.name === 'string';
-}
-
-const ROLLBACK_STRING_FIELDS = ['deviceId', 'masterFingerprint', 'masterPublicKey', 'catalogHash', 'commit'] as const;
-
-function hasRollbackFields(value: Record<string, unknown>): boolean {
-  if (!Number.isSafeInteger(value.generation)) return false;
-  return ROLLBACK_STRING_FIELDS.every((field) => typeof value[field] === 'string');
-}
-
-function isRollbackRecord(value: unknown): value is RollbackRecord {
-  if (!isRecord(value)) return false;
-  if (!isRepository(value.repository)) return false;
-  return hasRollbackFields(value);
+  const field = (await readEntry(entryId, passphrase))?.fields.find((item) => item.name === fieldName);
+  if (field === undefined) return null;
+  if (fieldName !== 'otp') return field.value;
+  return otpCode(field.value, new Date()).catch(() => null);
 }

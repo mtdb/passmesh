@@ -161,13 +161,13 @@ function fieldRow(context: FieldContext, name: string): HTMLDivElement {
     void toggleReveal(context, name, controls);
   });
   copy.addEventListener('click', () => {
-    void copyField(context, name, copy);
+    void copyField(context, name);
   });
   row.append(paragraph(name, 'field-name'), value, reveal, copy, locked);
   return row;
 }
 
-async function copyField(context: FieldContext, name: string, copy: HTMLButtonElement): Promise<void> {
+async function copyField(context: FieldContext, name: string): Promise<void> {
   const grant = await authorizeSecret(context.unlockHost, 'copy this field');
   if (grant === null) return;
   const response = await send({
@@ -181,11 +181,14 @@ async function copyField(context: FieldContext, name: string, copy: HTMLButtonEl
     return;
   }
   if (grant.passphrase !== null) announceSessionChange();
-  await navigator.clipboard.writeText(response.value);
-  copy.title = 'Copied';
-  window.setTimeout(() => {
-    copy.title = `Copy ${name}`;
-  }, 1200);
+  try {
+    // Not cleared later: the browser cannot guarantee clearing the clipboard.
+    await navigator.clipboard.writeText(response.value);
+  } catch {
+    context.status.textContent = 'Could not copy to the clipboard.';
+    return;
+  }
+  context.status.textContent = `Copied ${name}.`;
 }
 
 async function toggleReveal(context: FieldContext, name: string, controls: FieldControls): Promise<void> {

@@ -1,3 +1,5 @@
+import { DEFAULT_SESSION_TIMEOUT_MS, isSessionTimeout } from '../shared/messages.js';
+
 export type SessionErrorCode = 'locked' | 'invalid-passphrase' | 'invalidated' | 'invalid-timeout';
 
 export class SessionError extends Error {
@@ -7,12 +9,18 @@ export class SessionError extends Error {
   }
 }
 
-const ALLOWED_TIMEOUTS = new Set([0, 60_000, 300_000, 900_000]);
+/** Keeps an unlocked key across worker restarts; see secret-key-store.ts. */
+export type SessionPersistence<Key> = {
+  save(key: Key, expiresAt: number): Promise<void>;
+  load(): Promise<{ key: Key; expiresAt: number } | null>;
+  clear(): Promise<void>;
+};
 
 /**
- * Holds an unlocked key only in service-worker memory. Deadlines are absolute;
- * activity never extends them. Callers must discard operation results if this
- * class reports invalidation.
+ * Holds an unlocked key in worker memory and, when persistence is given, in
+ * memory-only session storage so a worker restart keeps it. Deadlines are
+ * absolute; activity never extends them. Callers must discard operation
+ * results if this class reports invalidation.
  */
 export class SecretSession<Key> {
   private key: Key | null = null;
@@ -21,11 +29,12 @@ export class SecretSession<Key> {
 
   constructor(
     private readonly unlockKey: (passphrase: string) => Promise<Key>,
-    private readonly timeoutMs = 300_000,
+    private readonly timeoutMs: number = DEFAULT_SESSION_TIMEOUT_MS,
     private readonly now: () => number = Date.now,
     private readonly wipe: (key: Key) => void = () => {},
+    private readonly persistence: SessionPersistence<Key> | null = null,
   ) {
-    if (!ALLOWED_TIMEOUTS.has(timeoutMs)) throw new SessionError('invalid-timeout');
+    if (!isSessionTimeout(timeoutMs)) throw new SessionError('invalid-timeout');
   }
 
   get unlocked(): boolean {
@@ -40,11 +49,27 @@ export class SecretSession<Key> {
     return this.key === null ? 0 : this.expiresAt;
   }
 
+  /** Adopts a key saved before a worker restart if its deadline has not passed. */
+  async restore(): Promise<void> {
+    if (this.timeoutMs === 0 || this.persistence === null) return;
+    const epoch = this.epoch;
+    const saved = await this.persistence.load();
+    if (saved === null) return;
+    const remaining = saved.expiresAt - this.now();
+    if (epoch === this.epoch && this.key === null && remaining > 0 && remaining <= this.timeoutMs) {
+      this.key = saved.key;
+      this.expiresAt = saved.expiresAt;
+      return;
+    }
+    this.wipe(saved.key);
+    if (epoch === this.epoch && this.key === null) await this.persistence.clear();
+  }
+
   async unlock(passphrase: string): Promise<void> {
     if (this.timeoutMs === 0) throw new SessionError('invalid-timeout');
     if (passphrase.length === 0) throw new SessionError('invalid-passphrase');
-    const epoch = ++this.epoch;
-    this.clearKey();
+    this.lock();
+    const epoch = this.epoch;
     const key = await this.unlockKey(passphrase);
     if (epoch !== this.epoch) {
       this.wipe(key);
@@ -52,6 +77,19 @@ export class SecretSession<Key> {
     }
     this.key = key;
     this.expiresAt = this.now() + this.timeoutMs;
+    await this.persist(key, epoch);
+  }
+
+  private async persist(key: Key, epoch: number): Promise<void> {
+    if (this.persistence === null) return;
+    try {
+      await this.persistence.save(key, this.expiresAt);
+    } catch {
+      // The unlock still holds in worker memory; it just ends if the worker stops.
+      return;
+    }
+    // A lock while saving issued its clear first; clear again so the save cannot outlive it.
+    if (epoch !== this.epoch) await this.persistence.clear();
   }
 
   async withKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
@@ -63,8 +101,7 @@ export class SecretSession<Key> {
     passphrase: string | null,
     operation: (key: Key) => Promise<Result>,
   ): Promise<Result> {
-    if (passphrase === null) throw new SessionError('locked');
-    if (passphrase.length === 0) throw new SessionError('locked');
+    if (passphrase === null || passphrase.length === 0) throw new SessionError('locked');
     const epoch = ++this.epoch;
     const key = await this.unlockKey(passphrase);
     try {
@@ -87,20 +124,17 @@ export class SecretSession<Key> {
       throw new SessionError('locked');
     }
     const epoch = this.epoch;
-    const key = this.key;
-    const result = await operation(key);
+    const result = await operation(this.key);
     if (epoch !== this.epoch || !this.unlocked) throw new SessionError('invalidated');
     return result;
   }
 
   lock(): void {
     this.epoch++;
-    this.clearKey();
-  }
-
-  private clearKey(): void {
     if (this.key !== null) this.wipe(this.key);
     this.key = null;
     this.expiresAt = 0;
+    // If this clear fails, the expiry alarm and the deadline check on restore still remove the copy.
+    this.persistence?.clear().catch(() => undefined);
   }
 }

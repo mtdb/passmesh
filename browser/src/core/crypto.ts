@@ -1,6 +1,7 @@
 import * as openpgp from 'openpgp';
+import { isUuid } from '../shared/guards.js';
+import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES } from './format.js';
 
-const MAX_PLAINTEXT = 10 * 1024 * 1024;
 export type DecryptFailure = 'message-format' | 'decryption' | 'signature';
 
 export class DecryptVerificationError extends Error {
@@ -14,7 +15,7 @@ export async function parsePublicKey(armored: string): Promise<openpgp.PublicKey
   if (!armored.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----') || armored.includes('PRIVATE KEY'))
     throw new Error('invalid master key');
   const key = await openpgp.readKey({ armoredKey: armored });
-  if (key.isPrivate() || key.getKeys().length < 1) throw new Error('invalid master key');
+  if (key.isPrivate()) throw new Error('invalid master key');
   return key;
 }
 
@@ -32,29 +33,22 @@ export type DeviceKeys = {
   skPrivateKey: string;
 };
 
+/** An OpenPGP v4 Ed25519 key with an X25519 subkey, the Core key profile. */
+function generateDeviceKey(passphrase?: string) {
+  return openpgp.generateKey({
+    type: 'ecc',
+    curve: 'ed25519Legacy',
+    userIDs: [{ name: 'passmesh' }],
+    subkeys: [{ curve: 'curve25519Legacy' }],
+    ...(passphrase === undefined ? {} : { passphrase }),
+    format: 'armored',
+  });
+}
+
 export async function generateDeviceKeys(passphrase: string, deviceId = crypto.randomUUID()): Promise<DeviceKeys> {
-  if (
-    passphrase.length === 0 ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)
-  )
-    throw new Error('invalid device key parameters');
-  const [ck, sk] = await Promise.all([
-    openpgp.generateKey({
-      type: 'ecc',
-      curve: 'ed25519Legacy',
-      userIDs: [{ name: 'passmesh' }],
-      subkeys: [{ curve: 'curve25519Legacy' }],
-      format: 'armored',
-    }),
-    openpgp.generateKey({
-      type: 'ecc',
-      curve: 'ed25519Legacy',
-      userIDs: [{ name: 'passmesh' }],
-      subkeys: [{ curve: 'curve25519Legacy' }],
-      passphrase,
-      format: 'armored',
-    }),
-  ]);
+  if (passphrase.length === 0 || !isUuid(deviceId)) throw new Error('invalid device key parameters');
+  // CK unlocks without a passphrase so entry names are listed automatically.
+  const [ck, sk] = await Promise.all([generateDeviceKey(), generateDeviceKey(passphrase)]);
   return {
     deviceId,
     ckPublicKey: ck.publicKey,
@@ -64,8 +58,8 @@ export async function generateDeviceKeys(passphrase: string, deviceId = crypto.r
   };
 }
 
-export async function fingerprint(key: openpgp.PublicKey): Promise<string> {
-  return (await key.getFingerprint()).toLowerCase();
+export function fingerprint(key: openpgp.PublicKey): string {
+  return key.getFingerprint().toLowerCase();
 }
 
 type DecryptResult = Awaited<ReturnType<typeof openpgp.decrypt>>;
@@ -83,9 +77,9 @@ export async function decryptVerified(
   ciphertext: Uint8Array,
   privateKey: openpgp.PrivateKey,
   master: openpgp.PublicKey,
-  limit = MAX_PLAINTEXT,
+  limit = MAX_CATALOG_BYTES,
 ): Promise<Uint8Array> {
-  if (ciphertext.byteLength > limit + 256 * 1024) throw new Error('encrypted file too large');
+  if (ciphertext.byteLength > limit + CIPHER_OVERHEAD) throw new Error('encrypted file too large');
   const message = await classified('message-format', () => openpgp.readMessage({ binaryMessage: ciphertext }));
   const { data, signatures } = await classified('decryption', () =>
     openpgp.decrypt({

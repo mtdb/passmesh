@@ -13,6 +13,7 @@ import {
   openPopup,
   pendingView,
   stats,
+  stopWorker,
   test,
   waitForRequest,
 } from '../support/fixtures.mjs';
@@ -128,7 +129,9 @@ test('a target replaced after the request receives nothing', async ({ context, w
   await page.getByRole('button', { name: 'Replace form' }).click();
   await expect(page.locator('form[data-replaced]')).toHaveCount(1);
   const popup = await openPopup(context, extensionId);
-  expect(await choose(popup, 'spike/alpha-primary')).toBe('Not filled (target-disconnected).');
+  expect(await choose(popup, 'spike/alpha-primary')).toBe(
+    'Not filled: The field is no longer on the page. Click the passmesh icon in the field again.',
+  );
   await expect(page.locator('#username')).toHaveValue('');
   await expect(page.locator('#password')).toHaveValue('');
 });
@@ -143,7 +146,9 @@ test('navigation before selection: the new document receives nothing', async ({ 
   await page.reload();
   await decorated(page.locator('#username'));
   const popup = await openPopup(context, extensionId);
-  expect(await choose(popup, 'spike/alpha-primary')).toBe('Not filled (target-unavailable).');
+  expect(await choose(popup, 'spike/alpha-primary')).toBe(
+    'Not filled: The page changed before the fill. Click the passmesh icon in the field again.',
+  );
   await expect(page.locator('#username')).toHaveValue('');
   await expect(page.locator('#password')).toHaveValue('');
 });
@@ -181,26 +186,7 @@ test('worker restart drops pending requests and keeps working', async ({ context
   await clickIndicator(page.locator('#username'));
   await waitForRequest(worker);
 
-  // A CDP session on an extension page sees the extension's service worker.
-  // The host page has no script, so it does not wake the worker again.
-  const host = await context.newPage();
-  await host.goto(`chrome-extension://${extensionId}/THIRD_PARTY_NOTICES.md`);
-  const cdp = await context.newCDPSession(host);
-  const versions = new Map();
-  const statuses = [];
-  cdp.on('ServiceWorker.workerVersionUpdated', ({ versions: updates }) => {
-    for (const v of updates) {
-      if (!v.scriptURL.endsWith('/background.js')) continue;
-      versions.set(v.versionId, v);
-      statuses.push(v.runningStatus);
-    }
-  });
-  await cdp.send('ServiceWorker.enable');
-  await expect.poll(() => [...versions.values()].some((v) => v.runningStatus === 'running')).toBe(true);
-  statuses.length = 0;
-  for (const versionId of versions.keys()) await cdp.send('ServiceWorker.stopWorker', { versionId });
-  await expect.poll(() => statuses.includes('stopped')).toBe(true);
-  await host.close();
+  await stopWorker(context, extensionId);
 
   // The popup wakes a new worker; the old request is gone (fail closed).
   const popup = await openPopup(context, extensionId);

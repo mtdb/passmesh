@@ -1,6 +1,6 @@
 import type { Catalog, CatalogEntry, Entry } from '../core/format.js';
 import { otpCode } from '../core/otp.js';
-import type { Availability, Candidate, Field, FillValues } from '../shared/messages.js';
+import { type Availability, type Candidate, type Field, type FillValues, LOGIN_FIELDS } from '../shared/messages.js';
 import { canonicalHttpsOrigin, type OriginMapping, type OriginMappingStore } from './origin-mappings.js';
 
 export type ProviderReader = {
@@ -10,9 +10,10 @@ export type ProviderReader = {
 
 type VerifiedEntry = Pick<Entry, 'id' | 'path' | 'fields'>;
 type FieldResult = { ok: true; value?: string } | { ok: false };
-type LookupContext = { canonical: string; entryId: string; epoch: number; catalogBinding: string };
+/** Catalogs are never modified after verification, so identity tells whether one is still current. */
+type LookupContext = { canonical: string; entryId: string; epoch: number; catalog: Catalog };
 type ResolveContext = LookupContext & { entryPath: string };
-const LOGIN_FIELDS = new Set<string>(['username', 'password', 'totp']);
+const FILLABLE = new Set<string>(LOGIN_FIELDS);
 
 function parseOrigin(origin: string): string | null {
   try {
@@ -24,7 +25,7 @@ function parseOrigin(origin: string): string | null {
 
 function validRequestedFields(fields: readonly Field[]): boolean {
   if (fields.length === 0) return false;
-  return fields.every((field) => LOGIN_FIELDS.has(field));
+  return fields.every((field) => FILLABLE.has(field));
 }
 
 function matchesDescriptor(entry: VerifiedEntry | null, descriptor: CatalogEntry): boolean {
@@ -48,12 +49,16 @@ export class PassmeshCredentialProvider {
   async refresh(catalog = this.reader.syncedCatalog()): Promise<void> {
     const epoch = ++this.epoch;
     this.invalidateCache();
-    this.mappings = [];
     if (catalog === null) return;
     const mappings = await this.store.removeStale(catalog.entries.map(({ id, path }) => ({ id, path })));
     if (epoch !== this.epoch) return;
     this.catalog = catalog;
     this.mappings = mappings;
+  }
+
+  /** True when the provider already serves exactly this verified catalog. */
+  serves(catalog: Catalog): boolean {
+    return this.catalog === catalog;
   }
 
   /** Fail closed immediately when sync, lock, or reset invalidates provider state. */
@@ -95,7 +100,7 @@ export class PassmeshCredentialProvider {
     if (canonical === null) return null;
     if (catalog === null) return null;
     if (!validRequestedFields(fields)) return null;
-    const context: LookupContext = { canonical, entryId, epoch: this.epoch, catalogBinding: catalogKey(catalog) };
+    const context: LookupContext = { canonical, entryId, epoch: this.epoch, catalog };
     const descriptor = await this.boundDescriptor(context, catalog);
     if (descriptor === null) return null;
     const entry = await this.verifiedEntry(context, descriptor, passphrase);
@@ -176,13 +181,10 @@ export class PassmeshCredentialProvider {
   }
 
   private isCurrent(context: LookupContext): boolean {
-    const liveCatalog = this.reader.syncedCatalog();
     return (
       context.epoch === this.epoch &&
-      this.catalog !== null &&
-      catalogKey(this.catalog) === context.catalogBinding &&
-      liveCatalog !== null &&
-      catalogKey(liveCatalog) === context.catalogBinding
+      this.catalog === context.catalog &&
+      this.reader.syncedCatalog() === context.catalog
     );
   }
 
@@ -209,8 +211,4 @@ export class PassmeshCredentialProvider {
       .filter((entry) => allowed.has(`${entry.id}\n${entry.path}`))
       .map(({ id, path, fields }) => ({ id, path, fields }));
   }
-}
-
-function catalogKey(catalog: Catalog): string {
-  return JSON.stringify({ device: catalog.device_id, generation: catalog.generation, entries: catalog.entries });
 }

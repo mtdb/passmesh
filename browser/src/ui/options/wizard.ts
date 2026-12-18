@@ -1,11 +1,12 @@
 // Setup steps 1-3: repository and token, device name, secret key passphrase.
 // The result is a pending enrollment whose public request goes to the master.
 
+import { SESSION_KEYS } from '../../shared/storage-keys.js';
 import { isRecord, send } from '../api.js';
 import { createButton, element, labeledInput, paragraph, statusLine } from '../dom.js';
 
 export const TOTAL_STEPS = 5;
-const REPOSITORY_DRAFT = 'passmesh.enrollment.repositoryDraft';
+const REPOSITORY_DRAFT = SESSION_KEYS.repositoryDraft;
 const STEPS = [
   { title: 'Connect your vault', intro: 'Start with the GitHub repository that holds your encrypted vault.' },
   { title: 'Name this browser', intro: 'Give this reader a recognizable name for the vault master.' },

@@ -1,0 +1,267 @@
+// Commands from the extension's own popup and options page. Each message type
+// has a fixed key set; anything else is ignored. Fill authorization stays in
+// the broker and is limited to the popup.
+
+import type { Catalog } from '../core/format.js';
+import { hasExactKeys, hasStringFields, isRecord, isUuid } from '../shared/guards.js';
+import { isIconDataUrl, isPassphrase } from '../shared/messages.js';
+import { invalidatePendingAuthorization } from './broker.js';
+import { type EnrollmentInput, pinMaster, publicEnrollment, startEnrollment } from './enrollment.js';
+import { readPendingEnrollment, replaceRepositoryToken } from './enrollment-store.js';
+import { removeStaleEntryIcons, storeEntryIcon } from './entry-icons.js';
+import { isCurrent, isResetting, requestEpoch, runIfCurrent, runReset, runSerialized } from './lifecycle.js';
+import type { OriginMappingStore } from './origin-mappings.js';
+import type { PassmeshCredentialProvider } from './passmesh-provider.js';
+import { resetLocalEnrollment } from './reset.js';
+import { downloadSiteIcon } from './site-icon.js';
+import {
+  currentReadEpoch,
+  lockVault,
+  quiesceVault,
+  readFieldValue,
+  restoreVault,
+  resumeVault,
+  secretSessionState,
+  setSessionTimeout,
+  syncedCatalog,
+  syncVault,
+  unlockVault,
+} from './sync.js';
+
+type Message = Record<string, unknown>;
+type Route = { keys: readonly string[]; handle: (message: Message, epoch: number) => Promise<unknown> };
+
+const TRUSTED_PAGES = new Set(['/popup.html', '/options.html']);
+const ENROLLMENT_KEYS = ['repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'] as const;
+const extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
+
+/** The toolbar popup and the options page, identified by browser metadata. */
+function isTrustedPageSender(sender: chrome.runtime.MessageSender): boolean {
+  if (sender.id !== chrome.runtime.id || sender.url === undefined) return false;
+  try {
+    const url = new URL(sender.url);
+    return url.origin === extensionOrigin && TRUSTED_PAGES.has(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function knownEntry(entryId: unknown): entryId is string {
+  return isUuid(entryId) && syncedCatalog()?.entries.some((entry) => entry.id === entryId) === true;
+}
+
+export class TrustedPages {
+  private readonly routes: Readonly<Record<string, Route>> = {
+    'passmesh:reset': { keys: [], handle: () => this.reset() },
+    'passmesh:enrollment-state': { keys: [], handle: () => this.enrollmentState() },
+    'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => this.enroll(message, epoch) },
+    'passmesh:pin-master': { keys: ['fingerprint'], handle: (message, epoch) => this.pin(message, epoch) },
+    'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => this.replaceToken(message, epoch) },
+    'passmesh:sync': { keys: [], handle: (_message, epoch) => this.sync(epoch) },
+    'passmesh:catalog': { keys: [], handle: (_message, epoch) => this.catalog(epoch) },
+    'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
+    'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
+    'passmesh:unlock': { keys: ['passphrase'], handle: (message) => this.unlock(message) },
+    'passmesh:lock': { keys: [], handle: (_message, epoch) => this.lock(epoch) },
+    'passmesh:read-field': {
+      keys: ['entryId', 'fieldName', 'passphrase'],
+      handle: (message) => this.readField(message),
+    },
+    'passmesh:origin-mappings': { keys: [], handle: () => this.originMappings() },
+    'passmesh:set-origin-mapping': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => this.changeMapping('set', message, epoch),
+    },
+    'passmesh:remove-origin-mapping': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => this.changeMapping('remove', message, epoch),
+    },
+    'passmesh:set-entry-icon': { keys: ['entryId', 'image'], handle: (message, epoch) => this.setIcon(message, epoch) },
+    'passmesh:fetch-site-icon': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => this.fetchSiteIcon(message, epoch),
+    },
+  };
+
+  constructor(
+    private readonly provider: PassmeshCredentialProvider,
+    private readonly mappings: OriginMappingStore,
+  ) {}
+
+  /** Resolves to undefined for anything that is not a well-formed trusted page command. */
+  async handle(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
+    if (!isTrustedPageSender(sender) || !isRecord(message) || typeof message.type !== 'string') return undefined;
+    const route = Object.hasOwn(this.routes, message.type) ? this.routes[message.type] : undefined;
+    if (route === undefined || !hasExactKeys(message, ['type', ...route.keys])) return undefined;
+    const epoch = requestEpoch();
+    if (message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
+    return route.handle(message, epoch);
+  }
+
+  /** Restores the reader after a worker restart and makes the fill provider serve its catalog. */
+  async restore(epoch: number): Promise<Catalog | null> {
+    const catalog = await restoreVault().catch(() => null);
+    if (catalog !== null && !this.provider.serves(catalog)) await this.refreshProvider(epoch);
+    return isCurrent(epoch) ? catalog : null;
+  }
+
+  /** Startup and install sync. Its result is not shown; the next sync or popup reports state. */
+  async syncInBackground(): Promise<void> {
+    await this.sync(requestEpoch()).catch(() => undefined);
+  }
+
+  /** Links the pending fill's origin from the popup; false if the catalog changed meanwhile. */
+  async linkPending(origin: string, entryId: string): Promise<boolean> {
+    const catalog = syncedCatalog();
+    const entry = catalog?.entries.find((item) => item.id === entryId);
+    if (!catalog || !entry) return false;
+    return runIfCurrent(requestEpoch(), async () => {
+      if (syncedCatalog() !== catalog) return false;
+      await this.mappings.set(origin, entryId, entry.path);
+      await this.provider.refresh(catalog);
+      return true;
+    }).catch(() => false);
+  }
+
+  /** Pending fills and in-flight resolves stop at once when state changes. */
+  private invalidateFills(): void {
+    invalidatePendingAuthorization();
+    this.provider.invalidate();
+  }
+
+  /**
+   * Refreshing writes mapping and icon storage, so it is serialized and skipped
+   * for requests that a reset made stale; a reset cleanup is never undone.
+   */
+  private async refreshProvider(epoch: number): Promise<void> {
+    await runSerialized(async () => {
+      if (!isCurrent(epoch)) return;
+      const catalog = syncedCatalog();
+      await this.provider.refresh(catalog);
+      if (catalog !== null) await removeStaleEntryIcons(new Set(catalog.entries.map((entry) => entry.id)));
+    });
+  }
+
+  private async reset(): Promise<unknown> {
+    const result = await runReset(() =>
+      resetLocalEnrollment(true, {
+        quiesce: async () => {
+          this.invalidateFills();
+          await quiesceVault();
+        },
+      }),
+    );
+    if (result === null) return { ok: false, reason: 'reset-in-progress' };
+    if (result.ok) resumeVault();
+    return result;
+  }
+
+  private async enrollmentState(): Promise<unknown> {
+    const state = await readPendingEnrollment();
+    return state === null ? null : publicEnrollment(state);
+  }
+
+  private async enroll(message: Message, epoch: number): Promise<unknown> {
+    return hasStringFields(message, ENROLLMENT_KEYS) ? startEnrollment(message as EnrollmentInput, epoch) : undefined;
+  }
+
+  private async pin(message: Message, epoch: number): Promise<unknown> {
+    return typeof message.fingerprint === 'string' ? pinMaster(message.fingerprint, epoch) : undefined;
+  }
+
+  private async replaceToken(message: Message, epoch: number): Promise<unknown> {
+    const token = message.token;
+    if (typeof token !== 'string') return { ok: false };
+    const replaced = await runIfCurrent(epoch, () => replaceRepositoryToken(token)).catch(() => false);
+    if (!replaced) return { ok: false };
+    this.invalidateFills();
+    return { ok: true };
+  }
+
+  private async sync(epoch: number): Promise<unknown> {
+    this.invalidateFills();
+    const result = await syncVault();
+    if (!isCurrent(epoch)) return { ok: false, status: 'error' };
+    await this.refreshProvider(epoch);
+    return result;
+  }
+
+  private async catalog(epoch: number): Promise<unknown> {
+    const catalog = syncedCatalog() ?? (await this.restore(epoch));
+    if (catalog === null) return { ok: false };
+    return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
+  }
+
+  private async unlock(message: Message): Promise<unknown> {
+    if (!isPassphrase(message.passphrase)) return { ok: false };
+    invalidatePendingAuthorization();
+    return unlockVault(message.passphrase);
+  }
+
+  private async lock(epoch: number): Promise<unknown> {
+    this.invalidateFills();
+    const result = await lockVault();
+    await this.refreshProvider(epoch);
+    return result;
+  }
+
+  private async readField(message: Message): Promise<unknown> {
+    const { entryId, fieldName, passphrase } = message;
+    if (typeof entryId !== 'string' || typeof fieldName !== 'string') return null;
+    if (passphrase !== null && !isPassphrase(passphrase)) return null;
+    const epoch = currentReadEpoch();
+    const value = await readFieldValue(entryId, fieldName, passphrase);
+    return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
+  }
+
+  private async originMappings(): Promise<unknown> {
+    if (syncedCatalog() === null) return { ok: false };
+    return { ok: true, mappings: await this.mappings.list() };
+  }
+
+  private async changeMapping(change: 'set' | 'remove', message: Message, epoch: number): Promise<unknown> {
+    const { origin, entryId } = message;
+    const catalog = syncedCatalog();
+    const entry = catalog?.entries.find((item) => item.id === entryId);
+    if (typeof origin !== 'string' || !catalog || !entry) return { ok: false };
+    this.invalidateFills();
+    try {
+      await runIfCurrent(epoch, () =>
+        change === 'set' ? this.mappings.set(origin, entry.id, entry.path) : this.mappings.remove(origin, entry.id),
+      );
+      return isCurrent(epoch) && syncedCatalog() === catalog ? { ok: true } : { ok: false };
+    } catch {
+      return { ok: false };
+    } finally {
+      await this.refreshProvider(epoch);
+    }
+  }
+
+  private async setIcon(message: Message, epoch: number): Promise<unknown> {
+    const { entryId, image } = message;
+    if (!knownEntry(entryId) || (image !== null && !isIconDataUrl(image))) return { ok: false };
+    try {
+      await runIfCurrent(epoch, async () => {
+        if (!knownEntry(entryId)) throw new Error('entry unavailable');
+        await storeEntryIcon(entryId, image);
+      });
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  /** Downloads /favicon.ico only for an origin the user linked to this entry. */
+  private async fetchSiteIcon(message: Message, epoch: number): Promise<unknown> {
+    const { origin, entryId } = message;
+    if (typeof origin !== 'string' || !knownEntry(entryId)) return { ok: false };
+    try {
+      const linked = (await this.mappings.list()).some((row) => row.origin === origin && row.entryId === entryId);
+      if (!linked || !isCurrent(epoch)) return { ok: false };
+      const icon = await downloadSiteIcon(origin);
+      return isCurrent(epoch) ? icon : { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  }
+}

@@ -24,7 +24,7 @@ const captures: Capture[] = [];
 const stats = startBroker({
   provider: new FakeProvider([...LOGIN_ENTRIES, CARD]),
   fields: [...LOGIN_FIELDS, ...CARD_FIELDS],
-  extra: (message, sender) => {
+  extra: async (message, sender) => {
     const m = message as { type?: unknown; trigger?: unknown; shape?: unknown };
     if (
       m.type === 'passmesh:session-state' &&
@@ -32,12 +32,12 @@ const stats = startBroker({
       sender.origin === new URL(chrome.runtime.getURL('/')).origin &&
       sender.url?.endsWith('/popup.html')
     ) {
-      return Promise.resolve({ unlocked: false, timeoutMs: 300_000 });
+      return { unlocked: false, timeoutMs: 300_000 };
     }
     if (m.type !== 'harness:store-form-data' || sender.id !== chrome.runtime.id) return undefined;
     captures.push({ origin: sender.origin, trigger: String(m.trigger), shape: m.shape });
-    return Promise.resolve(true);
+    return true;
   },
 });
-(globalThis as { __passmeshSpike?: unknown }).__passmeshSpike = stats;
+(globalThis as { __passmeshStats?: unknown }).__passmeshStats = stats;
 (globalThis as { __passmeshHarness?: unknown }).__passmeshHarness = { captures };

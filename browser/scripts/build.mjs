@@ -73,7 +73,9 @@ function manifest(variant) {
     options_ui: { page: 'options.html', open_in_tab: true },
     // Production may fill on any HTTPS site (owner decision, 2026-12-18). Fills
     // still need an exact-origin binding and a selection in the trusted popup.
-    permissions: ['activeTab', 'favicon', 'storage'],
+    // alarms: ends a timed unlock kept in storage.session at its deadline.
+    // unlimitedStorage: the encrypted catalog cache may exceed the 10 MB local quota.
+    permissions: ['activeTab', 'alarms', 'favicon', 'storage', 'unlimitedStorage'],
     host_permissions: readerTest
       ? ['https://api.localhost/*', 'https://*.localhost/*']
       : test
@@ -103,6 +105,9 @@ async function bundle(entry, outfile, metafile, variant) {
     target: 'chrome127',
     define: {
       __PASSMESH_TEST__: variant === 'test' ? 'true' : 'false',
+      // Global name of the broker counters for end-to-end tests; empty, and so
+      // absent from the bundle, in the production build.
+      __PASSMESH_STATS_GLOBAL__: JSON.stringify(variant === 'extension' ? '' : '__passmeshStats'),
       __PASSMESH_GITHUB_API__: JSON.stringify(
         variant === 'reader-test' ? 'https://api.localhost:8443' : 'https://api.github.com',
       ),
