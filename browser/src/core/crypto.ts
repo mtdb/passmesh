@@ -68,6 +68,17 @@ export async function fingerprint(key: openpgp.PublicKey): Promise<string> {
   return (await key.getFingerprint()).toLowerCase();
 }
 
+type DecryptResult = Awaited<ReturnType<typeof openpgp.decrypt>>;
+
+/** Runs one OpenPGP step and reports any failure as `reason`. */
+async function classified<Result>(reason: DecryptFailure, operation: () => Promise<Result>): Promise<Result> {
+  try {
+    return await operation();
+  } catch {
+    throw new DecryptVerificationError(reason);
+  }
+}
+
 export async function decryptVerified(
   ciphertext: Uint8Array,
   privateKey: openpgp.PrivateKey,
@@ -75,40 +86,37 @@ export async function decryptVerified(
   limit = MAX_PLAINTEXT,
 ): Promise<Uint8Array> {
   if (ciphertext.byteLength > limit + 256 * 1024) throw new Error('encrypted file too large');
-  let message: Awaited<ReturnType<typeof openpgp.readMessage>>;
-  try {
-    message = await openpgp.readMessage({ binaryMessage: ciphertext });
-  } catch {
-    throw new DecryptVerificationError('message-format');
-  }
-  let decrypted: Awaited<ReturnType<typeof openpgp.decrypt>>;
-  try {
-    decrypted = await openpgp.decrypt({
+  const message = await classified('message-format', () => openpgp.readMessage({ binaryMessage: ciphertext }));
+  const { data, signatures } = await classified('decryption', () =>
+    openpgp.decrypt({
       message,
       decryptionKeys: privateKey,
       verificationKeys: master,
       expectSigned: true,
       format: 'binary',
       config: { maxDecompressedMessageSize: limit },
-    });
-  } catch {
-    throw new DecryptVerificationError('decryption');
-  }
-  const { data, signatures } = decrypted;
-  if (signatures.length !== 1) throw new DecryptVerificationError('signature');
-  const signature = signatures[0];
-  if (!signature) throw new DecryptVerificationError('signature');
-  try {
-    await signature.verified;
-  } catch {
-    throw new DecryptVerificationError('signature');
-  }
+    }),
+  );
+  await requireMasterSignature(signatures, master);
+  return boundedCopy(data, limit);
+}
+
+async function requireMasterSignature(
+  signatures: DecryptResult['signatures'],
+  master: openpgp.PublicKey,
+): Promise<void> {
+  const [signature] = signatures;
+  if (signatures.length !== 1 || !signature) throw new DecryptVerificationError('signature');
+  await classified('signature', () => signature.verified);
   // Go signs with the master primary key. Accept only that key ID, not one of
   // its subkeys. The verification promise above was produced using this exact
   // pinned key as the sole verification key; the ID is only an additional
   // binding check after cryptographic verification, never the trust anchor.
   if (signature.keyID.toHex().toLowerCase() !== master.getKeyID().toHex().toLowerCase())
     throw new DecryptVerificationError('signature');
+}
+
+function boundedCopy(data: DecryptResult['data'], limit: number): Uint8Array {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.byteLength > limit) throw new Error('decrypted file too large');
   const copy = new Uint8Array(bytes.byteLength);

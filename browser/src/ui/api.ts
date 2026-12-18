@@ -120,11 +120,11 @@ export function syncFailureMessage(reason: unknown): string {
 }
 
 export function parseCatalogView(value: unknown): CatalogEntryView[] | null {
-  if (!isRecord(value) || value.ok !== true) return null;
-  if (!Array.isArray(value.entries) || value.entries.length > MAX_ROWS) return null;
+  const candidates = responseRows(value, 'entries');
+  if (candidates === null) return null;
   const entries: CatalogEntryView[] = [];
   const ids = new Set<string>();
-  for (const candidate of value.entries) {
+  for (const candidate of candidates) {
     const entry = parseCatalogEntry(candidate);
     if (entry === null || ids.has(entry.id)) return null;
     ids.add(entry.id);
@@ -148,18 +148,21 @@ function parseFields(value: unknown): string[] | null {
   return valid ? (value as string[]) : null;
 }
 
+/** The bounded row array of a successful list response, or null. */
+function responseRows(value: unknown, key: string): unknown[] | null {
+  if (!isRecord(value) || value.ok !== true) return null;
+  const rows = value[key];
+  return Array.isArray(rows) && rows.length <= MAX_ROWS ? rows : null;
+}
+
 /** Mappings whose entry is no longer in the verified catalog are hidden. */
 export function parseOriginMappings(value: unknown, catalog: CatalogEntryView[]): OriginMappingView[] | null {
-  if (!isRecord(value) || value.ok !== true) return null;
-  if (!Array.isArray(value.mappings) || value.mappings.length > MAX_ROWS) return null;
-  const rows: OriginMappingView[] = [];
-  for (const candidate of value.mappings) {
-    const row = parseMappingRow(candidate);
-    if (row === null) return null;
-    const entry = catalog.find((item) => item.id === row.entryId && item.path === row.entryPath);
-    if (entry !== undefined) rows.push(row);
-  }
-  return rows;
+  const candidates = responseRows(value, 'mappings');
+  if (candidates === null) return null;
+  const rows = candidates.map(parseMappingRow);
+  if (rows.some((row) => row === null)) return null;
+  const known = new Set(catalog.map((entry) => `${entry.id}\n${entry.path}`));
+  return (rows as OriginMappingView[]).filter((row) => known.has(`${row.entryId}\n${row.entryPath}`));
 }
 
 function parseMappingRow(candidate: unknown): OriginMappingView | null {

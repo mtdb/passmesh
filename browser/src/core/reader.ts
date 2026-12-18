@@ -1,5 +1,11 @@
-import type { PrivateKey } from 'openpgp';
-import { DecryptVerificationError, decryptVerified, fingerprint, parsePublicKey } from './crypto.js';
+import type { PrivateKey, PublicKey } from 'openpgp';
+import {
+  type DecryptFailure,
+  DecryptVerificationError,
+  decryptVerified,
+  fingerprint,
+  parsePublicKey,
+} from './crypto.js';
 import {
   type Catalog,
   type CatalogEntry,
@@ -56,6 +62,24 @@ function identityChanged(
   return previous.masterFingerprint !== masterFingerprint;
 }
 
+type VerifiedMaster = { key: PublicKey; armored: string; fingerprint: string };
+
+const CATALOG_FAILURES = {
+  'message-format': 'catalog-packet',
+  decryption: 'catalog-decryption',
+  signature: 'catalog-signature',
+} as const satisfies Record<DecryptFailure, ReaderSyncFailure>;
+
+/** Runs one sync step; failures not already classified are reported as `reason`. */
+async function classified<Result>(reason: ReaderSyncFailure, operation: () => Promise<Result>): Promise<Result> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof ReaderSyncError) throw error;
+    throw new ReaderSyncError(reason);
+  }
+}
+
 export class ReaderCore {
   private accepted: ReaderState | null = null;
   constructor(
@@ -69,73 +93,55 @@ export class ReaderCore {
 
   async sync(): Promise<Catalog> {
     const snapshot = await this.github.sync(this.deviceId);
-    let master: Awaited<ReturnType<typeof parsePublicKey>>;
-    let masterPublicKey: string;
-    let actual: string;
-    try {
-      const vault = parseVault(snapshot.vault);
-      masterPublicKey = vault.master_public_key;
-      master = await parsePublicKey(masterPublicKey);
-      actual = await fingerprint(master);
-      if (actual !== this.pinnedFingerprint.toLowerCase()) throw new ReaderSyncError('master');
-    } catch (error) {
-      if (error instanceof ReaderSyncError) throw error;
-      throw new ReaderSyncError('master');
-    }
-    let plaintext: Uint8Array;
-    try {
-      const ck = await this.catalogKey();
-      // CK and SK share the same OpenPGP interface. The accessor is deferred so
-      // catalog names remain available without unlocking the secret key.
-      plaintext = await decryptVerified(snapshot.catalog, ck, master);
-    } catch (error) {
-      if (error instanceof DecryptVerificationError) {
-        const reason = {
-          'message-format': 'catalog-packet',
-          decryption: 'catalog-decryption',
-          signature: 'catalog-signature',
-        } as const;
-        throw new ReaderSyncError(reason[error.reason]);
-      }
-      throw new ReaderSyncError('catalog');
-    }
-    let catalog: Catalog;
-    try {
-      catalog = parseCatalog(plaintext, this.deviceId);
-    } catch {
-      throw new ReaderSyncError('catalog-format');
-    }
+    const master = await classified('master', () => this.verifiedMaster(snapshot.vault));
+    const plaintext = await this.decryptCatalog(snapshot.catalog, master.key);
+    const catalog = await classified('catalog-format', async () => parseCatalog(plaintext, this.deviceId));
     const catalogHash = await sha256(snapshot.catalog);
-    let previous: ReaderState | null;
-    try {
-      previous = await this.store.read();
-      if (previous && identityChanged(previous, snapshot.repository, this.deviceId, actual))
-        throw new ReaderSyncError('rollback');
-      checkRollback(previous ? { generation: previous.generation, catalogHash: previous.catalogHash } : null, {
-        generation: catalog.generation,
-        catalogHash,
-      });
-    } catch (error) {
-      if (error instanceof ReaderSyncError) throw error;
-      throw new ReaderSyncError('rollback');
-    }
+    await classified('rollback', () =>
+      this.checkPrevious(snapshot.repository, master.fingerprint, { generation: catalog.generation, catalogHash }),
+    );
     const next: ReaderState = {
       repository: snapshot.repository,
       deviceId: this.deviceId,
-      masterFingerprint: actual,
-      masterPublicKey,
+      masterFingerprint: master.fingerprint,
+      masterPublicKey: master.armored,
       generation: catalog.generation,
       catalogHash,
       commit: snapshot.commit,
       catalog,
     };
-    try {
-      await this.store.write(next);
-    } catch {
-      throw new ReaderSyncError('storage');
-    }
+    await classified('storage', () => this.store.write(next));
     this.accepted = next;
     return catalog;
+  }
+
+  private async verifiedMaster(vaultBytes: Uint8Array): Promise<VerifiedMaster> {
+    const armored = parseVault(vaultBytes).master_public_key;
+    const key = await parsePublicKey(armored);
+    const actual = await fingerprint(key);
+    if (actual !== this.pinnedFingerprint.toLowerCase()) throw new ReaderSyncError('master');
+    return { key, armored, fingerprint: actual };
+  }
+
+  private async decryptCatalog(ciphertext: Uint8Array, master: PublicKey): Promise<Uint8Array> {
+    try {
+      // CK and SK share the same OpenPGP interface. The accessor is deferred so
+      // catalog names remain available without unlocking the secret key.
+      return await decryptVerified(ciphertext, await this.catalogKey(), master);
+    } catch (error) {
+      throw new ReaderSyncError(error instanceof DecryptVerificationError ? CATALOG_FAILURES[error.reason] : 'catalog');
+    }
+  }
+
+  private async checkPrevious(
+    repository: Repository,
+    masterFingerprint: string,
+    current: { generation: number; catalogHash: string },
+  ): Promise<void> {
+    const previous = await this.store.read();
+    if (previous && identityChanged(previous, repository, this.deviceId, masterFingerprint))
+      throw new ReaderSyncError('rollback');
+    checkRollback(previous ? { generation: previous.generation, catalogHash: previous.catalogHash } : null, current);
   }
 
   async entry(
