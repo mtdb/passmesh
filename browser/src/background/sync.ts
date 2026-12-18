@@ -1,9 +1,9 @@
 import * as openpgp from 'openpgp';
 import { unlockPrivateKey } from '../core/crypto.js';
 import type { Catalog } from '../core/format.js';
-import { GitHubReader, parseRepository } from '../core/github.js';
+import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
-import { ReaderCore, type ReaderState, type StateStore } from '../core/reader.js';
+import { ReaderCore, type ReaderState, ReaderSyncError, type StateStore } from '../core/reader.js';
 import { type PendingEnrollment, readPendingEnrollment, replaceRepositoryToken } from './enrollment-store.js';
 import { SecretSession } from './session.js';
 
@@ -22,6 +22,41 @@ type RollbackRecord = Pick<
   'repository' | 'deviceId' | 'masterFingerprint' | 'masterPublicKey' | 'generation' | 'catalogHash' | 'commit'
 >;
 type EntryContext = { core: ReaderCore; session: SecretSession<openpgp.PrivateKey> };
+export type SyncFailure =
+  | 'github-auth'
+  | 'github-permission'
+  | 'github-not-found'
+  | 'github-rate-limit'
+  | 'github-network'
+  | 'github-response'
+  | 'master'
+  | 'catalog'
+  | 'catalog-format'
+  | 'catalog-decryption'
+  | 'catalog-signature'
+  | 'catalog-packet'
+  | 'rollback'
+  | 'storage'
+  | 'unknown';
+
+function syncFailure(error: unknown): SyncFailure {
+  if (error instanceof ReaderSyncError) return error.reason;
+  if (!(error instanceof GitHubError)) return 'unknown';
+  switch (error.code) {
+    case 'invalid-token':
+      return 'github-auth';
+    case 'forbidden':
+      return 'github-permission';
+    case 'not-found':
+      return 'github-not-found';
+    case 'rate-limited':
+      return 'github-rate-limit';
+    case 'network':
+      return 'github-network';
+    default:
+      return 'github-response';
+  }
+}
 
 function wipeKey(key: openpgp.PrivateKey): void {
   (key as unknown as { clearPrivateParams(): void }).clearPrivateParams();
@@ -57,7 +92,11 @@ async function createCore(enrollment: PendingEnrollment, masterFingerprint: stri
 }
 
 /** Trusted popup entry point. Catalog plaintext remains in worker memory only. */
-export async function syncVault(): Promise<{ ok: boolean; status: 'synced' | 'pending' | 'error' }> {
+export async function syncVault(): Promise<
+  | { ok: true; status: 'synced' }
+  | { ok: false; status: 'pending' }
+  | { ok: false; status: 'error'; reason: SyncFailure }
+> {
   lastCatalog = null;
   operationEpoch++;
   secretSession?.lock();
@@ -77,10 +116,10 @@ export async function syncVault(): Promise<{ ok: boolean; status: 'synced' | 'pe
     if (!core) core = await createCore(enrollment, enrollment.masterFingerprint);
     lastCatalog = await core.sync();
     return { ok: true, status: 'synced' };
-  } catch {
+  } catch (error) {
     lastCatalog = null;
     secretSession?.lock();
-    return { ok: false, status: 'error' };
+    return { ok: false, status: 'error', reason: syncFailure(error) };
   } finally {
     syncsInProgress--;
     release();

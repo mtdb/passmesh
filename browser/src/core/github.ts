@@ -104,6 +104,7 @@ async function fetchResponse(url: URL, token: string, accept: string): Promise<R
     return await fetch(url, {
       method: 'GET',
       redirect: 'error',
+      cache: 'no-store',
       signal: AbortSignal.timeout(20_000),
       headers: {
         Accept: accept,

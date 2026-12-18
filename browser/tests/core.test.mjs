@@ -397,7 +397,7 @@ async function assertMultiSignatureRejected(fixture) {
   });
   await assert.rejects(
     crypto.decryptVerified(new Uint8Array(multiplySigned), readerCK, masterPublic),
-    /signature count/,
+    (error) => error.name === 'DecryptVerificationError' && error.reason === 'signature',
     'a valid master signature plus any extra signature must be rejected',
   );
 }
@@ -595,14 +595,19 @@ async function assertBackgroundRejections(harness, fixture) {
     fetchState.currentCatalog = new Uint8Array(
       await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)),
     );
-    assert.deepEqual(await background.syncVault(), { ok: false, status: 'error' }, `${signer} must be rejected`);
+    // With expectSigned, OpenPGP.js reports a wrong signer while decrypting.
+    assert.deepEqual(
+      await background.syncVault(),
+      { ok: false, status: 'error', reason: 'catalog-decryption' },
+      `${signer} must be rejected`,
+    );
     assert.equal(background.syncedCatalog(), null, 'failed sync must release no catalog');
   }
   fetchState.currentCatalog = catalogCipher;
   storage.delete('passmesh.rollback.v1');
   assert.deepEqual(
     await background.syncVault(),
-    { ok: false, status: 'error' },
+    { ok: false, status: 'error', reason: 'rollback' },
     'missing rollback state after prior sync must fail closed',
   );
 }

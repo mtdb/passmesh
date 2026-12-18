@@ -1,6 +1,15 @@
 import * as openpgp from 'openpgp';
 
 const MAX_PLAINTEXT = 10 * 1024 * 1024;
+export type DecryptFailure = 'message-format' | 'decryption' | 'signature';
+
+export class DecryptVerificationError extends Error {
+  constructor(readonly reason: DecryptFailure) {
+    super(reason);
+    this.name = 'DecryptVerificationError';
+  }
+}
+
 export async function parsePublicKey(armored: string): Promise<openpgp.PublicKey> {
   if (!armored.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----') || armored.includes('PRIVATE KEY'))
     throw new Error('invalid master key');
@@ -66,25 +75,40 @@ export async function decryptVerified(
   limit = MAX_PLAINTEXT,
 ): Promise<Uint8Array> {
   if (ciphertext.byteLength > limit + 256 * 1024) throw new Error('encrypted file too large');
-  const message = await openpgp.readMessage({ binaryMessage: ciphertext });
-  const { data, signatures } = await openpgp.decrypt({
-    message,
-    decryptionKeys: privateKey,
-    verificationKeys: master,
-    expectSigned: true,
-    format: 'binary',
-    config: { maxDecompressedMessageSize: limit },
-  });
-  if (signatures.length !== 1) throw new Error('invalid signature count');
+  let message: Awaited<ReturnType<typeof openpgp.readMessage>>;
+  try {
+    message = await openpgp.readMessage({ binaryMessage: ciphertext });
+  } catch {
+    throw new DecryptVerificationError('message-format');
+  }
+  let decrypted: Awaited<ReturnType<typeof openpgp.decrypt>>;
+  try {
+    decrypted = await openpgp.decrypt({
+      message,
+      decryptionKeys: privateKey,
+      verificationKeys: master,
+      expectSigned: true,
+      format: 'binary',
+      config: { maxDecompressedMessageSize: limit },
+    });
+  } catch {
+    throw new DecryptVerificationError('decryption');
+  }
+  const { data, signatures } = decrypted;
+  if (signatures.length !== 1) throw new DecryptVerificationError('signature');
   const signature = signatures[0];
-  if (!signature) throw new Error('invalid signature');
-  await signature.verified;
+  if (!signature) throw new DecryptVerificationError('signature');
+  try {
+    await signature.verified;
+  } catch {
+    throw new DecryptVerificationError('signature');
+  }
   // Go signs with the master primary key. Accept only that key ID, not one of
   // its subkeys. The verification promise above was produced using this exact
   // pinned key as the sole verification key; the ID is only an additional
   // binding check after cryptographic verification, never the trust anchor.
   if (signature.keyID.toHex().toLowerCase() !== master.getKeyID().toHex().toLowerCase())
-    throw new Error('signature is not from the pinned master primary key');
+    throw new DecryptVerificationError('signature');
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.byteLength > limit) throw new Error('decrypted file too large');
   const copy = new Uint8Array(bytes.byteLength);

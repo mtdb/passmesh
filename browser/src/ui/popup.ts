@@ -46,6 +46,23 @@ type SyncView = {
   viewEpoch: number;
 };
 
+type SyncFailure =
+  | 'github-auth'
+  | 'github-permission'
+  | 'github-not-found'
+  | 'github-rate-limit'
+  | 'github-network'
+  | 'github-response'
+  | 'master'
+  | 'catalog'
+  | 'catalog-format'
+  | 'catalog-decryption'
+  | 'catalog-signature'
+  | 'catalog-packet'
+  | 'rollback'
+  | 'storage'
+  | 'unknown';
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -518,10 +535,14 @@ async function synchronizeCatalog(view: SyncView, sync: HTMLButtonElement, brows
   view.entries.append(paragraph('Catalog view cleared while sync runs.', 'hint'));
   view.status.textContent = 'Checking the catalog…';
   try {
-    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:sync' })) as { ok?: unknown; status?: unknown };
+    const result = (await chrome.runtime.sendMessage({ type: 'passmesh:sync' })) as {
+      ok?: unknown;
+      status?: unknown;
+      reason?: unknown;
+    };
     applySyncResult(view, browse, result);
   } catch {
-    view.status.textContent = 'Catalog sync could not be completed.';
+    view.status.textContent = syncFailureMessage('unknown');
   } finally {
     sync.disabled = false;
     await refreshSessionState(view);
@@ -531,7 +552,7 @@ async function synchronizeCatalog(view: SyncView, sync: HTMLButtonElement, brows
 function applySyncResult(
   view: SyncView,
   browse: HTMLButtonElement,
-  result: { ok?: unknown; status?: unknown } | null,
+  result: { ok?: unknown; status?: unknown; reason?: unknown } | null,
 ): void {
   if (result?.ok === true && result.status === 'synced') {
     view.catalogFresh = true;
@@ -543,7 +564,31 @@ function applySyncResult(
     view.status.textContent = 'No published catalog is ready yet. Try again after the master publishes.';
     return;
   }
-  view.status.textContent = 'Catalog sync could not be completed.';
+  view.status.textContent = syncFailureMessage(result?.reason);
+}
+
+function syncFailureMessage(reason: unknown): string {
+  const messages: Record<SyncFailure, string> = {
+    'github-auth': 'GitHub rejected the token. Replace it with a valid token for this repository.',
+    'github-permission': 'GitHub denied access. Check that the token has Contents: read permission.',
+    'github-not-found': 'GitHub could not find the branch or a required vault file.',
+    'github-rate-limit': 'GitHub rate limit reached. Wait before syncing again.',
+    'github-network': 'Could not reach GitHub. Check your connection and try again.',
+    'github-response': 'GitHub returned an unexpected response. Try again later.',
+    master: 'The vault master key could not be verified. Check the pinned master fingerprint.',
+    catalog: 'The catalog could not be decrypted or its signature could not be verified. Check the device enrollment.',
+    'catalog-packet': 'The catalog is not a readable OpenPGP message. Check the published catalog file.',
+    'catalog-decryption':
+      'The catalog could not be decrypted or was not signed by the pinned master. Check that the master approved this browser device.',
+    'catalog-signature': 'The catalog signature could not be verified with the pinned master key.',
+    'catalog-format': 'The decrypted catalog has an unsupported or invalid format.',
+    rollback: 'The catalog conflicts with saved rollback protection. Check the master vault state.',
+    storage: 'The verified catalog could not be saved in this browser profile.',
+    unknown: 'Catalog sync failed for an unexpected reason.',
+  };
+  return typeof reason === 'string' && Object.hasOwn(messages, reason)
+    ? messages[reason as SyncFailure]
+    : messages.unknown;
 }
 
 async function browseCatalog(view: SyncView, browse: HTMLButtonElement): Promise<void> {
