@@ -275,26 +275,40 @@ function isOnPage(element: Element): boolean {
   return left + rect.width > 0 && top + rect.height > 0 && left < scrollWidth && top < scrollHeight;
 }
 
-function isHitTestable(element: Element): boolean {
-  const rect = element.getBoundingClientRect();
-  const x = rect.left + rect.width / 2;
-  const y = rect.top + rect.height / 2;
-  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
-
+function shadowRoots(element: Element): ShadowRoot[] {
   const roots: ShadowRoot[] = [];
   let root = element.getRootNode();
   while (root instanceof ShadowRoot) {
     roots.push(root);
     root = root.host.getRootNode();
   }
+  return roots;
+}
+
+function isInsideViewport(x: number, y: number): boolean {
+  if (x < 0) return false;
+  if (y < 0) return false;
+  if (x >= window.innerWidth) return false;
+  return y < window.innerHeight;
+}
+
+function acceptsHit(expected: Element, hit: Element | null): boolean {
+  if (hit === expected) return true;
+  return expected.contains(hit);
+}
+
+function isHitTestable(element: Element): boolean {
+  const rect = element.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (!isInsideViewport(x, y)) return false;
+
   let expected: Element = element;
-  for (const shadowRoot of roots) {
-    const hit = shadowRoot.elementFromPoint(x, y);
-    if (hit !== expected && !expected.contains(hit)) return false;
+  for (const shadowRoot of shadowRoots(element)) {
+    if (!acceptsHit(expected, shadowRoot.elementFromPoint(x, y))) return false;
     expected = shadowRoot.host;
   }
-  const hit = document.elementFromPoint(x, y);
-  return hit === expected || expected.contains(hit);
+  return acceptsHit(expected, document.elementFromPoint(x, y));
 }
 
 // The "visually hidden" pattern: clip-path or legacy clip on the element or

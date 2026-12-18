@@ -19,6 +19,13 @@ export interface StateStore {
   write(state: ReaderState): Promise<void>;
 }
 
+function identityChanged(previous: ReaderState, repository: Repository, deviceId: string, masterFingerprint: string): boolean {
+  if (previous.repository.owner !== repository.owner) return true;
+  if (previous.repository.name !== repository.name) return true;
+  if (previous.deviceId !== deviceId) return true;
+  return previous.masterFingerprint !== masterFingerprint;
+}
+
 export class ReaderCore {
   private accepted: ReaderState | null = null;
   constructor(private readonly github: GitHubReader, private readonly store: StateStore,
@@ -39,7 +46,7 @@ export class ReaderCore {
     const catalog = parseCatalog(plaintext, this.deviceId);
     const catalogHash = await sha256(snapshot.catalog);
     const previous = await this.store.read();
-    if (previous && (previous.repository.owner !== snapshot.repository.owner || previous.repository.name !== snapshot.repository.name || previous.deviceId !== this.deviceId || previous.masterFingerprint !== actual)) throw new Error('reader identity changed; re-enrollment required');
+    if (previous && identityChanged(previous, snapshot.repository, this.deviceId, actual)) throw new Error('reader identity changed; re-enrollment required');
     checkRollback(previous ? { generation: previous.generation, catalogHash: previous.catalogHash } : null, { generation: catalog.generation, catalogHash });
     const next: ReaderState = { repository: snapshot.repository, deviceId: this.deviceId, masterFingerprint: actual, masterPublicKey: vault.master_public_key, generation: catalog.generation, catalogHash, commit: snapshot.commit, catalog };
     await this.store.write(next);

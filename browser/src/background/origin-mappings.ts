@@ -5,6 +5,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 export type OriginMapping = { origin: string; entryId: string; entryPath: string };
 
+function invalidMapping(): never {
+  throw new Error('invalid origin mapping');
+}
+
+function invalidMappings(): never {
+  throw new Error('origin mappings are invalid');
+}
+
 /** Trusted extension-profile storage for explicit per-entry HTTPS bindings. */
 export class OriginMappingStore {
   private serial: Promise<void> = Promise.resolve();
@@ -58,24 +66,40 @@ export class OriginMappingStore {
   }
 }
 
+function isCanonicalHttpsUrl(url: URL, value: string): boolean {
+  if (url.protocol !== 'https:') return false;
+  if (url.origin !== value) return false;
+  if (url.username) return false;
+  if (url.password) return false;
+  if (url.pathname !== '/') return false;
+  if (url.search) return false;
+  return url.hash === '';
+}
+
 export function canonicalHttpsOrigin(value: string): string {
   let url: URL;
-  try { url = new URL(value); } catch { throw new Error('invalid origin mapping'); }
-  if (url.protocol !== 'https:' || url.origin !== value || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-    throw new Error('invalid origin mapping');
-  }
+  try { url = new URL(value); } catch { return invalidMapping(); }
+  if (!isCanonicalHttpsUrl(url, value)) invalidMapping();
   return url.origin;
 }
 
-function parseMapping(value: unknown): OriginMapping {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('origin mappings are invalid');
+function hasStringKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every((key) => typeof record[key] === 'string');
+}
+
+function isMappingRecord(value: unknown): value is Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 3 || typeof record['origin'] !== 'string' || typeof record['entryId'] !== 'string' || typeof record['entryPath'] !== 'string') {
-    throw new Error('origin mappings are invalid');
-  }
-  const origin = canonicalHttpsOrigin(record['origin']);
-  const entryId = record['entryId'];
-  const entryPath = record['entryPath'];
-  if (!UUID.test(entryId) || !validPath(entryPath)) throw new Error('origin mappings are invalid');
+  if (Object.keys(record).length !== 3) return false;
+  return hasStringKeys(record, ['origin', 'entryId', 'entryPath']);
+}
+
+function parseMapping(value: unknown): OriginMapping {
+  if (!isMappingRecord(value)) return invalidMappings();
+  const origin = canonicalHttpsOrigin(value['origin']!);
+  const entryId = value['entryId']!;
+  const entryPath = value['entryPath']!;
+  if (!UUID.test(entryId)) invalidMappings();
+  if (!validPath(entryPath)) invalidMappings();
   return { origin, entryId, entryPath };
 }

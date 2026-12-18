@@ -5,9 +5,9 @@ import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
 import { createEnrollmentRequest } from '../core/enrollment.js';
 import { generateDeviceKeys } from '../core/crypto.js';
 import { parseRepository } from '../core/github.js';
-import { readPendingEnrollment, writePendingEnrollment, initializeEnrollmentStorage, replaceRepositoryToken } from './enrollment-store.js';
+import { readPendingEnrollment, writePendingEnrollment, initializeEnrollmentStorage, replaceRepositoryToken, type PendingEnrollment } from './enrollment-store.js';
 import { syncVault, syncedCatalog, unlockVault, lockVault, secretSessionState, readEntry, readFieldValue, setSessionTimeout, currentReadEpoch, runSerialized, quiesceVault } from './sync.js';
-import { resetLocalEnrollment } from './reset.js';
+import { resetLocalEnrollment, type ResetResult } from './reset.js';
 import { OriginMappingStore } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
 
@@ -26,108 +26,179 @@ let resetEpoch = 0;
 async function handleExtensionMessage(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
   if (!isPopupSender(sender)) return undefined;
   const requestEpoch = resetEpoch;
-  if (isMessage(message, 'passmesh:reset') && exactKeys(message, ['type'])) {
-    if (resetting) return { ok: false, reason: 'reset-in-progress' };
-    resetting = true;
-    resetEpoch++;
-    const result = await resetLocalEnrollment(true, { quiesce: async () => {
-      invalidatePendingAuthorization();
-      readerProvider.invalidate();
-      await quiesceVault();
-    } });
-    if (result.ok) resetting = false;
-    return result;
-  }
+  if (isExactMessage(message, 'passmesh:reset', ['type'])) return handleReset();
   if (resetting) return { ok: false, reason: 'reset-in-progress' };
-  if (isMessage(message, 'passmesh:enrollment-state')) {
-    const state = await readPendingEnrollment();
-    return state === null ? null : publicEnrollment(state);
-  }
-  if (isMessage(message, 'passmesh:replace-token') && exactKeys(message, ['type', 'token'])) {
-    const token = (message as { token: unknown }).token;
-    if (typeof token !== 'string') return { ok: false };
-    const replaced = await runSerialized(async () => requestEpoch === resetEpoch && await replaceRepositoryToken(token));
-    if (!replaced) return { ok: false };
+  if (!isRecord(message)) return undefined;
+  return routeExtensionMessage(message, requestEpoch);
+}
+
+async function handleReset(): Promise<ResetResult | { ok: false; reason: 'reset-in-progress' }> {
+  if (resetting) return { ok: false, reason: 'reset-in-progress' };
+  resetting = true;
+  resetEpoch++;
+  const result = await resetLocalEnrollment(true, { quiesce: async () => {
     invalidatePendingAuthorization();
     readerProvider.invalidate();
-    return { ok: true };
+    await quiesceVault();
+  } });
+  if (result.ok) resetting = false;
+  return result;
+}
+
+async function routeExtensionMessage(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
+  switch (message['type']) {
+    case 'passmesh:enrollment-state': return handleEnrollmentState();
+    case 'passmesh:replace-token': return handleReplaceToken(message, requestEpoch);
+    case 'passmesh:sync': return handleSync(message);
+    case 'passmesh:session-state': return handleSessionState(message);
+    case 'passmesh:set-timeout': return handleSetTimeout(message);
+    case 'passmesh:read-field': return handleReadField(message);
+    case 'passmesh:unlock': return handleUnlock(message);
+    case 'passmesh:lock': return handleLock(message);
+    case 'passmesh:origin-mappings': return handleOriginMappings(message);
+    case 'passmesh:set-origin-mapping': return handleOriginMappingChange('set', message, requestEpoch);
+    case 'passmesh:remove-origin-mapping': return handleOriginMappingChange('remove', message, requestEpoch);
+    case 'passmesh:catalog': return handleCatalog(message);
+    case 'passmesh:enroll': return isEnrollmentMessage(message) ? startEnrollment(message, requestEpoch) : undefined;
+    case 'passmesh:pin-master': return isPinMessage(message) ? pinMaster(message.fingerprint, requestEpoch) : undefined;
+    case 'passmesh:site-access': return isAccessMessage(message) ? grantSiteAccess(message.origin) : undefined;
+    default: return undefined;
   }
-  if (isMessage(message, 'passmesh:sync') && exactKeys(message, ['type'])) {
-    invalidatePendingAuthorization();
-    readerProvider.invalidate();
-    const result = await syncVault();
-    await readerProvider.refresh();
-    return result;
-  }
-  if (isMessage(message, 'passmesh:session-state') && exactKeys(message, ['type'])) return secretSessionState();
-  if (isMessage(message, 'passmesh:set-timeout') && exactKeys(message, ['type', 'timeoutMs'])) return setSessionTimeout((message as { timeoutMs: number }).timeoutMs);
-  if (isMessage(message, 'passmesh:read-field') && exactKeys(message, ['type', 'entryId', 'fieldName', 'passphrase'])) {
-    const request = message as { entryId: unknown; fieldName: unknown; passphrase: unknown };
-    if (typeof request.entryId !== 'string' || typeof request.fieldName !== 'string' || (request.passphrase !== null && typeof request.passphrase !== 'string')) return null;
-    const epoch = currentReadEpoch();
-    const value = await readFieldValue(request.entryId, request.fieldName, request.passphrase as string | null);
-    return value !== null && epoch === currentReadEpoch() ? { name: request.fieldName, value } : null;
-  }
-  if (isMessage(message, 'passmesh:unlock') && exactKeys(message, ['type', 'passphrase'])) {
-    const passphrase = (message as { passphrase?: unknown }).passphrase;
-    if (typeof passphrase !== 'string' || passphrase.length > 4096) return { ok: false };
-    invalidatePendingAuthorization();
-    return unlockVault(passphrase);
-  }
-  if (isMessage(message, 'passmesh:lock') && exactKeys(message, ['type'])) {
-    invalidatePendingAuthorization();
-    readerProvider.invalidate();
-    const result = lockVault();
-    await readerProvider.refresh();
-    return result;
-  }
-  if (isMessage(message, 'passmesh:origin-mappings') && exactKeys(message, ['type'])) {
-    if (syncedCatalog() === null) return { ok: false };
-    return { ok: true, mappings: await mappings.list() };
-  }
-  if ((isMessage(message, 'passmesh:set-origin-mapping') || isMessage(message, 'passmesh:remove-origin-mapping')) && exactKeys(message, ['type', 'origin', 'entryId'])) {
-    const { type, origin, entryId } = message as { type: string; origin: unknown; entryId: unknown };
-    if (typeof origin !== 'string' || typeof entryId !== 'string') return { ok: false };
-    const catalog = syncedCatalog();
-    const entry = catalog?.entries.find((item) => item.id === entryId);
-    if (!catalog || !entry) return { ok: false };
-    invalidatePendingAuthorization();
-    readerProvider.invalidate();
-    try {
-      await runSerialized(async () => {
-        if (resetting || requestEpoch !== resetEpoch) throw new Error('reset in progress');
-        if (type === 'passmesh:set-origin-mapping') await mappings.set(origin, entryId, entry.path);
-        else await mappings.remove(origin, entryId);
-      });
-      if (syncedCatalog() !== catalog) return { ok: false };
-      return { ok: true };
-    } finally {
-      await readerProvider.refresh();
-    }
-  }
-  if (isMessage(message, 'passmesh:catalog') && exactKeys(message, ['type'])) {
-    const catalog = syncedCatalog();
-    if (catalog === null) return { ok: false };
-    return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
-  }
-  if (isEnrollmentMessage(message)) return startEnrollment(message, requestEpoch);
-  if (isPinMessage(message)) return pinMaster(message.fingerprint, requestEpoch);
-  if (!isAccessMessage(message)) return undefined;
-  const origin = parseHttpsOrigin(message.origin);
-  if (origin === null || !(await chrome.permissions.contains({ origins: [sitePattern(origin)] }))) return { ok: false };
-  await registerOrigin(origin);
+}
+
+async function handleEnrollmentState(): Promise<unknown> {
+  const state = await readPendingEnrollment();
+  return state === null ? null : publicEnrollment(state);
+}
+
+async function handleReplaceToken(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
+  if (!exactKeys(message, ['type', 'token'])) return undefined;
+  const token = message['token'];
+  if (typeof token !== 'string') return { ok: false };
+  const replaced = await runSerialized(async () => requestEpoch === resetEpoch && await replaceRepositoryToken(token));
+  if (!replaced) return { ok: false };
+  invalidatePendingAuthorization();
+  readerProvider.invalidate();
   return { ok: true };
 }
 
-async function startEnrollment(message: EnrollmentMessage, requestEpoch: number): Promise<unknown> {
-  if (resetting) return { ok: false };
-  const current = await readPendingEnrollment();
-  if (current !== null) return { ok: true, request: publicEnrollment(current), alreadyPending: true };
-  if (message.passphrase !== message.confirmPassphrase || message.passphrase.length === 0 || !message.token.trim()) {
-    return { ok: false, error: 'invalid-input' };
+async function handleSync(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type'])) return undefined;
+  invalidatePendingAuthorization();
+  readerProvider.invalidate();
+  const result = await syncVault();
+  await readerProvider.refresh();
+  return result;
+}
+
+async function handleSessionState(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type'])) return undefined;
+  return secretSessionState();
+}
+
+async function handleSetTimeout(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type', 'timeoutMs'])) return undefined;
+  return setSessionTimeout(message['timeoutMs'] as number);
+}
+
+function parseReadFieldMessage(message: Record<string, unknown>): { entryId: string; fieldName: string; passphrase: string | null } | null {
+  if (typeof message['entryId'] !== 'string') return null;
+  if (typeof message['fieldName'] !== 'string') return null;
+  const passphrase = message['passphrase'];
+  if (passphrase !== null && typeof passphrase !== 'string') return null;
+  return { entryId: message['entryId'], fieldName: message['fieldName'], passphrase };
+}
+
+async function handleReadField(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type', 'entryId', 'fieldName', 'passphrase'])) return undefined;
+  const request = parseReadFieldMessage(message);
+  if (request === null) return null;
+  const epoch = currentReadEpoch();
+  const value = await readFieldValue(request.entryId, request.fieldName, request.passphrase);
+  if (value === null) return null;
+  if (epoch !== currentReadEpoch()) return null;
+  return { name: request.fieldName, value };
+}
+
+async function handleUnlock(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type', 'passphrase'])) return undefined;
+  const passphrase = message['passphrase'];
+  if (typeof passphrase !== 'string' || passphrase.length > 4096) return { ok: false };
+  invalidatePendingAuthorization();
+  return unlockVault(passphrase);
+}
+
+async function handleLock(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type'])) return undefined;
+  invalidatePendingAuthorization();
+  readerProvider.invalidate();
+  const result = lockVault();
+  await readerProvider.refresh();
+  return result;
+}
+
+async function handleOriginMappings(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type'])) return undefined;
+  if (syncedCatalog() === null) return { ok: false };
+  return { ok: true, mappings: await mappings.list() };
+}
+
+type MappingChange = 'set' | 'remove';
+
+function parseMappingRequest(message: Record<string, unknown>): { origin: string; entryId: string } | null {
+  const origin = message['origin'];
+  const entryId = message['entryId'];
+  if (typeof origin !== 'string') return null;
+  if (typeof entryId !== 'string') return null;
+  return { origin, entryId };
+}
+
+async function applyMappingChange(change: MappingChange, origin: string, entryId: string, entryPath: string, requestEpoch: number): Promise<void> {
+  await runSerialized(async () => {
+    if (resetting) throw new Error('reset in progress');
+    if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
+    if (change === 'set') await mappings.set(origin, entryId, entryPath);
+    else await mappings.remove(origin, entryId);
+  });
+}
+
+async function handleOriginMappingChange(change: MappingChange, message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
+  if (!exactKeys(message, ['type', 'origin', 'entryId'])) return undefined;
+  const request = parseMappingRequest(message);
+  if (request === null) return { ok: false };
+  const catalog = syncedCatalog();
+  const entry = catalog?.entries.find((item) => item.id === request.entryId);
+  if (!catalog || !entry) return { ok: false };
+  invalidatePendingAuthorization();
+  readerProvider.invalidate();
+  try {
+    await applyMappingChange(change, request.origin, request.entryId, entry.path, requestEpoch);
+    if (syncedCatalog() !== catalog) return { ok: false };
+    return { ok: true };
+  } finally {
+    await readerProvider.refresh();
   }
-  const repository = parseRepository(message.repository);
-  if (/[^\x20-\x7e]/.test(message.token) || message.token.length > 512) return { ok: false, error: 'invalid-input' };
+}
+
+async function handleCatalog(message: Record<string, unknown>): Promise<unknown> {
+  if (!exactKeys(message, ['type'])) return undefined;
+  const catalog = syncedCatalog();
+  if (catalog === null) return { ok: false };
+  return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
+}
+
+function validEnrollmentPasswords(message: EnrollmentMessage): boolean {
+  if (message.passphrase !== message.confirmPassphrase) return false;
+  if (message.passphrase.length === 0) return false;
+  return message.token.trim().length > 0;
+}
+
+function validToken(token: string): boolean {
+  if (/[^\x20-\x7e]/.test(token)) return false;
+  return token.length <= 512;
+}
+
+async function buildEnrollmentState(message: EnrollmentMessage, repository: { owner: string; name: string }): Promise<PendingEnrollment> {
   const deviceName = message.deviceName.trim();
   const group = message.group.trim();
   const keys = await generateDeviceKeys(message.passphrase);
@@ -138,8 +209,8 @@ async function startEnrollment(message: EnrollmentMessage, requestEpoch: number)
     ck: keys.ckPublicKey,
     sk: keys.skPublicKey,
   });
-  const state = {
-    state: 'pending' as const,
+  return {
+    state: 'pending',
     repository: `${repository.owner}/${repository.name}`,
     token: message.token,
     deviceId: keys.deviceId,
@@ -153,10 +224,25 @@ async function startEnrollment(message: EnrollmentMessage, requestEpoch: number)
     requestCode: request.code,
     masterFingerprint: null,
   };
+}
+
+async function saveEnrollmentState(state: PendingEnrollment, requestEpoch: number): Promise<void> {
   await runSerialized(async () => {
-    if (resetting || requestEpoch !== resetEpoch) throw new Error('reset in progress');
+    if (resetting) throw new Error('reset in progress');
+    if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
     await writePendingEnrollment(state);
   });
+}
+
+async function startEnrollment(message: EnrollmentMessage, requestEpoch: number): Promise<unknown> {
+  if (resetting) return { ok: false };
+  const current = await readPendingEnrollment();
+  if (current !== null) return { ok: true, request: publicEnrollment(current), alreadyPending: true };
+  if (!validEnrollmentPasswords(message)) return { ok: false, error: 'invalid-input' };
+  const repository = parseRepository(message.repository);
+  if (!validToken(message.token)) return { ok: false, error: 'invalid-input' };
+  const state = await buildEnrollmentState(message, repository);
+  await saveEnrollmentState(state, requestEpoch);
   return { ok: true, request: publicEnrollment(state), alreadyPending: false };
 }
 
@@ -167,13 +253,23 @@ async function pinMaster(fingerprint: string, requestEpoch: number): Promise<unk
   if (state === null || !/^[0-9a-f]{40}$/.test(normalized)) return { ok: false, error: 'invalid-fingerprint' };
   if (state.masterFingerprint !== null && state.masterFingerprint !== normalized) return { ok: false, error: 'master-mismatch' };
   await runSerialized(async () => {
-    if (resetting || requestEpoch !== resetEpoch) throw new Error('reset in progress');
+    if (resetting) throw new Error('reset in progress');
+    if (requestEpoch !== resetEpoch) throw new Error('reset in progress');
     await writePendingEnrollment({ ...state, masterFingerprint: normalized });
   });
   return { ok: true, fingerprint: normalized, state: 'pending-master-approval' };
 }
 
-function publicEnrollment(state: Awaited<ReturnType<typeof readPendingEnrollment>> & {}): Record<string, unknown> {
+async function grantSiteAccess(originValue: string): Promise<unknown> {
+  const origin = parseHttpsOrigin(originValue);
+  if (origin === null) return { ok: false };
+  const granted = await chrome.permissions.contains({ origins: [sitePattern(origin)] });
+  if (!granted) return { ok: false };
+  await registerOrigin(origin);
+  return { ok: true };
+}
+
+function publicEnrollment(state: PendingEnrollment): Record<string, unknown> {
   return {
     state: state.state,
     repository: state.repository,
@@ -193,19 +289,37 @@ function base64url(bytes: Uint8Array): string {
 }
 
 type EnrollmentMessage = { type: 'passmesh:enroll'; repository: string; token: string; deviceName: string; group: string; passphrase: string; confirmPassphrase: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  return !Array.isArray(value);
+}
+
 function isEnrollmentMessage(value: unknown): value is EnrollmentMessage {
-  return isMessage(value, 'passmesh:enroll') && exactKeys(value, ['type', 'repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase']) && ['repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'].every((key) => typeof (value as Record<string, unknown>)[key] === 'string');
+  if (!isExactMessage(value, 'passmesh:enroll', ['type', 'repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'])) return false;
+  return isEnrollmentStringFields(value as Record<string, unknown>);
 }
+
+function isEnrollmentStringFields(value: Record<string, unknown>): boolean {
+  const keys = ['repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'];
+  return keys.every((key) => typeof value[key] === 'string');
+}
+
 function isPinMessage(value: unknown): value is { type: 'passmesh:pin-master'; fingerprint: string } {
-  return isMessage(value, 'passmesh:pin-master') && exactKeys(value, ['type', 'fingerprint']) && typeof (value as Record<string, unknown>)['fingerprint'] === 'string';
+  if (!isExactMessage(value, 'passmesh:pin-master', ['type', 'fingerprint'])) return false;
+  return typeof (value as Record<string, unknown>)['fingerprint'] === 'string';
 }
-function isMessage(value: unknown, type: string): boolean {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) && (value as Record<string, unknown>)['type'] === type;
+
+function isExactMessage(value: unknown, type: string, keys: readonly string[]): boolean {
+  if (!isRecord(value)) return false;
+  return value['type'] === type && exactKeys(value, keys);
 }
+
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   const actual = Object.keys(value);
-  return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  if (actual.length !== keys.length) return false;
+  return keys.every((key) => Object.hasOwn(value, key));
 }
 
 chrome.permissions.onRemoved.addListener(({ origins = [] }) => {
@@ -216,9 +330,9 @@ chrome.permissions.onRemoved.addListener(({ origins = [] }) => {
 });
 
 function isAccessMessage(value: unknown): value is { type: 'passmesh:site-access'; origin: string } {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  return Object.keys(record).length === 2 && record['type'] === 'passmesh:site-access' && typeof record['origin'] === 'string';
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).length !== 2) return false;
+  return value['type'] === 'passmesh:site-access' && typeof value['origin'] === 'string';
 }
 
 function isPopupSender(sender: chrome.runtime.MessageSender): boolean {

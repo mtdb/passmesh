@@ -163,12 +163,22 @@ class Broker {
     const epoch = current.epoch;
     // Permission may have been revoked while the popup was open. Recheck after
     // consuming the grant and before resolving any values.
-    if (!(await this.hasSitePermission(current.origin)) || epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
+    if (!(await this.grantIsValid(current.origin, epoch))) return { ok: false, reason: 'request-expired' };
     const values = await this.options.provider.resolve(entryId, current.origin, current.fields, passphrase);
     if (epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
     if (values === null) return { ok: false, reason: 'entry-not-allowed' };
     if (!isRequestedFillValues(values, current.fields, this.options.fields)) return { ok: false, reason: 'entry-not-allowed' };
     this.stats.resolved++;
+    return this.deliverFill(current, values, epoch);
+  }
+
+  private async grantIsValid(origin: string, epoch: number): Promise<boolean> {
+    const permitted = await this.hasSitePermission(origin);
+    if (!permitted) return false;
+    return epoch === this.authorizationEpoch;
+  }
+
+  private async deliverFill(current: Pending, values: FillValues, epoch: number): Promise<FillResult> {
     try {
       // documentId addressing: Chrome delivers only to that exact document,
       // so a navigated or replaced frame receives nothing.
@@ -225,13 +235,21 @@ export function startBroker(options: BrokerOptions): SpikeStats {
 }
 
 function isRequestedFillValues(values: FillValues, requested: readonly Field[], allowed: readonly Field[]): boolean {
-  if (typeof values !== 'object' || values === null || Array.isArray(values)) return false;
+  if (values === null) return false;
+  if (typeof values !== 'object' || Array.isArray(values)) return false;
   const entries = Object.entries(values);
   if (entries.length === 0) return false;
   const requestedSet = new Set(requested);
   const allowedSet = new Set(allowed);
-  return entries.every(([field, value]) => allowedSet.has(field as Field) && requestedSet.has(field as Field) &&
-    typeof value === 'string' && value.length > 0 && new TextEncoder().encode(value).byteLength <= 1024 * 1024);
+  return entries.every(([field, value]) => isValidFillEntry(field, value, allowedSet, requestedSet));
+}
+
+function isValidFillEntry(field: string, value: unknown, allowed: ReadonlySet<Field>, requested: ReadonlySet<Field>): boolean {
+  if (!allowed.has(field as Field)) return false;
+  if (!requested.has(field as Field)) return false;
+  if (typeof value !== 'string') return false;
+  if (value.length === 0) return false;
+  return new TextEncoder().encode(value).byteLength <= 1024 * 1024;
 }
 
 // The document identity Chrome attaches to a content script message.

@@ -55,21 +55,26 @@ export class SecretSession<Key> {
   }
 
   async withKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
-    const oneUse = this.timeoutMs === 0;
-    if (oneUse) {
-      if (passphrase === null || passphrase.length === 0) throw new SessionError('locked');
-      const epoch = ++this.epoch;
-      const key = await this.unlockKey(passphrase);
-      try {
-        if (epoch !== this.epoch) throw new SessionError('invalidated');
-        const result = await operation(key);
-        if (epoch !== this.epoch) throw new SessionError('invalidated');
-        return result;
-      } finally {
-        this.wipe(key);
-      }
-    }
+    if (this.timeoutMs === 0) return this.withOneUseKey(passphrase, operation);
+    return this.withTimedKey(passphrase, operation);
+  }
 
+  private async withOneUseKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
+    if (passphrase === null) throw new SessionError('locked');
+    if (passphrase.length === 0) throw new SessionError('locked');
+    const epoch = ++this.epoch;
+    const key = await this.unlockKey(passphrase);
+    try {
+      if (epoch !== this.epoch) throw new SessionError('invalidated');
+      const result = await operation(key);
+      if (epoch !== this.epoch) throw new SessionError('invalidated');
+      return result;
+    } finally {
+      this.wipe(key);
+    }
+  }
+
+  private async withTimedKey<Result>(passphrase: string | null, operation: (key: Key) => Promise<Result>): Promise<Result> {
     if (passphrase !== null) await this.unlock(passphrase);
     if (!this.unlocked || this.key === null) {
       this.lock();

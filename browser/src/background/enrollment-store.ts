@@ -15,6 +15,19 @@ export type PendingEnrollment = {
 };
 
 const STORAGE_KEY = 'passmesh.enrollment.v1';
+const STRING_FIELDS = [
+  'repository',
+  'token',
+  'deviceId',
+  'deviceName',
+  'group',
+  'catalogPublicKey',
+  'catalogPrivateKey',
+  'secretPublicKey',
+  'secretPrivateKey',
+  'requestJson',
+  'requestCode',
+] as const;
 let ready: Promise<void> | null = null;
 
 export function initializeEnrollmentStorage(): Promise<void> {
@@ -47,14 +60,19 @@ export async function replaceRepositoryToken(token: string): Promise<boolean> {
   return true;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasStringFields(record: Record<string, unknown>, fields: readonly string[]): boolean {
+  return fields.every((field) => typeof record[field] === 'string');
+}
+
 function isPendingEnrollment(value: unknown): value is PendingEnrollment {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  return record['state'] === 'pending' && typeof record['repository'] === 'string' &&
-    typeof record['token'] === 'string' && typeof record['deviceId'] === 'string' &&
-    typeof record['deviceName'] === 'string' && typeof record['group'] === 'string' &&
-    typeof record['catalogPublicKey'] === 'string' && typeof record['catalogPrivateKey'] === 'string' &&
-    typeof record['secretPublicKey'] === 'string' && typeof record['secretPrivateKey'] === 'string' &&
-    typeof record['requestJson'] === 'string' && typeof record['requestCode'] === 'string' &&
-    (record['masterFingerprint'] === null || typeof record['masterFingerprint'] === 'string');
+  if (!isRecord(value)) return false;
+  if (value['state'] !== 'pending') return false;
+  if (!hasStringFields(value, STRING_FIELDS)) return false;
+  const fingerprint = value['masterFingerprint'];
+  if (fingerprint === null) return true;
+  return typeof fingerprint === 'string';
 }

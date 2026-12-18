@@ -93,13 +93,47 @@ export function parsePendingQuery(message: unknown): PendingQuery | null {
     : null;
 }
 
+function hasAuthorizeKeys(message: Record<string, unknown>): boolean {
+  if (hasExactKeys(message, ['type', 'requestId', 'entryId'])) return true;
+  return hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']);
+}
+
+function isUuidString(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  return UUID.test(value);
+}
+
+function isEntryId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  return ENTRY_ID.test(value);
+}
+
+function validPassphrase(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0) return false;
+  return value.length <= 4096;
+}
+
+function parseAuthorizePassphrase(message: Record<string, unknown>): string | null | undefined {
+  if (!Object.hasOwn(message, 'passphrase')) return undefined;
+  const value = message['passphrase'];
+  if (!validPassphrase(value)) return null;
+  return value;
+}
+
 export function parseAuthorize(message: unknown): Authorize | null {
-  if (!isRecord(message) || !(hasExactKeys(message, ['type', 'requestId', 'entryId']) || hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']))) return null;
-  const { type, requestId, entryId } = message;
-  if (type !== 'passmesh:authorize' || typeof requestId !== 'string' || !UUID.test(requestId)) return null;
-  if (typeof entryId !== 'string' || !ENTRY_ID.test(entryId)) return null;
-  if (Object.hasOwn(message, 'passphrase') && (typeof message['passphrase'] !== 'string' || message['passphrase'].length === 0 || message['passphrase'].length > 4096)) return null;
-  return { type, requestId, entryId, ...(typeof message['passphrase'] === 'string' ? { passphrase: message['passphrase'] } : {}) };
+  if (!isRecord(message)) return null;
+  if (!hasAuthorizeKeys(message)) return null;
+  if (message['type'] !== 'passmesh:authorize') return null;
+  const requestId = message['requestId'];
+  if (!isUuidString(requestId)) return null;
+  const entryId = message['entryId'];
+  if (!isEntryId(entryId)) return null;
+  const passphrase = parseAuthorizePassphrase(message);
+  if (passphrase === null) return null;
+  const authorize: Authorize = { type: 'passmesh:authorize', requestId, entryId };
+  if (passphrase !== undefined) authorize.passphrase = passphrase;
+  return authorize;
 }
 
 export function parseFillCommand(message: unknown, allowed: readonly Field[]): FillCommand | null {
