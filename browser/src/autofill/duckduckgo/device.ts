@@ -4,8 +4,8 @@
 // passmesh replaces the platform layer: a transport that answers only two
 // allowlisted calls, a UI controller that shows no account data in the page,
 // and a device interface with saving, capture, pixels and auto-submit removed.
-// The content script never receives a catalog: only coarse availability, and
-// the values of one fill the user authorized in the trusted popup.
+// The content script never receives a catalog or origin-specific availability;
+// it only receives the values of one fill authorized in the trusted popup.
 
 import '@duckduckgo/autofill/src/requestIdleCallback.js';
 import InterfacePrototype from '@duckduckgo/autofill/src/DeviceInterface/InterfacePrototype.js';
@@ -24,7 +24,6 @@ import { UIController, type AttachTooltipArgs } from '@duckduckgo/autofill/src/U
 import type { DataType, Form } from '@duckduckgo/autofill/src/Form/Form.js';
 import { getInputMainType, getInputSubtype, getInputVariant } from '@duckduckgo/autofill/src/Form/matching.js';
 import {
-  isAvailability,
   newId,
   parseFillCommand,
   type Availability,
@@ -52,7 +51,9 @@ export const READER_FEATURE_TOGGLES = {
 };
 export type FeatureToggles = typeof READER_FEATURE_TOGGLES;
 
-const NO_CREDENTIALS: Availability = { username: false, password: false, totp: false };
+// Availability only controls whether upstream decorates a field. Always report
+// generic support so page DOM cannot reveal whether an origin has entries.
+const GENERIC_AVAILABILITY: Availability = { username: true, password: true, totp: true };
 
 export type AdapterOptions = {
   toggles: FeatureToggles;
@@ -98,17 +99,7 @@ export class PassmeshTransport extends DeviceApiTransport {
   }
 
   protected async availableInputTypes(): Promise<Record<string, unknown>> {
-    const credentials = await requestAvailability();
-    return { credentials, email: false, credentialsImport: false };
-  }
-}
-
-async function requestAvailability(): Promise<Availability> {
-  try {
-    const reply = await chrome.runtime.sendMessage({ type: 'passmesh:availability' });
-    return isAvailability(reply) ? reply : NO_CREDENTIALS;
-  } catch {
-    return NO_CREDENTIALS;
+    return { credentials: GENERIC_AVAILABILITY, email: false, credentialsImport: false };
   }
 }
 
@@ -177,6 +168,7 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
   }
 
   private requestFill(form: Form, input: HTMLInputElement): void {
+    if (!hasSafeFormAction(form.form)) return;
     const dataType = getInputMainType(input) as DataType;
     if (!this.options.dataTypes.includes(dataType)) return;
     const fields = this.visibleFields(form, dataType);
@@ -204,6 +196,7 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
     if (target === undefined) return { ok: false, reason: 'unknown-target' };
     const { form, input, dataType } = target;
     if (!input.isConnected || !this.scanner.forms.has(form.form)) return { ok: false, reason: 'target-disconnected' };
+    if (!hasSafeFormAction(form.form)) return { ok: false, reason: 'unsafe-form-action' };
     if (!isFillable(input)) return { ok: false, reason: 'target-not-visible' };
     return this.insert(target, command.values, dataType);
   }
@@ -239,12 +232,24 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
   }
 }
 
+/** Refuse to fill a form that will submit credentials over HTTP or to another origin. */
+function hasSafeFormAction(element: HTMLElement): boolean {
+  if (!(element instanceof HTMLFormElement)) return false;
+  try {
+    const action = new URL(element.action, location.href);
+    return location.protocol === 'https:' && action.protocol === 'https:' && action.origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Stricter than upstream's isPotentiallyViewable, which checks only the
- * element's own size, own opacity and visibility.
+ * element's own size, own opacity and visibility. Hit testing rejects fields
+ * hidden behind another element; uncertain cases fail closed.
  */
 export function isFillable(element: HTMLInputElement | HTMLSelectElement): boolean {
-  return isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element);
+  return isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element) && isHitTestable(element);
 }
 
 function isEditable(element: HTMLInputElement | HTMLSelectElement): boolean {
@@ -268,6 +273,28 @@ function isOnPage(element: Element): boolean {
   const top = rect.top + window.scrollY;
   const { scrollWidth, scrollHeight } = document.documentElement;
   return left + rect.width > 0 && top + rect.height > 0 && left < scrollWidth && top < scrollHeight;
+}
+
+function isHitTestable(element: Element): boolean {
+  const rect = element.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+
+  const roots: ShadowRoot[] = [];
+  let root = element.getRootNode();
+  while (root instanceof ShadowRoot) {
+    roots.push(root);
+    root = root.host.getRootNode();
+  }
+  let expected: Element = element;
+  for (const shadowRoot of roots) {
+    const hit = shadowRoot.elementFromPoint(x, y);
+    if (hit !== expected && !expected.contains(hit)) return false;
+    expected = shadowRoot.host;
+  }
+  const hit = document.elementFromPoint(x, y);
+  return hit === expected || expected.contains(hit);
 }
 
 // The "visually hidden" pattern: clip-path or legacy clip on the element or

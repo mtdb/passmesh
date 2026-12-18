@@ -1,8 +1,8 @@
 # passmesh Browser Extension
 
-**Status:** direction agreed, not fully designed. Later; the [Linux CLI](linux-cli.md) and [Android app](android.md) are being developed in parallel.
+**Status:** experimental Chromium reader under development; synthetic data only. The [Linux CLI](linux-cli.md) and [Android app](android.md) are developed in parallel.
 
-A feasibility spike tested DuckDuckGo Autofill as an alternative starting point to Browserpass, with synthetic data only. See [the spike results](../browser/docs/autofill-spike.md). This document still describes the agreed direction until the owner approves a change.
+The client uses DuckDuckGo Autofill for form detection and insertion, with a Passmesh-owned reader and trusted popup. See [the spike results](../browser/docs/autofill-spike.md) and [implementation plan](browser-implementation-plan.md). The reader is not yet security-reviewed or release-ready.
 
 ## Goal
 
@@ -23,7 +23,8 @@ Adapted extension  ->  HTTPS  ->  GitHub API
 2. Create a fine-grained token on GitHub, limited to this repository with read-only access to contents, and paste it.
 3. The extension creates its CK and SK. The user chooses a passphrase for SK.
 4. The extension shows a request file and code. The user approves it on the master and chooses the groups for this browser.
-5. The user enters the master fingerprint. Entry names appear.
+5. The user enters the master fingerprint and manually synchronizes the verified catalog. Entry names can then be browsed.
+6. To fill a login, the user explicitly binds an entry to an exact HTTPS origin, grants site access, unlocks the secret key, and selects the entry in the trusted popup. The popup also offers per-entry field reveal and copy controls after an explicit request.
 
 The token only gives access to encrypted files. Steps 4 and 5 are what allow this device to open entries.
 
@@ -41,22 +42,13 @@ The token only gives access to encrypted files. Steps 4 and 5 are what allow thi
 | --- | --- | --- |
 | CK, GitHub token, saved generation, master fingerprint | Extension storage on disk | The user's system login only |
 | SK | Extension storage on disk | Its passphrase |
-| Unlocked SK | Extension session storage, in memory | Removed after `sk_timeout` (5 minutes by default, configurable), on lock, or when the browser closes |
+| Unlocked SK | Service worker memory | Removed after the selected absolute timeout (5 minutes by default; 1, 15 minutes, or one-time use), on lock, or when the worker stops |
 
 CK therefore unlocks automatically. Someone who copies the browser profile can read entry names and download the encrypted repository, but needs the SK passphrase to open entries.
 
-## Starting point: Browserpass
+## Autofill integration
 
-Browserpass is the first candidate. It is ISC licensed and actively maintained. It normally sends requests to a separate helper program. passmesh would answer the same requests inside the extension.
-
-| Browserpass request | passmesh answer |
-| --- | --- |
-| `configure` | Return the vault as the only store |
-| `list` | Return entry names from the catalog |
-| `fetch` | Fetch, verify and decrypt one entry, then return it in `pass` format |
-| Save and delete | Refuse. Readers cannot write. |
-
-Setup and unlock screens must be added.
+The pinned DuckDuckGo engine runs in an isolated content script. The trusted popup controls account selection and exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout in worker memory; worker suspension can lock earlier. Catalog names are held in memory and require another sync after the worker stops.
 
 ## Constraints
 
@@ -70,9 +62,6 @@ Setup and unlock screens must be added.
 
 A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key storage outside the browser. It is not part of the first version.
 
-## To check before designing further
+## Remaining work
 
-1. Does Browserpass ever call `fetch` before the user selects an entry? If so, that must change.
-2. How does it match entries to websites? If it uses the entry name, names such as `github.com/user` may be enough and no `origins` field is needed.
-3. How much of it assumes a helper program or a local password store?
-4. Which browsers come first? Chrome and Firefox differ in extension storage and background behavior.
+The popup supports path search, explicit per-field reveal and copy, selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, security review, and release gates remain outstanding. Firefox and additional Git hosts are later work.

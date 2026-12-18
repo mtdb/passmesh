@@ -14,7 +14,7 @@ export const EVIL = 'https://evil.localhost:8443';
 export const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 
 export const test = base.extend({
-  variant: ['extension', { option: true }],
+  variant: ['test', { option: true }],
   server: [
     async ({}, use) => {
       const server = await startServer();

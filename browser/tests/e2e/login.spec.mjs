@@ -108,3 +108,15 @@ test('the popup shows nothing without a request', async ({ context, extensionId 
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#app')).toContainText('No fill request');
 });
+
+test('a trusted extension page cannot forge a document-bound fill request', async ({ context, worker, extensionId }) => {
+  const popup = await openPopup(context, extensionId);
+  const response = await popup.evaluate(() => chrome.runtime.sendMessage({
+    type: 'passmesh:request-fill',
+    targetId: crypto.randomUUID(),
+    fields: ['username', 'password'],
+  }));
+  expect(response).toBeNull();
+  expect(await pendingView(popup)).toBeNull();
+  expect((await stats(worker)).resolved).toBe(0);
+});

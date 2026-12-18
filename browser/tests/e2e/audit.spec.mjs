@@ -25,8 +25,10 @@ test('a full flow makes no requests beyond the local fixtures', async ({ context
 
 test('manifest and page isolation', async ({ context, worker, extensionId }) => {
   const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
-  expect(manifest.permissions ?? []).toEqual([]);
-  expect(manifest.host_permissions).toBeUndefined();
+  expect(manifest.permissions ?? []).toEqual(['activeTab', 'scripting', 'storage']);
+  expect(manifest.optional_host_permissions).toEqual(['https://*/*']);
+  expect(manifest.host_permissions).toEqual(['https://api.github.com/*', 'https://*.localhost/*']);
+  expect(manifest.content_scripts?.map((script) => script.matches)).toEqual([['https://*.localhost/*']]);
   expect(manifest.web_accessible_resources).toBeUndefined();
   expect(manifest.externally_connectable).toBeUndefined();
 
@@ -42,4 +44,17 @@ test('manifest and page isolation', async ({ context, worker, extensionId }) => 
     }
   }, extensionId);
   expect(status).toBe('blocked');
+});
+
+test('site access UI rejects non-HTTPS and non-origin inputs', async ({ context, extensionId }) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  const site = popup.getByRole('textbox', { name: 'HTTPS site origin' });
+  const enable = popup.getByRole('button', { name: 'Enable site access' });
+  for (const invalid of ['http://example.com', 'https://example.com/login']) {
+    await site.fill(invalid);
+    await enable.click();
+    await expect(popup.getByText('Enter a valid HTTPS origin without a path.')).toBeVisible();
+  }
+  await popup.close();
 });

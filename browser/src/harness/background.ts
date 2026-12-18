@@ -25,6 +25,10 @@ const stats = startBroker({
   fields: [...LOGIN_FIELDS, ...CARD_FIELDS],
   extra: (message, sender) => {
     const m = message as { type?: unknown; trigger?: unknown; shape?: unknown };
+    if (m.type === 'passmesh:session-state' && sender.id === chrome.runtime.id &&
+        sender.origin === new URL(chrome.runtime.getURL('/')).origin && sender.url?.endsWith('/popup.html')) {
+      return Promise.resolve({ unlocked: false, timeoutMs: 300_000 });
+    }
     if (m.type !== 'harness:store-form-data' || sender.id !== chrome.runtime.id) return undefined;
     captures.push({ origin: sender.origin, trigger: String(m.trigger), shape: m.shape });
     return Promise.resolve(true);

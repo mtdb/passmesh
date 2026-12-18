@@ -9,7 +9,7 @@ AVD ?= passmesh-api33
 AVD_IMAGE ?= system-images;android-33;default;x86_64
 export ANDROID_HOME
 
-.PHONY: build test install setup-zsh android-avd android-emulator android-run
+.PHONY: build test install setup-zsh android-avd android-emulator android-run browser-pack
 
 # A static, reproducible binary and its completion files.
 build:
@@ -22,6 +22,13 @@ build:
 
 test:
 	./scripts/quality.sh --fast
+
+# Build the unpacked browser extension and a ZIP for manual installation.
+browser-pack:
+	cd browser && pnpm run build && pnpm run audit:bundle
+	python3 browser/scripts/package.py
+	@echo 'Unpacked extension: browser/dist/extension'
+	@echo 'ZIP archive: browser/dist/passmesh-extension.zip'
 
 # Does not build, so that "sudo make install" never runs the compiler as root.
 install:

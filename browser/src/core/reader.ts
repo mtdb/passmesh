@@ -1,0 +1,63 @@
+import { decryptVerified, fingerprint, parsePublicKey } from './crypto.js';
+import { checkRollback, parseCatalog, parseEntry, parseVault, sha256, type Catalog, type CatalogEntry } from './format.js';
+import { GitHubReader, type Repository } from './github.js';
+import type { PrivateKey } from 'openpgp';
+
+export type ReaderState = {
+  repository: Repository;
+  deviceId: string;
+  masterFingerprint: string;
+  masterPublicKey: string;
+  generation: number;
+  catalogHash: string;
+  commit: string;
+  catalog: Catalog;
+};
+export interface StateStore {
+  read(): Promise<ReaderState | null>;
+  // Implementations must atomically replace the complete record.
+  write(state: ReaderState): Promise<void>;
+}
+
+export class ReaderCore {
+  private accepted: ReaderState | null = null;
+  constructor(private readonly github: GitHubReader, private readonly store: StateStore,
+    private readonly deviceId: string, private readonly pinnedFingerprint: string,
+    private readonly catalogKey: () => Promise<PrivateKey>,
+    private readonly secretKey: () => Promise<PrivateKey>) {}
+
+  async sync(): Promise<Catalog> {
+    const snapshot = await this.github.sync(this.deviceId);
+    const vault = parseVault(snapshot.vault);
+    const master = await parsePublicKey(vault.master_public_key);
+    const actual = await fingerprint(master);
+    if (actual !== this.pinnedFingerprint.toLowerCase()) throw new Error('master fingerprint mismatch');
+    const ck = await this.catalogKey();
+    // CK and SK share the same OpenPGP interface. The accessor is deferred so
+    // catalog names remain available without unlocking the secret key.
+    const plaintext = await decryptVerified(snapshot.catalog, ck, master);
+    const catalog = parseCatalog(plaintext, this.deviceId);
+    const catalogHash = await sha256(snapshot.catalog);
+    const previous = await this.store.read();
+    if (previous && (previous.repository.owner !== snapshot.repository.owner || previous.repository.name !== snapshot.repository.name || previous.deviceId !== this.deviceId || previous.masterFingerprint !== actual)) throw new Error('reader identity changed; re-enrollment required');
+    checkRollback(previous ? { generation: previous.generation, catalogHash: previous.catalogHash } : null, { generation: catalog.generation, catalogHash });
+    const next: ReaderState = { repository: snapshot.repository, deviceId: this.deviceId, masterFingerprint: actual, masterPublicKey: vault.master_public_key, generation: catalog.generation, catalogHash, commit: snapshot.commit, catalog };
+    await this.store.write(next);
+    this.accepted = next;
+    return catalog;
+  }
+
+  async entry(entryId: string, unlockedKey?: PrivateKey): Promise<{ id: string; path: string; fields: { name: string; value: string }[] }> {
+    const state = this.accepted;
+    if (!state || state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinnedFingerprint.toLowerCase()) throw new Error('synchronize before reading entries');
+    const descriptor: CatalogEntry | undefined = state.catalog.entries.find((entry) => entry.id === entryId);
+    if (!descriptor) throw new Error('entry is not in the verified catalog');
+    const ciphertext = await this.github.fetchEntry(state.commit, entryId);
+    if (await sha256(ciphertext) !== descriptor.sha256) throw new Error('entry hash mismatch');
+    const master = await parsePublicKey(state.masterPublicKey);
+    if (await fingerprint(master) !== this.pinnedFingerprint.toLowerCase()) throw new Error('master fingerprint mismatch');
+    const plaintext = await decryptVerified(ciphertext, unlockedKey ?? await this.secretKey(), master, 1024 * 1024);
+    const entry = parseEntry(plaintext, descriptor);
+    return { id: entry.id, path: entry.path, fields: entry.fields };
+  }
+}

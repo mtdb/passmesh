@@ -66,10 +66,10 @@ passmesh owns everything else (`src/autofill/duckduckgo/device.ts`):
 
 | Piece | What it does |
 | --- | --- |
-| `PassmeshTransport` | Answers only `getRuntimeConfiguration` (static, `contentScope: null`, passmesh feature toggles) and `getAvailableInputTypes` (three booleans from the background). Every other call, including `storeFormData`, `sendJSPixel` and `getAutofillCredentials`, gets `{error}` and no data. |
+| `PassmeshTransport` | Answers only `getRuntimeConfiguration` (static, `contentScope: null`, passmesh feature toggles) and `getAvailableInputTypes` (generic credential support, independent of origin or vault contents). Every other call, including `storeFormData`, `sendJSPixel` and `getAutofillCredentials`, gets `{error}` and no data. |
 | `PassmeshUIController` | Replaces upstream's tooltip. Renders nothing in the page. It acts only on `trigger: 'userInitiated'` with `explicit-opt-in` and click coordinates, which upstream produces only for a trusted `pointerdown` on the field icon. Focus and autoprompt are ignored. |
 | `PassmeshDeviceInterface` | No-op `postAutofill` (no auto-submit, no save after generation), `postSubmit`, `storeFormData`, `firePixel` and `setupSettingsPage`. It keeps one-use ephemeral target IDs and fills on a validated command from the background only. |
-| `insert` / `isFillable` | Fills each classified field of the target form through upstream's `Form.autofillInput`, skipping `new` password variants and fields that fail a stricter visibility check (see finding F1). |
+| `insert` / `isFillable` | Fills each classified field of the target form through upstream's `Form.autofillInput`, skipping `new` password variants and fields that fail style, bounds, clipping or center-point hit-test checks (see finding F1). |
 | `createGlobalConfig` overrides | `isExtension: true`, `isDDGDomain: false` (disables postMessage sign-in flows), `isDDGTestMode: false` (disables upstream's payload-logging transport). |
 
 Feature toggles enabled: `inputType_credentials`, `inlineIcon_credentials`,
@@ -82,7 +82,7 @@ autocomplete-attribute support.
 Traced in source and confirmed by the runtime message counters in the tests.
 
 1. Content entry (HTTPS and `isSecureContext` only, when the document is visible) → `createGlobalConfig` → `DeviceApi(PassmeshTransport)` → `Settings` → `PassmeshDeviceInterface.init()`.
-2. `Settings.refresh()` → `getRuntimeConfiguration` (once, cached) → `getAvailableInputTypes` → **one** `passmesh:availability` message per document. `getsiteSpecificFeature` throws on the null content scope and falls back to none, so there are no site-specific fixes.
+2. `Settings.refresh()` → `getRuntimeConfiguration` (once, cached) → `getAvailableInputTypes` → generic credential booleans. There is no origin-specific availability request or response. `getsiteSpecificFeature` throws on the null content scope and falls back to none, so there are no site-specific fixes.
 3. `startInit` → `addDeviceListeners` (fill listener) → `createUIController` → `postInit` → `scanner.init()` (initial scan, debounced `MutationObserver`, click-time Shadow DOM discovery). With saving off, `initFormSubmissionsApi` is never called.
 4. `Form.decorateInput` → `shouldDecorate`: login, hybrid or `current` password forms only, then `canAutofillType` against the availability booleans → `data-ddg-autofill` and an inline icon.
 5. Trusted click in the icon area → `Form` handler → `attachTooltip` → `PassmeshUIController` → `passmesh:request-fill {targetId, fields}`.
@@ -92,9 +92,9 @@ Traced in source and confirmed by the runtime message counters in the tests.
 
 ## Results
 
-All tests run headless in Chromium 158 by `pnpm run test:e2e`: 33 tests, 32 pass and
-1 is an expected failure documenting a known gap. Every row below is an executed
-test, not source inspection.
+All tests run headless in Chromium 158 by `pnpm run check`: typecheck, production and
+harness builds, bundle audit, and 33 end-to-end tests passed. Every row below is an
+executed test, not source inspection.
 
 ### Acceptance gate (plan section 4)
 
@@ -106,14 +106,14 @@ test, not source inspection.
 | Dynamically inserted login | **Pass** (`scenarios.spec`, modal inserted 300 ms after a click). |
 | Controlled-input compatibility | **Pass.** The fixture emulates React's value tracker; the page's own state receives both values. |
 | Origin mismatch receives nothing | **Pass.** Unmapped host, the same host on another port, and a cross-origin frame of an origin that *has* entries. |
-| Hidden decoy receives nothing | **Pass for 7 of 8 kinds**: `display:none`, `visibility:hidden`, off-screen, 1×1 px, `opacity:0`, transparent ancestor, `clip-path`. **Gap:** a decoy occluded by other content (`z-index:-1`) is filled (F1). |
+| Hidden decoy receives nothing | **Pass for all 8 tested kinds**: `display:none`, `visibility:hidden`, off-screen, 1×1 px, `opacity:0`, transparent ancestor, `clip-path`, and occluded behind other content (`z-index:-1`). The adapter refuses a target unless its center-point hit test resolves to that field or its descendant (F1). |
 | Stale target receives nothing | **Pass.** Replaced form → `target-disconnected`; navigation before selection → `target-unavailable` via `documentId` addressing. |
 | Same-origin iframe | **Tested, pass.** The popup shows "in a same-origin frame". |
 | Open Shadow DOM | **Tested, pass.** Upstream discovers shadowed fields on the first trusted click, not on page load. |
 | Multi-step login | **Tested, pass.** Step 1 fills only the username. Step 2 is empty until a new selection; nothing is retained. |
-| Trusted selection without exposing summaries or secrets first | **Pass.** No value is resolved before selection (`resolved` counter is 0). The content script gets three booleans. The popup gets labels only. |
+| Trusted selection without exposing summaries or secrets first | **Pass.** No value is resolved before selection (`resolved` counter is 0). The content script gets generic type support, not origin-specific availability; the popup gets labels only. |
 | No auto-submit | **Pass.** Submit counters stay at 0 after login, two-step and TOTP fills. |
-| No capture, telemetry, or traffic to DuckDuckGo | **Pass.** Typing and submitting in the production build produces only `passmesh:availability` messages. A full flow makes requests only to the two fixture hosts. The bundle audit finds no `fetch`, XHR, WebSocket, beacon, eval, dynamic import or native messaging. |
+| No capture, telemetry, or traffic to DuckDuckGo | **Pass.** Typing and submitting in the production build produces no runtime messages. A fill flow makes requests only to the two fixture hosts. The bundle audit finds no `fetch`, XHR, WebSocket, beacon, eval, dynamic import or native messaging. |
 | Upstream patches small and reviewed | **Pass:** none. |
 
 ### Additional results
@@ -158,13 +158,13 @@ there.
 
 | # | Finding | Status |
 | --- | --- | --- |
-| F1 | Upstream `isPotentiallyViewable` checks only the element's own size, own opacity and `visibility`, and `autofillData` fills every same-typed field in the form. Hidden decoys in the target form would receive secrets. | **Mitigated** in the adapter: per-field loop, `checkVisibility` with opacity, ancestor `clip-path`/`clip`, a minimum size, and document bounds. **Open:** occluded fields. Detecting them needs hit-testing, which has false negatives (overlaid labels) and does not work outside the viewport. Decide in M4. |
-| F2 | Upstream writes `data-ddg-inputtype`, `data-ddg-autofill` and inline icon styles into the page DOM. Decoration happens only when availability is true, so **a page can tell that passmesh has an entry for its origin**, and that the extension is installed. | **Open, M4 decision.** Options: decorate eligible login fields regardless of availability, or drop decoration and use the toolbar only. |
+| F1 | Upstream `isPotentiallyViewable` checks only the element's own size, own opacity and `visibility`, and `autofillData` fills every same-typed field in the form. Hidden decoys in the target form would receive secrets. | **Mitigated and regression-tested** in the adapter: per-field loop, `checkVisibility`, ancestor clipping checks, minimum size/document bounds, and center-point hit testing. If the center is covered or outside the viewport, the field is rejected. This is a conservative single-point check, not proof that every pixel is unobscured; unusual overlays may cause false rejection, and only the center point is tested. |
+| F2 | Upstream writes `data-ddg-inputtype`, `data-ddg-autofill` and inline icon styles into the page DOM. | **Mitigated for entry-existence disclosure.** Upstream receives generic credential support on every eligible page; the background is not asked whether entries exist for that origin. The generic indicator can reveal that the extension is installed and that upstream classified a form, but not whether an entry exists. |
 | F3 | Upstream turns on form-analysis console logging when the page sets `sessionStorage['ddg-autofill-debug']` (shared with the page). It logs elements and classifier signals in the content script's console, which the page cannot read. | Low. Record; a narrow patch could remove it if wanted. |
 | F4 | The content bundle contains disabled upstream code: email protection, in-context signup, password generator, credentials import, and `postMessage` sign-in helpers gated by `isDDGDomain`. Its URL literals are DuckDuckGo signup links and a Google-accounts domain check. | Verified unreachable with passmesh toggles and overrides: no such messages or requests at runtime. Bundle-size cost about 270 KB. |
 | F5 | One global pending request: a click in another tab replaces it, and the open popup's authorization then fails with `request-expired`. The popup always shows the requesting origin. | Acceptable for the spike. Per-tab requests in M1. |
 | F6 | Upstream only decorates credential fields in forms it scores as login or hybrid. Standalone OTP pages and unusual forms get no indicator. | Needs the trusted manual fallback planned for M4. |
-| F7 | The availability endpoint answers any HTTPS same-origin document the content script runs in with three booleans. Together with F2, this is an existence oracle. | Same decision as F2. |
+| F7 | The availability endpoint answered any HTTPS same-origin document with origin-specific booleans, creating an existence oracle. | **Removed from the content path.** The transport now returns static generic booleans; tests verify no availability message is sent. |
 | F8 | `globalThis.__passmeshSpike` counters in the service worker. Readable only by extension contexts; no values. | Spike-only. Remove in M1. |
 | F9 | `chrome.storage` is not used at all in the spike, so storage access levels were not exercised. | M3. |
 
@@ -188,7 +188,7 @@ any filler.
 
 ## Go/no-go
 
-**GO for M1.** The DuckDuckGo engine runs unmodified in a standalone MV3 extension
+**GO for M1, subject to the remaining conditions below.** The DuckDuckGo engine runs unmodified in a standalone MV3 extension
 with a passmesh-owned platform layer. There are no patches, no native component and
 no remote configuration. It detects and fills every required scenario with explicit
 authorization in a trusted popup. Saving, capture, telemetry and auto-submit can be
@@ -198,11 +198,14 @@ Conditions:
 
 1. Owner approval of the DuckDuckGo direction (plan section 13), after which
    `docs/browser-extension.md` replaces the Browserpass section.
-2. Keep filling in passmesh's own per-field loop (F1); never call upstream
-   `autofillData` in production.
-3. Decide F2/F7 (whether decoration may reveal that an entry exists) and the
-   occluded-decoy policy (F1) before M4.
-4. Owner runs `pnpm run demo` to confirm `action.openPopup` from the in-page icon in
+2. Keep filling in passmesh's own per-field loop and center-point hit test (F1); never
+   call upstream `autofillData` in production. The hit test's conservative limits are
+   documented above.
+3. Use only generic decoration/availability (F2/F7); never reintroduce an
+   origin-specific availability query in the content script.
+4. Approve the exact dependency set, including build/test tools, as required by
+   `AGENTS.md` and plan section 0 before M1 adds or updates dependencies.
+5. Owner runs `pnpm run demo` to confirm `action.openPopup` from the in-page icon in
    headed Chromium. If it fails, the toolbar button is the M1 entry point and the
    in-page icon only primes the request.
 

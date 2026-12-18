@@ -1,13 +1,18 @@
 # passmesh browser extension
 
-**Status: M0 feasibility spike. Synthetic data only. Not usable with a real vault.**
+**Status: experimental reader alpha. Synthetic data only; not security-reviewed.**
 
 A Chromium Manifest V3 extension that uses
 [DuckDuckGo Autofill](https://github.com/duckduckgo/duckduckgo-autofill) as its
 form detection and filling engine, with passmesh's own trust boundary: the page
 never sees account data, and every fill is authorized in the extension popup.
-The spike uses a fake provider with invented accounts; there is no GitHub
-access or decryption yet. Results: [docs/autofill-spike.md](docs/autofill-spike.md).
+Manual sync reads and verifies the device catalog from GitHub. A reader can
+unlock its secret key, bind an entry to an exact HTTPS origin, and explicitly
+fill its login fields. This remains an experimental build for synthetic data.
+Site access is requested one exact HTTPS origin at
+a time from the trusted popup. The production manifest has no static site
+matches; `dist/test` and `dist/harness` include localhost-only fixture injection.
+Results: [docs/autofill-spike.md](docs/autofill-spike.md).
 Plan: [../docs/browser-implementation-plan.md](../docs/browser-implementation-plan.md).
 
 ## Requirements
@@ -17,10 +22,41 @@ test certificate). Nothing is installed on the reader computer except the extens
 
 ## Commands
 
+From the repository root, build a package for manual testing:
+
+```sh
+make browser-pack
+```
+
+Install dependencies with `cd browser && pnpm install --frozen-lockfile` first.
+The command builds and audits the extension, leaving the unpacked extension in
+`browser/dist/extension` and a ZIP at `browser/dist/passmesh-extension.zip`.
+In Chromium, open `chrome://extensions`, enable **Developer mode**, choose
+**Load unpacked**, and select `browser/dist/extension`. Alternatively, extract
+the ZIP and select the extracted directory. Rebuild and reload the extension
+after changes. This is a synthetic-data spike: do not use a real vault, token,
+password, or other sensitive data.
+
+Reader setup is presented in three steps: repository and token, device details,
+and secret-key passphrase. The request screen copies a `passmesh device add`
+command to run on the master. After pinning the master fingerprint, use the
+manual sync button to fetch and verify the device catalog. Catalog contents
+remain in memory and must be synchronized again after the worker stops. The
+popup can show the verified entry and field names. To fill a login, add an
+explicit origin binding, enable access to that site, unlock, and select the
+entry from the trusted popup. The secret key locks after five minutes by default;
+the timeout is configurable, including a one-use option, and the worker may
+stop sooner. Field copy and reveal are explicit;
+clipboard contents may remain available to other applications. Compatibility,
+security-review and release gates are still outstanding.
+The repository field is retained for the current browser session when the popup
+closes; the token and passphrase are not retained as setup drafts. The setup
+screen links to GitHub's fine-grained token creation page.
+
 ```sh
 pnpm install --frozen-lockfile   # dependency install scripts are disabled
 pnpm run typecheck
-pnpm run build                   # dist/extension (spike) and dist/harness (TEST ONLY)
+pnpm run build                   # dist/extension, dist/test and dist/harness (TEST ONLY)
 pnpm run audit:bundle            # import boundaries, forbidden APIs, manifest
 pnpm run test:e2e                # headless Chromium with the unpacked extension
 pnpm run check                   # all of the above

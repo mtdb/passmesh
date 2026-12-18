@@ -18,7 +18,7 @@ export type FillRequest = { type: 'passmesh:request-fill'; targetId: string; fie
 
 // Trusted popup -> background.
 export type PendingQuery = { type: 'passmesh:get-pending' };
-export type Authorize = { type: 'passmesh:authorize'; requestId: string; entryId: string };
+export type Authorize = { type: 'passmesh:authorize'; requestId: string; entryId: string; passphrase?: string };
 
 // Background -> one content script document.
 export type FillCommand = { type: 'passmesh:fill'; targetId: string; values: FillValues };
@@ -27,6 +27,7 @@ export type FillFailure =
   | 'unknown-target'
   | 'target-disconnected'
   | 'target-not-visible'
+  | 'unsafe-form-action'
   | 'nothing-filled'
   | 'target-unavailable'
   | 'request-expired'
@@ -93,11 +94,12 @@ export function parsePendingQuery(message: unknown): PendingQuery | null {
 }
 
 export function parseAuthorize(message: unknown): Authorize | null {
-  if (!isRecord(message) || !hasExactKeys(message, ['type', 'requestId', 'entryId'])) return null;
+  if (!isRecord(message) || !(hasExactKeys(message, ['type', 'requestId', 'entryId']) || hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']))) return null;
   const { type, requestId, entryId } = message;
   if (type !== 'passmesh:authorize' || typeof requestId !== 'string' || !UUID.test(requestId)) return null;
   if (typeof entryId !== 'string' || !ENTRY_ID.test(entryId)) return null;
-  return { type, requestId, entryId };
+  if (Object.hasOwn(message, 'passphrase') && (typeof message['passphrase'] !== 'string' || message['passphrase'].length === 0 || message['passphrase'].length > 4096)) return null;
+  return { type, requestId, entryId, ...(typeof message['passphrase'] === 'string' ? { passphrase: message['passphrase'] } : {}) };
 }
 
 export function parseFillCommand(message: unknown, allowed: readonly Field[]): FillCommand | null {

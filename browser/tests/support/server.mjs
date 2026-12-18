@@ -23,7 +23,7 @@ async function throwawayCertificate() {
   await promisify(execFile)('openssl', [
     'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
     '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=passmesh-spike-fixtures',
-    '-addext', 'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost',
+    '-addext', 'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost',
   ]);
   const pair = { key: await readFile(key), cert: await readFile(cert) };
   await rm(dir, { recursive: true, force: true });
@@ -53,11 +53,15 @@ async function serve(request, response) {
 
 export async function startServer() {
   const { key, cert, spki } = await throwawayCertificate();
+  let apiResponder = (_request, response) => response.writeHead(404).end('not found');
   const servers = await Promise.all(
     PORTS.map(
       (port) =>
         new Promise((resolve, reject) => {
-          const server = createServer({ key, cert }, serve);
+          const server = createServer({ key, cert }, (request, response) => {
+            if (request.headers.host?.startsWith('api.localhost:')) apiResponder(request, response);
+            else void serve(request, response);
+          });
           server.once('error', reject);
           server.listen(port, '127.0.0.1', () => resolve(server));
         }),
@@ -65,6 +69,7 @@ export async function startServer() {
   );
   return {
     spki,
+    setApiResponder(responder) { apiResponder = responder ?? ((_request, response) => response.writeHead(404).end('not found')); },
     close: () => Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve)))),
   };
 }

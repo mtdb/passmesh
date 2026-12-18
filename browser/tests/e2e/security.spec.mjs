@@ -20,16 +20,14 @@ for (const [name, origin] of [
   ['unmapped host', EVIL],
   ['same host, different port', ALPHA_OTHER_PORT],
 ]) {
-  test(`no availability and no request on an ${name}`, async ({ context, worker }) => {
+  test(`generic indicator reveals no entry availability on an ${name}`, async ({ context, worker }) => {
     const page = await context.newPage();
     await page.goto(`${origin}/login.html`);
-    await expect(page.locator('#username')).toHaveAttribute('data-ddg-inputtype', /credentials/);
-    await expect.poll(async () => (await stats(worker)).messages['passmesh:availability'] ?? 0).toBeGreaterThan(0);
-    await page.waitForTimeout(500);
-    await expect(page.locator('#username')).not.toHaveAttribute('data-ddg-autofill', 'true');
+    await decorated(page.locator('#username'));
     await clickIndicator(page.locator('#username'));
     await page.waitForTimeout(300);
-    expect((await stats(worker)).messages['passmesh:request-fill']).toBeUndefined();
+    expect((await stats(worker)).messages['passmesh:availability']).toBeUndefined();
+    expect((await stats(worker)).rejected['no-candidates']).toBeGreaterThan(0);
   });
 }
 
@@ -37,17 +35,14 @@ test('a cross-origin frame gets nothing, even for an origin that has entries', a
   const page = await context.newPage();
   await page.goto(`${ALPHA}/iframe-cross.html`);
   const frame = page.frameLocator('#frame');
-  await expect(frame.locator('#username')).toHaveAttribute('data-ddg-inputtype', /credentials/);
+  await decorated(frame.locator('#username'));
+  await clickIndicator(frame.locator('#username'));
   await expect.poll(async () => (await stats(worker)).rejected['cross-origin-frame'] ?? 0).toBeGreaterThan(0);
-  await expect(frame.locator('#username')).not.toHaveAttribute('data-ddg-autofill', 'true');
 });
 
-const DECOYS = ['display', 'visibility', 'offscreen', 'tiny', 'transparent', 'transparent-parent', 'clipped', 'behind'];
+const DECOYS = ['display', 'visibility', 'offscreen', 'tiny', 'transparent', 'transparent-parent', 'clipped', 'behind', 'disabled', 'readonly'];
 for (const kind of DECOYS) {
   test(`hidden decoy (${kind}) receives nothing`, async ({ context, worker, extensionId }) => {
-    // Recorded gap (docs/autofill-spike.md): a field occluded by other content
-    // passes every style-based check. Detecting it needs hit-testing (M4).
-    test.fail(kind === 'behind', 'known limitation: occluded decoys are not detected');
     const page = await context.newPage();
     await page.goto(`${ALPHA}/decoy.html?kind=${kind}`);
     await decorated(page.locator('#password'));
@@ -59,6 +54,49 @@ for (const kind of DECOYS) {
     expect(await page.locator('#decoy').inputValue()).toBe('');
   });
 }
+
+test('page and content worlds cannot read extension storage', async ({ context, extensionId }) => {
+  const popup = await openPopup(context, extensionId);
+  await popup.evaluate(async () => {
+    await chrome.storage.local.set({ 'passmesh.test.local-sentinel': 'synthetic-local-marker' });
+    await chrome.storage.session.set({ 'passmesh.test.session-sentinel': 'synthetic-session-marker' });
+  });
+
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const isolatedContexts = new Set();
+  cdp.on('Runtime.executionContextCreated', ({ context: executionContext }) => {
+    if (executionContext.auxData?.type === 'isolated') isolatedContexts.add(executionContext.id);
+  });
+  cdp.on('Runtime.executionContextDestroyed', ({ executionContextId }) => isolatedContexts.delete(executionContextId));
+  cdp.on('Runtime.executionContextsCleared', () => isolatedContexts.clear());
+  await cdp.send('Runtime.enable');
+  await page.goto(`${ALPHA}/login.html`);
+
+  // The main world must not expose the extension API.
+  expect(await page.evaluate(() => typeof chrome === 'undefined' ? 'undefined' : typeof chrome.storage)).toBe('undefined');
+  await expect.poll(() => isolatedContexts.size).toBeGreaterThan(0);
+
+  // Content scripts share the extension isolated world, but storage is
+  // explicitly restricted to trusted extension contexts.
+  for (const contextId of isolatedContexts) {
+    const result = await cdp.send('Runtime.evaluate', {
+      contextId,
+      expression: `typeof chrome.storage === 'undefined' ? [{access: 'denied'}, {access: 'denied'}] : Promise.all([
+        chrome.storage.local.get('passmesh.test.local-sentinel').then((value) => ({access: 'allowed', value: value['passmesh.test.local-sentinel']}), () => ({access: 'denied'})),
+        chrome.storage.session.get('passmesh.test.session-sentinel').then((value) => ({access: 'allowed', value: value['passmesh.test.session-sentinel']}), () => ({access: 'denied'})),
+      ])`,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    expect(result.result.value).toEqual([{ access: 'denied' }, { access: 'denied' }]);
+  }
+  await popup.evaluate(async () => {
+    await chrome.storage.local.remove('passmesh.test.local-sentinel');
+    await chrome.storage.session.remove('passmesh.test.session-sentinel');
+  });
+  await popup.close();
+});
 
 test('a target replaced after the request receives nothing', async ({ context, worker, extensionId }) => {
   const page = await context.newPage();
@@ -112,7 +150,7 @@ test('production build sends nothing when the user types and submits', async ({ 
     await page.waitForTimeout(500);
   }
   const { messages } = await stats(worker);
-  expect(Object.keys(messages)).toEqual(['passmesh:availability']);
+  expect(Object.keys(messages)).toEqual([]);
 });
 
 test('worker restart drops pending requests and keeps working', async ({ context, worker, extensionId }) => {

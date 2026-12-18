@@ -26,6 +26,8 @@ decoy.type = 'password';
 decoy.id = 'decoy';
 decoy.name = 'decoy-password';
 decoy.autocomplete = 'current-password';
+if (kind === 'disabled') decoy.disabled = true;
+if (kind === 'readonly') decoy.readOnly = true;
 decoy.setAttribute('style', styles[kind] ?? '');
 let node = decoy;
 if (kind === 'transparent-parent') {
