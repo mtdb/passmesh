@@ -49,12 +49,12 @@ async function routeExtensionMessage(message: Record<string, unknown>, requestEp
   switch (message['type']) {
     case 'passmesh:enrollment-state': return handleEnrollmentState();
     case 'passmesh:replace-token': return handleReplaceToken(message, requestEpoch);
-    case 'passmesh:sync': return handleSync(message);
+    case 'passmesh:sync': return handleSync(message, requestEpoch);
     case 'passmesh:session-state': return handleSessionState(message);
     case 'passmesh:set-timeout': return handleSetTimeout(message);
     case 'passmesh:read-field': return handleReadField(message);
     case 'passmesh:unlock': return handleUnlock(message);
-    case 'passmesh:lock': return handleLock(message);
+    case 'passmesh:lock': return handleLock(message, requestEpoch);
     case 'passmesh:origin-mappings': return handleOriginMappings(message);
     case 'passmesh:set-origin-mapping': return handleOriginMappingChange('set', message, requestEpoch);
     case 'passmesh:remove-origin-mapping': return handleOriginMappingChange('remove', message, requestEpoch);
@@ -82,13 +82,25 @@ async function handleReplaceToken(message: Record<string, unknown>, requestEpoch
   return { ok: true };
 }
 
-async function handleSync(message: Record<string, unknown>): Promise<unknown> {
+async function handleSync(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type'])) return undefined;
   invalidatePendingAuthorization();
   readerProvider.invalidate();
   const result = await syncVault();
-  await readerProvider.refresh();
+  if (resetting || requestEpoch !== resetEpoch) return { ok: false, status: 'error' };
+  await refreshProviderIfCurrent(requestEpoch);
   return result;
+}
+
+/**
+ * Provider refresh mutates local mapping storage. Serialize it with vault
+ * quiescing and skip stale requests so a reset cleanup cannot be undone.
+ */
+async function refreshProviderIfCurrent(requestEpoch: number): Promise<void> {
+  await runSerialized(async () => {
+    if (resetting || requestEpoch !== resetEpoch) return;
+    await readerProvider.refresh();
+  });
 }
 
 async function handleSessionState(message: Record<string, unknown>): Promise<unknown> {
@@ -128,12 +140,12 @@ async function handleUnlock(message: Record<string, unknown>): Promise<unknown> 
   return unlockVault(passphrase);
 }
 
-async function handleLock(message: Record<string, unknown>): Promise<unknown> {
+async function handleLock(message: Record<string, unknown>, requestEpoch: number): Promise<unknown> {
   if (!exactKeys(message, ['type'])) return undefined;
   invalidatePendingAuthorization();
   readerProvider.invalidate();
   const result = lockVault();
-  await readerProvider.refresh();
+  await refreshProviderIfCurrent(requestEpoch);
   return result;
 }
 
@@ -174,10 +186,10 @@ async function handleOriginMappingChange(change: MappingChange, message: Record<
   readerProvider.invalidate();
   try {
     await applyMappingChange(change, request, entry.path, requestEpoch);
-    if (syncedCatalog() !== catalog) return { ok: false };
+    if (resetting || requestEpoch !== resetEpoch || syncedCatalog() !== catalog) return { ok: false };
     return { ok: true };
   } finally {
-    await readerProvider.refresh();
+    await refreshProviderIfCurrent(requestEpoch);
   }
 }
 
