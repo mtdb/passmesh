@@ -54,6 +54,7 @@ declare namespace chrome {
     interface Tab {
       id?: number;
       url?: string;
+      favIconUrl?: string;
       windowId: number;
     }
     function sendMessage(

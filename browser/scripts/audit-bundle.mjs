@@ -99,7 +99,9 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   for (const path of new Set(iconPaths)) {
     await readFile(join(root, 'dist', variant, path)).catch(() => fail(`${variant}: missing icon ${path}`));
   }
-  if (JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'storage'])) {
+  if (
+    JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(['activeTab', 'favicon', 'storage'])
+  ) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }
   for (const key of [

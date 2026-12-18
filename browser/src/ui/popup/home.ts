@@ -16,6 +16,7 @@ type Home = {
   status: HTMLParagraphElement;
   catalog: CatalogEntryView[] | null;
   origin: string | null;
+  faviconPage: string | null;
   active: Tab;
 };
 
@@ -28,13 +29,15 @@ export async function renderHome(app: HTMLElement, initial: Tab = 'site'): Promi
   const tablist = element('div', 'tabs');
   tablist.setAttribute('role', 'tablist');
   tablist.append(tabs.site, tabs.entries);
+  const site = await activeSite();
   const home: Home = {
     root,
     panel,
     tabs,
     status: statusLine('catalog-status'),
     catalog: await loadCatalog(),
-    origin: await activeOrigin(),
+    origin: site.origin,
+    faviconPage: site.faviconPage,
     active: initial,
   };
   for (const tab of ['site', 'entries'] as const) tabs[tab].addEventListener('click', () => void showTab(home, tab));
@@ -51,15 +54,16 @@ function tabButton(label: string): HTMLButtonElement {
   return tab;
 }
 
-async function activeOrigin(): Promise<string | null> {
+async function activeSite(): Promise<{ origin: string | null; faviconPage: string | null }> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
-  return httpsOrigin(tab?.url);
+  const origin = httpsOrigin(tab?.url);
+  return { origin, faviconPage: origin && tab?.favIconUrl ? (tab.url ?? null) : null };
 }
 
 async function showTab(home: Home, tab: Tab): Promise<void> {
   home.active = tab;
   for (const name of ['site', 'entries'] as const) home.tabs[name].setAttribute('aria-selected', String(name === tab));
-  if (tab === 'site') await renderSiteTab(home.panel, home.catalog, home.origin);
+  if (tab === 'site') await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage);
   else renderEntriesTab(home.panel, home.catalog);
 }
 

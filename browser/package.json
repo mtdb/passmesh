@@ -13,7 +13,7 @@
     "lint": "biome check --error-on-warnings .",
     "typecheck": "tsc -p tsconfig.json",
     "audit:bundle": "node scripts/audit-bundle.mjs",
-    "test:core": "node --test tests/core.test.mjs tests/enrollment.test.mjs tests/background-sync.test.mjs tests/reset.test.mjs tests/field-icon.test.mjs tests/entry-icons.test.mjs",
+    "test:core": "node --test tests/core.test.mjs tests/enrollment.test.mjs tests/background-sync.test.mjs tests/reset.test.mjs tests/field-icon.test.mjs tests/entry-icons.test.mjs tests/site-icon.test.mjs",
     "test:e2e": "playwright test",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test:core && pnpm run build && pnpm run audit:bundle && pnpm run test:e2e",
     "demo": "node tests/support/demo.mjs"

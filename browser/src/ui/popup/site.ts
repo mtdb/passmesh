@@ -4,14 +4,22 @@
 import { type CatalogEntryView, loadMappings, type OriginMappingView, send } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { type EntryIcons, loadEntryIcons } from '../entry-icons.js';
-import { entryIcon, icon, setIcon } from '../icons.js';
+import { entryIcon, setIcon } from '../icons.js';
+import { siteIcon } from './site-icon.js';
 
-type SiteContext = { panel: HTMLElement; catalog: CatalogEntryView[]; origin: string; status: HTMLParagraphElement };
+type SiteContext = {
+  panel: HTMLElement;
+  catalog: CatalogEntryView[];
+  origin: string;
+  faviconPage: string | null;
+  status: HTMLParagraphElement;
+};
 
 export async function renderSiteTab(
   panel: HTMLElement,
   catalog: CatalogEntryView[] | null,
   origin: string | null,
+  faviconPage: string | null = null,
 ): Promise<void> {
   panel.replaceChildren();
   if (origin === null) {
@@ -19,9 +27,8 @@ export async function renderSiteTab(
     return;
   }
   const site = element('section', 'site-card');
-  const tile = element('span', 'site-icon');
   const hostname = new URL(origin).hostname;
-  tile.append(icon('key'));
+  const tile = siteIcon(hostname, faviconPage);
   site.append(tile, paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
   if (catalog === null) {
     panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
@@ -32,7 +39,7 @@ export async function renderSiteTab(
     panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
     return;
   }
-  const context = { panel, catalog, origin, status: statusLine() };
+  const context = { panel, catalog, origin, faviconPage, status: statusLine() };
   const linked = mappings.filter((row) => row.origin === origin);
   const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
   let images: EntryIcons = {};
@@ -103,7 +110,7 @@ async function changeLink(
   button.disabled = true;
   const result = (await send({ type, origin: context.origin, entryId }).catch(() => null)) as { ok?: unknown } | null;
   if (result?.ok === true) {
-    await renderSiteTab(context.panel, context.catalog, context.origin);
+    await renderSiteTab(context.panel, context.catalog, context.origin, context.faviconPage);
     return;
   }
   button.disabled = false;

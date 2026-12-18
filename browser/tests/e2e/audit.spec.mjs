@@ -35,7 +35,7 @@ test('a full flow makes no requests beyond the local fixtures', async ({ context
 
 test('manifest and page isolation', async ({ context, worker, extensionId }) => {
   const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
-  expect(manifest.permissions ?? []).toEqual(['activeTab', 'storage']);
+  expect(manifest.permissions ?? []).toEqual(['activeTab', 'favicon', 'storage']);
   expect(manifest.optional_host_permissions).toBeUndefined();
   expect(manifest.options_ui).toEqual({ page: 'options.html', open_in_tab: true });
   expect(manifest.host_permissions).toEqual(['https://api.github.com/*', 'https://*.localhost/*']);

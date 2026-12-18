@@ -73,7 +73,7 @@ function manifest(variant) {
     options_ui: { page: 'options.html', open_in_tab: true },
     // Production may fill on any HTTPS site (owner decision, 2026-12-18). Fills
     // still need an exact-origin binding and a selection in the trusted popup.
-    permissions: ['activeTab', 'storage'],
+    permissions: ['activeTab', 'favicon', 'storage'],
     host_permissions: readerTest
       ? ['https://api.localhost/*', 'https://*.localhost/*']
       : test
