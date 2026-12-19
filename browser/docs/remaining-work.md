@@ -7,7 +7,7 @@ complete. The authoritative scope and acceptance matrix are in
 
 ## Current state
 
-The reader is merged into `main`. It supports:
+The reader is merged into `main`. With that branch, the reader supports:
 
 - enrollment, a manually pinned master fingerprint, verified catalog sync and
   rollback protection, and lazy entry reads;
@@ -34,20 +34,10 @@ gaps are recorded in [m4-m6-status.md](m4-m6-status.md).
    removal during a pending request, and failure and recovery cases. Do not
    infer a pass from test names; record the commands and results in
    [m4-m6-status.md](m4-m6-status.md).
-2. Perform the plan's security review of the engine adapter, dependency supply
-   chain, message authentication, DOM trust, origin checks, storage, sessions
-   and permissions. Review OpenPGP.js licensing and distribution obligations
-   before public distribution, and keep
-   [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) current.
-3. Test a disposable private GitHub vault with a read-only token entered in the
-   extension UI. All current tests use a local mock of the GitHub API.
-4. Record the browser versions tested, the install permission warnings,
+2. Record the browser versions tested, the install permission warnings,
    compatibility results and a release checklist. Edge is not verified.
    Firefox and card filling are outside the current reader MVP.
-5. Get the owner's decision on Core's open origin-matching question
-   (`docs/core.md`, section 9) before changing how sites are matched, and the
-   owner's approval before releasing beyond a synthetic alpha.
-6. On a feature branch, run `cd browser && pnpm run check`, `make browser-pack`
+3. On a feature branch, run `cd browser && pnpm run check`, `make browser-pack`
    and `./scripts/quality.sh --full --base main`. Do not push without the
    owner's authorization.
 
@@ -62,8 +52,8 @@ gaps are recorded in [m4-m6-status.md](m4-m6-status.md).
 - Extension storage is limited to 10 MB, shared by the encrypted catalog cache
   and custom entry icons. A very large catalog that does not fit fails to sync
   with a storage error.
-- A timed unlock is held in memory by Chrome until its deadline, lock, sync or a
-  browser restart. Code running in the extension's trusted contexts can read it
+- A timed unlock is held in memory by Chrome until its deadline, a lock, sync,
+  timeout change or reset, or a browser or extension restart. Code running in the extension's trusted contexts can read it
   during that time; it is not OS key storage.
 - Access to the browser profile exposes the GitHub token, the catalog key and
   local metadata, but not the secret-key passphrase.
