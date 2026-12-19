@@ -13,6 +13,9 @@ export const ALPHA = 'https://alpha.localhost:8443';
 export const BETA = 'https://beta.localhost:8443';
 export const EVIL = 'https://evil.localhost:8443';
 export const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
+export const ALPHA_SUBDOMAIN = 'https://sub.alpha.localhost:8443';
+export const ALPHA_SUFFIX = 'https://evil-alpha.localhost:8443';
+export const ALPHA_PREFIX_HOST = 'https://alpha.localhost.evil.localhost:8443';
 
 export const test = base.extend({
   variant: ['test', { option: true }],

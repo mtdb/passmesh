@@ -19,7 +19,11 @@ Plan: [../docs/browser-implementation-plan.md](../docs/browser-implementation-pl
 ## Requirements
 
 Node 24 or later, pnpm, Chromium 127 or later, and `openssl` (for the throwaway
-test certificate). Nothing is installed on the reader computer except the extension.
+test certificate). The deterministic suite was last run with headless Chromium
+158.0.8127.88 on Linux; see
+[docs/m4-m6-status.md](docs/m4-m6-status.md) for the browser matrix, permission
+warnings and acceptance evidence. Nothing is installed on the reader computer
+except the extension.
 
 ## Commands
 
@@ -55,10 +59,13 @@ unlock is kept in `chrome.storage.session` so that it lasts through service
 worker restarts; it ends at the deadline, on lock or sync, and when the browser
 or extension restarts. Field copy and reveal are explicit. passmesh does not
 clear the clipboard: a copied value stays available to other applications until
-something else is copied. Compatibility, security-review and
-release gates are still outstanding. The repository field is retained for the
-current browser session; the token and passphrase are not retained as setup
-drafts. The setup screen links to GitHub's fine-grained token creation page.
+something else is copied. The S01–S15 and B01–B12 acceptance evidence, tested
+Chromium version, install permission warning, compatibility limits and release
+checklist are in [docs/m4-m6-status.md](docs/m4-m6-status.md). Independent
+security review, live GitHub verification, Edge and store release approval are
+still outstanding. The repository field is retained for the current browser
+session; the token and passphrase are not retained as setup drafts. The setup
+screen links to GitHub's fine-grained token creation page.
 
 Use Node 24 and pnpm 12.18.0. `./scripts/quality.sh --fast` from the repository
 root runs the same checks as `pnpm run check`.
@@ -69,8 +76,8 @@ pnpm run lint                    # Biome lint and format check
 pnpm run typecheck
 pnpm run build                   # dist/extension, plus dist/test, dist/reader-test and dist/harness (TEST ONLY)
 pnpm run audit:bundle            # import boundaries, forbidden APIs, manifest
-pnpm run test:core               # Node unit tests
-pnpm run test:e2e                # headless Chromium with the unpacked extension
+pnpm run test:core               # 31 Node unit tests
+pnpm run test:e2e                # 70 headless Chromium E2E tests with the unpacked extension
 pnpm run check                   # all of the above
 pnpm run demo                    # headed demo with synthetic fixtures
 ```

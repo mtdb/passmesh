@@ -3,6 +3,9 @@
 import {
   ALPHA,
   ALPHA_OTHER_PORT,
+  ALPHA_PREFIX_HOST,
+  ALPHA_SUBDOMAIN,
+  ALPHA_SUFFIX,
   BETA,
   choose,
   clickIndicator,
@@ -18,10 +21,15 @@ import {
   waitForRequest,
 } from '../support/fixtures.mjs';
 
-for (const [name, origin] of [
+const DECEPTIVE_ORIGINS = [
   ['unmapped host', EVIL],
   ['same host, different port', ALPHA_OTHER_PORT],
-]) {
+  ['deceptive subdomain', ALPHA_SUBDOMAIN],
+  ['deceptive suffix', ALPHA_SUFFIX],
+  ['deceptive host prefix', ALPHA_PREFIX_HOST],
+];
+
+for (const [name, origin] of DECEPTIVE_ORIGINS) {
   test(`indicator opens trusted selection without exposing availability on an ${name}`, async ({
     context,
     worker,
@@ -37,6 +45,29 @@ for (const [name, origin] of [
     const popup = await openPopup(context, extensionId);
     await expect(popup.getByText('FILL LOGIN', { exact: true })).toBeVisible();
     expect((await pendingView(popup)).candidates).toEqual([]);
+  });
+}
+
+for (const [name, origin] of DECEPTIVE_ORIGINS.slice(2)) {
+  test(`a fill attempt on a ${name} releases nothing`, async ({ context, worker, extensionId }) => {
+    const page = await context.newPage();
+    await page.goto(`${origin}/login.html`);
+    await decorated(page.locator('#username'));
+    await clickIndicator(page.locator('#username'));
+    await waitForRequest(worker);
+    const popup = await openPopup(context, extensionId);
+    const view = await pendingView(popup);
+    expect(view.origin).toBe(origin);
+    expect(view.candidates).toEqual([]);
+    // Even a direct authorization naming an entry for the authorized origin is refused.
+    const result = await popup.evaluate(
+      (requestId) => chrome.runtime.sendMessage({ type: 'passmesh:authorize', requestId, entryId: 'alpha-primary' }),
+      view.requestId,
+    );
+    expect(result).toEqual({ ok: false, reason: 'entry-not-allowed' });
+    expect((await stats(worker)).resolved).toBe(0);
+    await expect(page.locator('#username')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
   });
 }
 
@@ -151,6 +182,52 @@ test('navigation before selection: the new document receives nothing', async ({ 
   );
   await expect(page.locator('#username')).toHaveValue('');
   await expect(page.locator('#password')).toHaveValue('');
+});
+
+test('frame replacement after the request: the replacement frame receives nothing', async ({
+  context,
+  worker,
+  extensionId,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${ALPHA}/iframe-same.html`);
+  const frame = page.frameLocator('#frame');
+  await decorated(frame.locator('#username'));
+  await clickIndicator(frame.locator('#username'));
+  await waitForRequest(worker);
+  await page.locator('#frame').evaluate((old) => {
+    const next = document.createElement('iframe');
+    next.id = old.id;
+    next.title = old.getAttribute('title') ?? '';
+    next.src = old.getAttribute('src') ?? '/login.html';
+    next.width = old.getAttribute('width') ?? '520';
+    next.height = old.getAttribute('height') ?? '360';
+    old.replaceWith(next);
+  });
+  const replacement = page.frameLocator('#frame');
+  await decorated(replacement.locator('#username'));
+  const popup = await openPopup(context, extensionId);
+  expect(await choose(popup, 'spike/alpha-primary')).toBe(
+    'Not filled: The page changed before the fill. Click the passmesh icon in the field again.',
+  );
+  await expect(replacement.locator('#username')).toHaveValue('');
+  await expect(replacement.locator('#password')).toHaveValue('');
+});
+
+test('frame removal after the request: the page receives nothing', async ({ context, worker, extensionId }) => {
+  const page = await context.newPage();
+  await page.goto(`${ALPHA}/iframe-same.html`);
+  const frame = page.frameLocator('#frame');
+  await decorated(frame.locator('#username'));
+  await clickIndicator(frame.locator('#username'));
+  await waitForRequest(worker);
+  await page.locator('#frame').evaluate((element) => element.remove());
+  const popup = await openPopup(context, extensionId);
+  expect(await choose(popup, 'spike/alpha-primary')).toBe(
+    'Not filled: The page changed before the fill. Click the passmesh icon in the field again.',
+  );
+  await expect(page.locator('#frame')).toHaveCount(0);
+  await expect(page.locator('input')).toHaveCount(0);
 });
 
 test('signup form: new-password fields are not offered', async ({ context, worker }) => {

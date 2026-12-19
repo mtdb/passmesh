@@ -88,9 +88,16 @@ test('rollback storage persists metadata only and rejects a missing record after
   values.set('passmesh.catalog-cache.v1', { ...cached, generation: 3 });
   await assert.rejects(store.readCatalog(), /cached catalog invalid/);
   values.set('passmesh.catalog-cache.v1', cached);
+  // Clearing only the cache keeps rollback state intact; a restart has no catalog to restore.
+  values.delete('passmesh.catalog-cache.v1');
+  assert.equal(await store.readCatalog(), null);
+  assert.equal((await store.read()).generation, 4);
+  values.set('passmesh.rollback.v1', persisted);
+  values.set('passmesh.catalog-cache.v1', cached);
   values.delete('passmesh.rollback.v1');
   const restarted = new RollbackStore(state.repository, state.deviceId, state.masterFingerprint);
   await assert.rejects(restarted.read(), /rollback state missing/);
+  await assert.rejects(restarted.readCatalog(), /rollback state missing/);
 });
 
 test('replacement GitHub token preserves enrollment keys, pin and rollback metadata', async () => {

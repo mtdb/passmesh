@@ -37,7 +37,8 @@ async function throwawayCertificate() {
     '-subj',
     '/CN=passmesh-spike-fixtures',
     '-addext',
-    'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost',
+    'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost,' +
+      'DNS:sub.alpha.localhost,DNS:evil-alpha.localhost,DNS:alpha.localhost.evil.localhost',
   ]);
   const pair = { key: await readFile(key), cert: await readFile(cert) };
   await rm(dir, { recursive: true, force: true });

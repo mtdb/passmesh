@@ -23,23 +23,32 @@ The reader is merged into `main`. With that branch, the reader supports:
 requests `activeTab`, `alarms`, `favicon` and `storage`, plus host access to
 `https://api.github.com` and every HTTPS site.
 
-`cd browser && pnpm run check` runs Biome, the typecheck, 30 Node unit tests,
-the build, the bundle audit and about 60 Chromium E2E tests. Coverage and its
-gaps are recorded in [m4-m6-status.md](m4-m6-status.md).
+`cd browser && pnpm run check` runs Biome, the typecheck, 31 Node unit tests,
+the build, the bundle audit and 70 Chromium E2E tests. The executed evidence
+for S01–S15 and B01–B12, the tested browser version, install permission
+warnings, compatibility results and release checklist are recorded in
+[m4-m6-status.md](m4-m6-status.md).
 
-## Remaining gates
+## Gate status
 
-1. Complete the S01–S15 and B01–B12 acceptance matrix with explicit evidence.
-   Open items include a deceptive suffix or subdomain fill attempt, frame
-   removal during a pending request, and failure and recovery cases. Do not
-   infer a pass from test names; record the commands and results in
-   [m4-m6-status.md](m4-m6-status.md).
-2. Record the browser versions tested, the install permission warnings,
-   compatibility results and a release checklist. Edge is not verified.
+1. [x] The S01–S15 and B01–B12 acceptance matrix has explicit evidence from
+   executed tests in [m4-m6-status.md](m4-m6-status.md), including deceptive
+   subdomain/suffix/host-prefix fill attempts, replacement and removal of a
+   frame during a pending request, and failure/recovery cases.
+2. [x] The browser version tested (headless Chromium 158.0.8127.88), the
+   install permission warning, compatibility results and release checklist are
+   recorded in [m4-m6-status.md](m4-m6-status.md). Edge is not verified.
    Firefox and card filling are outside the current reader MVP.
-3. On a feature branch, run `cd browser && pnpm run check`, `make browser-pack`
-   and `./scripts/quality.sh --full --base main`. Do not push without the
-   owner's authorization.
+3. [x] On the feature branch, `cd browser && pnpm run check`,
+   `make browser-pack` and `./scripts/quality.sh --full --base main` are run.
+   Nothing is pushed without the owner's authorization.
+
+## Still required before production use
+
+- Independent security review and live GitHub verification with a disposable
+  read-only repository and token are still outstanding.
+- Edge, headed `action.openPopup`, and authorized public-site exploratory
+  testing remain unverified. This alpha is not approved for production use.
 
 ## Known limitations
 

@@ -114,40 +114,54 @@ test('catalog and entry validate Core bindings and rollback tuple', async () => 
   assert.throws(() =>
     core.checkRollback({ generation: 3, catalogHash: hash }, { generation: 3, catalogHash: 'b'.repeat(64) }),
   );
+  core.checkRollback({ generation: 3, catalogHash: hash }, { generation: 3, catalogHash: hash });
+  core.checkRollback(null, { generation: 1, catalogHash: hash });
 });
 
-test('TOTP follows RFC 6238 and supports URI settings', async () => {
+test('shared Core format fixtures parse valid catalog and entry files and reject invalid ones', async () => {
+  const { parseCatalog, parseEntry } = await load('../src/core/format.ts');
+  const valid = new URL('../../testdata/format/valid/', import.meta.url);
+  const invalid = new URL('../../testdata/format/invalid/', import.meta.url);
+  const deviceId = 'ee7be2cf-675b-4430-a0b6-5ca5f85e6ac7';
+  for (const name of ['catalog.json', 'catalog-unknown-key.json']) {
+    const catalog = parseCatalog(new Uint8Array(await readFile(new URL(name, valid))), deviceId);
+    assert.equal(catalog.entries.length, 2, name);
+    assert.deepEqual(catalog.entries[0].fields, ['password', 'username'], name);
+  }
+  const catalog = parseCatalog(new Uint8Array(await readFile(new URL('catalog.json', valid))), deviceId);
+  const entry = parseEntry(new Uint8Array(await readFile(new URL('entry.json', valid))), catalog.entries[0]);
+  assert.deepEqual(entry.fields, [
+    { name: 'password', value: 'example' },
+    { name: 'username', value: 'someone' },
+  ]);
+  const invalidNames = await readdir(invalid);
+  assert.ok(invalidNames.some((name) => name.startsWith('catalog-')));
+  for (const name of invalidNames.filter((item) => item.startsWith('catalog-'))) {
+    await assert.rejects(
+      async () => parseCatalog(new Uint8Array(await readFile(new URL(name, invalid))), deviceId),
+      `catalog fixture should reject: ${name}`,
+    );
+  }
+  for (const name of invalidNames.filter((item) => item.startsWith('entry-'))) {
+    await assert.rejects(
+      async () => parseEntry(new Uint8Array(await readFile(new URL(name, invalid))), catalog.entries[0]),
+      `entry fixture should reject: ${name}`,
+    );
+  }
+});
+
+test('TOTP follows every shared vector and rejects invalid inputs', async () => {
   const { otpCode } = await load('../src/core/otp.ts');
-  assert.equal(
-    await otpCode('otpauth://totp/x?digits=8&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000)),
-    '94287082',
-  );
-  assert.equal(
-    await otpCode(
-      'otpauth://totp/x?digits=8&algorithm=SHA256&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====',
-      new Date(59000),
-    ),
-    '46119246',
-  );
+  const vectors = JSON.parse(await readFile(new URL('../../testdata/otp/vectors.json', import.meta.url), 'utf8'));
+  for (const { value, time, code } of vectors.codes) {
+    assert.equal(await otpCode(value, new Date(time * 1000)), code, value);
+  }
+  for (const value of vectors.rejected) {
+    await assert.rejects(otpCode(value, new Date(59_000)), value);
+  }
   const sixtySeconds = 'otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60';
-  assert.equal(await otpCode(sixtySeconds, new Date(0)), await otpCode(sixtySeconds, new Date(59_999)));
-  assert.notEqual(await otpCode(sixtySeconds, new Date(0)), await otpCode(sixtySeconds, new Date(60_000)));
-  // The scheme and type are case-insensitive; the label and fragment are ignored.
-  const plain = await otpCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', new Date(59000));
-  for (const uri of [
-    'OTPAUTH://TOTP/Issuer:alice%40example.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-    'otpauth://totp?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-    'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ#ignored',
-  ])
-    assert.equal(await otpCode(uri, new Date(59000)), plain, uri);
-  for (const invalid of [
-    'invalid0',
-    'otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-    'otpauth://totp/x',
-    'otpauth://totp.example/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-    'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=9',
-  ])
-    await assert.rejects(otpCode(invalid, new Date()), invalid);
+  assert.equal(await otpCode(sixtySeconds, new Date(59_999)), await otpCode(sixtySeconds, new Date(0)));
+  assert.notEqual(await otpCode(sixtySeconds, new Date(60_000)), await otpCode(sixtySeconds, new Date(0)));
 });
 
 test('repository identifiers are normalized and reject untrusted hosts/paths', async () => {
@@ -380,11 +394,33 @@ test('GitHub transport rejects unsafe paths, redirects, authorization failures a
       reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
       (error) => error.code === 'invalid-token',
     );
+    for (const [status, code] of [
+      [403, 'forbidden'],
+      [404, 'not-found'],
+      [429, 'rate-limited'],
+      [500, 'http'],
+    ]) {
+      globalThis.fetch = async () => new Response('', { status });
+      await assert.rejects(
+        reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
+        (error) => error.code === code,
+        `status ${status}`,
+      );
+    }
+    globalThis.fetch = async () => {
+      throw new DOMException('synthetic timeout', 'TimeoutError');
+    };
+    await assert.rejects(
+      reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
+      (error) => error.code === 'network',
+      'timeout is a network error',
+    );
     globalThis.fetch = async () =>
       new Response(
         new ReadableStream({
           start(controller) {
-            controller.enqueue(new Uint8Array(1024 * 1024 + 256 * 1024 + 1));
+            controller.enqueue(new Uint8Array(1024 * 1024));
+            controller.enqueue(new Uint8Array(256 * 1024 + 1));
             controller.close();
           },
         }),
@@ -482,6 +518,41 @@ async function assertMultiSignatureRejected(fixture) {
     (error) => error.name === 'DecryptVerificationError' && error.reason === 'signature',
     'a valid master signature plus any extra signature must be rejected',
   );
+  const unsigned = await openpgp.encrypt({
+    message: await openpgp.createMessage({ binary: new TextEncoder().encode('synthetic unsigned payload') }),
+    encryptionKeys: readerCK.toPublic(),
+    format: 'binary',
+  });
+  await assert.rejects(
+    crypto.decryptVerified(new Uint8Array(unsigned), readerCK, masterPublic),
+    (error) => error.name === 'DecryptVerificationError',
+    'an unsigned message must be rejected',
+  );
+  await assert.rejects(
+    crypto.parsePublicKey(masterPrivate.armor()),
+    /invalid master key/,
+    'a private key cannot be a pinned master public key',
+  );
+}
+
+async function assertWrongKeysRejected(fixture) {
+  const { crypto, readerCK, readerSK, masterPrivate, masterPublic, catalogCipher, temp, entryDescriptor } = fixture;
+  const entryCipher = new Uint8Array(await readFile(join(temp, 'repository', 'entries', `${entryDescriptor.id}.pgp`)));
+  await assert.rejects(
+    crypto.decryptVerified(catalogCipher, readerSK, masterPublic),
+    (error) => error.name === 'DecryptVerificationError' && error.reason === 'decryption',
+    'the catalog must not decrypt with SK',
+  );
+  await assert.rejects(
+    crypto.decryptVerified(entryCipher, readerCK, masterPublic, 1024 * 1024),
+    (error) => error.name === 'DecryptVerificationError' && error.reason === 'decryption',
+    'an entry must not decrypt with CK',
+  );
+  await assert.rejects(
+    crypto.decryptVerified(catalogCipher, masterPrivate, masterPublic),
+    (error) => error.name === 'DecryptVerificationError',
+    'an unrelated key must not decrypt the catalog',
+  );
 }
 
 async function buildSyncModule(moduleName) {
@@ -564,8 +635,8 @@ function installFetchMock(fixture, vaultBytes, state) {
     const url = new URL(input);
     let response;
     if (url.pathname.endsWith('/git/ref/heads/main'))
-      response = Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
-    else if (url.pathname.endsWith('/contents/vault.json')) response = new Response(vaultBytes);
+      response = Response.json({ object: { type: 'commit', sha: state.commit } });
+    else if (url.pathname.endsWith('/contents/vault.json')) response = new Response(state.currentVault ?? vaultBytes);
     else if (url.pathname.endsWith(`/contents/catalogs/${sample.reader_id}.pgp`))
       response = new Response(state.currentCatalog);
     else if (url.pathname.endsWith(`/contents/entries/${catalog.entries[0].id}.pgp`))
@@ -603,6 +674,8 @@ async function createBackgroundHarness(fixture) {
   const fetchState = {
     activeFetches: 0,
     maxFetches: 0,
+    commit: 'a'.repeat(40),
+    currentVault: null,
     currentCatalog: catalogCipher,
     currentEntry: initialEntry,
     fetchGate: null,
@@ -621,6 +694,13 @@ async function assertBackgroundSyncAndReads(harness, fixture) {
   ]);
   assert.equal(fetchState.maxFetches, 2, 'only the vault and catalog reads from one sync may overlap');
   assert.equal(background.syncedCatalog().entries.length, catalog.entries.length);
+  const accepted = storage.get('passmesh.rollback.v1');
+  fetchState.commit = 'b'.repeat(40);
+  assert.deepEqual(await background.syncVault(), { ok: true, status: 'synced' });
+  const moved = storage.get('passmesh.rollback.v1');
+  assert.equal(moved.commit, 'b'.repeat(40), 'same generation and hash pins the new commit');
+  assert.equal(moved.generation, accepted.generation);
+  assert.equal(moved.catalogHash, accepted.catalogHash);
   assert.equal(
     JSON.stringify(storage.get('passmesh.rollback.v1')).includes(catalog.entries[0].path),
     false,
@@ -728,6 +808,7 @@ async function assertBackgroundConcurrency(harness, fixture) {
 async function assertBackgroundRejections(harness, fixture) {
   const { background, storage, fetchState } = harness;
   const { sample, temp, catalogCipher } = fixture;
+  const accepted = structuredClone(Object.fromEntries(storage));
   for (const signer of ['signed-by-ck', 'signed-by-sk']) {
     fetchState.currentCatalog = new Uint8Array(
       await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)),
@@ -739,6 +820,11 @@ async function assertBackgroundRejections(harness, fixture) {
       `${signer} must be rejected`,
     );
     assert.equal(background.syncedCatalog(), null, 'failed sync must release no catalog');
+    assert.deepEqual(
+      Object.fromEntries(storage),
+      accepted,
+      'failed verification must keep the previous rollback state and cache',
+    );
   }
   fetchState.currentCatalog = catalogCipher;
   await assertFullStorageFailsClosed(harness);
@@ -748,6 +834,7 @@ async function assertBackgroundRejections(harness, fixture) {
     { ok: false, status: 'error', reason: 'rollback' },
     'missing rollback state after prior sync must fail closed',
   );
+  assert.equal(storage.has('passmesh.rollback.v1'), false, 'failed sync must not write a replacement rollback record');
 }
 
 /** Without unlimitedStorage, a catalog over the 10 MB quota reports a storage error and changes nothing. */
@@ -762,6 +849,35 @@ async function assertFullStorageFailsClosed(harness) {
   }
   assert.equal(background.syncedCatalog(), null, 'an unsaved sync must release no catalog');
   assert.deepEqual(Object.fromEntries(storage), before, 'rollback state and cache stay unchanged');
+}
+
+async function assertMasterRejections(fixture) {
+  const harness = await createBackgroundHarness(fixture);
+  try {
+    const { background, storage, fetchState } = harness;
+    const enrollment = storage.get('passmesh.enrollment.v1');
+    storage.set('passmesh.enrollment.v1', { ...enrollment, masterFingerprint: 'f'.repeat(40) });
+    assert.deepEqual(await background.syncVault(), { ok: false, status: 'error', reason: 'master' });
+    assert.equal(background.syncedCatalog(), null);
+    assert.equal(storage.has('passmesh.rollback.v1'), false);
+    assert.equal(storage.has('passmesh.catalog-cache.v1'), false);
+
+    storage.set('passmesh.enrollment.v1', enrollment);
+    fetchState.currentVault = new TextEncoder().encode(
+      JSON.stringify({ schema: 1, master_public_key: fixture.masterPrivate.armor() }),
+    );
+    assert.deepEqual(await background.syncVault(), { ok: false, status: 'error', reason: 'master' });
+    assert.equal(background.syncedCatalog(), null);
+
+    fetchState.currentVault = new TextEncoder().encode(
+      JSON.stringify({ schema: 1, master_public_key: fixture.readerCK.toPublic().armor() }),
+    );
+    assert.deepEqual(await background.syncVault(), { ok: false, status: 'error', reason: 'master' });
+    assert.equal(background.syncedCatalog(), null);
+    assert.equal(storage.has('passmesh.rollback.v1'), false);
+  } finally {
+    await rm(harness.modulePath, { force: true });
+  }
 }
 
 async function exerciseBackgroundIntegration(fixture) {
@@ -889,6 +1005,8 @@ test('OpenPGP.js reads Go sample vault and rejects every adversarial crypto fixt
     const fixture = await createVaultFixture(work);
     cryptoDir = fixture.cryptoDir;
     await assertMultiSignatureRejected(fixture);
+    await assertWrongKeysRejected(fixture);
+    await assertMasterRejections(fixture);
     await exerciseBackgroundIntegration(fixture);
     await assertBrowserBundle(fixture, work);
     const rejected = await readdir(join(fixture.temp, 'rejected'));
