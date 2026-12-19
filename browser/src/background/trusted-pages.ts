@@ -78,6 +78,20 @@ async function readField(message: Message): Promise<unknown> {
   return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
 }
 
+async function setIcon(message: Message, epoch: number): Promise<unknown> {
+  const { entryId, image } = message;
+  if (!knownEntry(entryId) || (image !== null && !isIconDataUrl(image))) return { ok: false };
+  try {
+    await runIfCurrent(epoch, async () => {
+      if (!knownEntry(entryId)) throw new Error('entry unavailable');
+      await storeEntryIcon(entryId, image);
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** The route for a well-formed command from a trusted page, if any. */
 function routeFor(
   routes: Readonly<Record<string, Route>>,
@@ -115,7 +129,7 @@ export class TrustedPages {
       keys: ['origin', 'entryId'],
       handle: (message, epoch) => this.changeMapping('remove', message, epoch),
     },
-    'passmesh:set-entry-icon': { keys: ['entryId', 'image'], handle: (message, epoch) => this.setIcon(message, epoch) },
+    'passmesh:set-entry-icon': { keys: ['entryId', 'image'], handle: (message, epoch) => setIcon(message, epoch) },
     'passmesh:fetch-site-icon': {
       keys: ['origin', 'entryId'],
       handle: (message, epoch) => this.fetchSiteIcon(message, epoch),
@@ -244,20 +258,6 @@ export class TrustedPages {
       return { ok: false };
     } finally {
       await this.refreshProvider(epoch);
-    }
-  }
-
-  private async setIcon(message: Message, epoch: number): Promise<unknown> {
-    const { entryId, image } = message;
-    if (!knownEntry(entryId) || (image !== null && !isIconDataUrl(image))) return { ok: false };
-    try {
-      await runIfCurrent(epoch, async () => {
-        if (!knownEntry(entryId)) throw new Error('entry unavailable');
-        await storeEntryIcon(entryId, image);
-      });
-      return { ok: true };
-    } catch {
-      return { ok: false };
     }
   }
 
