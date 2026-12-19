@@ -171,7 +171,8 @@ const SYNC_FAILURES: Record<string, string> = {
   'catalog-signature': 'The catalog signature could not be verified with the pinned master key.',
   'catalog-format': 'The decrypted catalog has an unsupported or invalid format.',
   rollback: 'The catalog conflicts with saved rollback protection. Check the master vault state.',
-  storage: 'The verified catalog could not be saved in this browser profile.',
+  storage:
+    'The verified catalog could not be saved in this browser profile. Extension storage is limited to 10 MB; a very large catalog or many custom entry icons can exceed it.',
   unknown: 'Catalog sync failed for an unexpected reason.',
 };
 

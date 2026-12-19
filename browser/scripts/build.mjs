@@ -74,8 +74,7 @@ function manifest(variant) {
     // Production may fill on any HTTPS site (owner decision, 2026-12-18). Fills
     // still need an exact-origin binding and a selection in the trusted popup.
     // alarms: ends a timed unlock kept in storage.session at its deadline.
-    // unlimitedStorage: the encrypted catalog cache may exceed the 10 MB local quota.
-    permissions: ['activeTab', 'alarms', 'favicon', 'storage', 'unlimitedStorage'],
+    permissions: ['activeTab', 'alarms', 'favicon', 'storage'],
     host_permissions: readerTest
       ? ['https://api.localhost/*', 'https://*.localhost/*']
       : test

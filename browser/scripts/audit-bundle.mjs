@@ -102,7 +102,7 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
   }
   if (
     JSON.stringify([...(manifest.permissions ?? [])].sort()) !==
-    JSON.stringify(['activeTab', 'alarms', 'favicon', 'storage', 'unlimitedStorage'])
+    JSON.stringify(['activeTab', 'alarms', 'favicon', 'storage'])
   ) {
     fail(`${variant}: unexpected permissions ${manifest.permissions}`);
   }

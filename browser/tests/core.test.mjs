@@ -540,6 +540,8 @@ function installChromeStorageMock(storage, readState) {
           return { [key]: storage.get(key) };
         },
         set: async (items) => {
+          // Like Chrome, a write over the quota fails as a whole.
+          if (readState.quotaExceeded) throw new Error('QUOTA_BYTES quota exceeded');
           for (const [key, value] of Object.entries(items)) storage.set(key, value);
         },
       },
@@ -739,12 +741,27 @@ async function assertBackgroundRejections(harness, fixture) {
     assert.equal(background.syncedCatalog(), null, 'failed sync must release no catalog');
   }
   fetchState.currentCatalog = catalogCipher;
+  await assertFullStorageFailsClosed(harness);
   storage.delete('passmesh.rollback.v1');
   assert.deepEqual(
     await background.syncVault(),
     { ok: false, status: 'error', reason: 'rollback' },
     'missing rollback state after prior sync must fail closed',
   );
+}
+
+/** Without unlimitedStorage, a catalog over the 10 MB quota reports a storage error and changes nothing. */
+async function assertFullStorageFailsClosed(harness) {
+  const { background, storage, readState } = harness;
+  const before = structuredClone(Object.fromEntries(storage));
+  readState.quotaExceeded = true;
+  try {
+    assert.deepEqual(await background.syncVault(), { ok: false, status: 'error', reason: 'storage' });
+  } finally {
+    readState.quotaExceeded = false;
+  }
+  assert.equal(background.syncedCatalog(), null, 'an unsaved sync must release no catalog');
+  assert.deepEqual(Object.fromEntries(storage), before, 'rollback state and cache stay unchanged');
 }
 
 async function exerciseBackgroundIntegration(fixture) {

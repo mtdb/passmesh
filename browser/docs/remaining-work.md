@@ -20,8 +20,8 @@ The reader is merged into `main`. It supports:
   and local reset.
 
 `make browser-pack` produces an unpacked extension and a ZIP. The manifest
-requests `activeTab`, `alarms`, `favicon`, `storage` and `unlimitedStorage`,
-plus host access to `https://api.github.com` and every HTTPS site.
+requests `activeTab`, `alarms`, `favicon` and `storage`, plus host access to
+`https://api.github.com` and every HTTPS site.
 
 `cd browser && pnpm run check` runs Biome, the typecheck, 30 Node unit tests,
 the build, the bundle audit and about 60 Chromium E2E tests. Coverage and its
@@ -59,6 +59,9 @@ gaps are recorded in [m4-m6-status.md](m4-m6-status.md).
   are not supported. A form that could submit to another origin or over HTTP is
   not filled.
 - passmesh does not clear the clipboard after a copy.
+- Extension storage is limited to 10 MB, shared by the encrypted catalog cache
+  and custom entry icons. A very large catalog that does not fit fails to sync
+  with a storage error.
 - A timed unlock is held in memory by Chrome until its deadline, lock, sync or a
   browser restart. Code running in the extension's trusted contexts can read it
   during that time; it is not OS key storage.
