@@ -5,8 +5,8 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  immutable-json-patch: 6.0.2
-  urlpattern-polyfill: 10.1.0
+  immutable-json-patch: '-'
+  urlpattern-polyfill: '-'
 
 importers:
 
@@ -403,9 +403,6 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  immutable-json-patch@6.0.2:
-    resolution: {integrity: sha512-KwCA5DXJiyldda8SPha1zB+6+vbEi5/jRRcYii/6yFXlyu9ZjiSH/wPq8Ri2Hk8iGjjTMcHW3Z21S4MOpl7sOw==}
-
   openpgp@6.3.3:
     resolution: {integrity: sha512-W0foQI+Zb7/TCy7Z50gqZejYe3oJkiZJ9OSV4ImuRT8MmoKOJhtAMvRm6w9STlyYluLiuezG7+0Qdqbcmmx7ig==}
     engines: {node: '>= 18.0.0', typescript: '>= 5.0.0'}
@@ -429,9 +426,6 @@ packages:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
     hasBin: true
-
-  urlpattern-polyfill@10.1.0:
-    resolution: {integrity: sha512-IGjKp/o0NL3Bso1PymYURCJxMPNAf/ILOpendP9f5B6e1rTJgdgiOvgfoT8VxCAdY+Wisb9uhGaJJf3yZ2V9nw==}
 
 snapshots:
 
@@ -480,10 +474,7 @@ snapshots:
 
   '@duckduckgo/autofill@https://codeload.github.com/duckduckgo/duckduckgo-autofill/tar.gz/998455fc57fc2881c6d87545e4cfd6fa980bceeb': {}
 
-  '@duckduckgo/content-scope-scripts@https://codeload.github.com/duckduckgo/content-scope-scripts/tar.gz/4b7100465e1d738d472eac0a866cfd2c8c02ea35':
-    dependencies:
-      immutable-json-patch: 6.0.2
-      urlpattern-polyfill: 10.1.0
+  '@duckduckgo/content-scope-scripts@https://codeload.github.com/duckduckgo/content-scope-scripts/tar.gz/4b7100465e1d738d472eac0a866cfd2c8c02ea35': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -658,8 +649,6 @@ snapshots:
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
 
-  immutable-json-patch@6.0.2: {}
-
   openpgp@6.3.3:
     dependencies:
       eckey-utils: 0.7.14
@@ -692,5 +681,3 @@ snapshots:
       '@typescript/typescript-sunos-x64': 7.0.2
       '@typescript/typescript-win32-arm64': 7.0.2
       '@typescript/typescript-win32-x64': 7.0.2
-
-  urlpattern-polyfill@10.1.0: {}

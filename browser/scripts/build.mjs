@@ -15,9 +15,6 @@ const dist = join(root, 'dist');
 const licenses = {
   'duckduckgo-autofill.md': 'node_modules/@duckduckgo/autofill/LICENSE.md',
   'duckduckgo-content-scope-scripts.md': 'node_modules/@duckduckgo/content-scope-scripts/LICENSE.md',
-  'immutable-json-patch.md':
-    'node_modules/.pnpm/immutable-json-patch@6.0.2/node_modules/immutable-json-patch/LICENSE.md',
-  'urlpattern-polyfill.txt': 'node_modules/.pnpm/urlpattern-polyfill@10.1.0/node_modules/urlpattern-polyfill/LICENSE',
   'openpgp-lgpl-3.0.txt': 'node_modules/openpgp/LICENSE',
 };
 
@@ -49,6 +46,18 @@ const passmeshFieldIcon = {
         ? { path: join(root, 'src/autofill/duckduckgo/input-styles.ts') }
         : undefined,
     );
+  },
+};
+
+// Content Scope Scripts imports these packages only for DuckDuckGo's remote
+// site fixes, which passmesh never loads. pnpm overrides remove them and both
+// imports resolve to local stubs. The audit checks that the redirect applied.
+const remoteConfigStubs = {
+  name: 'remote-config-stubs',
+  setup(pluginBuild) {
+    pluginBuild.onResolve({ filter: /^(immutable-json-patch|urlpattern-polyfill)$/ }, () => ({
+      path: join(root, 'src/autofill/duckduckgo/remote-config-stubs.ts'),
+    }));
   },
 };
 
@@ -115,7 +124,7 @@ async function bundle(entry, outfile, metafile, variant) {
     charset: 'utf8',
     metafile: true,
     logLevel: 'warning',
-    plugins: [stripZodValidators, passmeshFieldIcon],
+    plugins: [stripZodValidators, passmeshFieldIcon, remoteConfigStubs],
     loader: { '.css': 'text', '.svg': 'base64' },
   });
   await writeFile(metafile, JSON.stringify(result.metafile, null, 1));

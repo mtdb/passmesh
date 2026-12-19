@@ -23,9 +23,13 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
     if (/^src\/(background|ui|core)\//.test(path)) fail(`${variant}/content imports privileged code: ${path}`);
     if (path.endsWith('/@duckduckgo/autofill/src/Form/inputStyles.js'))
       fail(`${variant}/content bundles upstream field icons instead of the passmesh mark`);
+    if (/\/node_modules\/(immutable-json-patch|urlpattern-polyfill)\//.test(path))
+      fail(`${variant}/content bundles a removed remote-configuration dependency: ${path}`);
   }
   if (!content.includes('src/autofill/duckduckgo/input-styles.ts'))
     fail(`${variant}/content lacks the passmesh field icon styles`);
+  if (!content.includes('src/autofill/duckduckgo/remote-config-stubs.ts'))
+    fail(`${variant}/content lacks the remote-configuration stubs`);
   const background = await inputs(variant, 'background');
   for (const path of background) {
     if (path.includes('@duckduckgo')) fail(`${variant}/background imports DuckDuckGo code: ${path}`);

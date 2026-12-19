@@ -16,19 +16,26 @@ boundary safe. Read it before you change `src/autofill/duckduckgo/`,
   the revision upstream's own lockfile uses. Update both deliberately, with
   owner approval, and run the full suite.
 - `pnpm-workspace.yaml` disables dependency scripts and sets `strictDepBuilds`,
-  a 7-day `minimumReleaseAge` and `blockExoticSubdeps`; overrides pin the
-  transitive runtime packages. Keep these settings.
+  a 7-day `minimumReleaseAge` and `blockExoticSubdeps`; overrides remove the
+  two transitive packages passmesh does not use (below). Keep these settings.
 - Upstream's own build is **not** run. Its generated sources are committed at
   the pinned revision, so `scripts/build.mjs` bundles upstream source directly
   with esbuild. Running upstream's build would pull in its devDependencies, a
   `postinstall` script and a floating `privacy-configuration#main` dependency.
-- There are **no patches** to upstream files. Two build-time substitutions apply:
+- There are **no patches** to upstream files. Three build-time substitutions apply:
   - `*.zod.js` validator modules become `export const x = null`, as in
     upstream's production build, so zod is not bundled.
   - `Form.js`'s `./inputStyles.js` import resolves to
     `src/autofill/duckduckgo/input-styles.ts`, which keeps upstream's exports
     and click area but draws the passmesh mark. The bundle audit fails if the
     upstream module is bundled instead.
+  - The `immutable-json-patch` and `urlpattern-polyfill` imports resolve to
+    `src/autofill/duckduckgo/remote-config-stubs.ts`. Content Scope Scripts'
+    `config-feature.js` uses them only to apply DuckDuckGo's remote site fixes,
+    which passmesh never loads (`contentScope: null`). `URLPattern` is the
+    browser's native one; `immutableJSONPatch` throws. pnpm overrides remove
+    both packages, and the bundle audit fails if either is bundled. Revisit
+    this if passmesh ever supplies a remote configuration.
 - `src/autofill/duckduckgo/` is the only code that imports DuckDuckGo modules;
   `upstream.d.ts` declares the exact surface used. The background, popup and
   options bundles contain no DuckDuckGo code, and the audit enforces it.

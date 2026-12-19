@@ -11,8 +11,9 @@ minimumReleaseAge: 10080
 # Only direct dependencies may come from Git; both are pinned to full commit hashes.
 blockExoticSubdeps: true
 
-# Transitive runtime code bundled from @duckduckgo/content-scope-scripts,
-# pinned to the versions in upstream DuckDuckGo Autofill's lockfile.
+# Content Scope Scripts needs these only for DuckDuckGo's remote site fixes,
+# which passmesh never loads. They are removed and the build substitutes
+# src/autofill/duckduckgo/remote-config-stubs.ts (docs/duckduckgo-adapter.md).
 overrides:
-  immutable-json-patch: 6.0.2
-  urlpattern-polyfill: 10.1.0
+  immutable-json-patch: "-"
+  urlpattern-polyfill: "-"
