@@ -103,52 +103,12 @@ function routeFor(
   return route !== undefined && hasExactKeys(message, ['type', ...route.keys]) ? { message, route } : null;
 }
 
+/** Reader actions behind the trusted page commands; see trustedPageHandler. */
 export class TrustedPages {
-  private readonly routes: Readonly<Record<string, Route>> = {
-    'passmesh:reset': { keys: [], handle: () => this.reset() },
-    'passmesh:enrollment-state': { keys: [], handle: () => enrollmentState() },
-    'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => enroll(message, epoch) },
-    'passmesh:pin-master': { keys: ['fingerprint'], handle: (message, epoch) => pin(message, epoch) },
-    'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => this.replaceToken(message, epoch) },
-    'passmesh:sync': { keys: [], handle: (_message, epoch) => this.sync(epoch) },
-    'passmesh:catalog': { keys: [], handle: (_message, epoch) => this.catalog(epoch) },
-    'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
-    'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
-    'passmesh:unlock': { keys: ['passphrase'], handle: (message) => unlock(message) },
-    'passmesh:lock': { keys: [], handle: (_message, epoch) => this.lock(epoch) },
-    'passmesh:read-field': {
-      keys: ['entryId', 'fieldName', 'passphrase'],
-      handle: (message) => readField(message),
-    },
-    'passmesh:origin-mappings': { keys: [], handle: () => this.originMappings() },
-    'passmesh:set-origin-mapping': {
-      keys: ['origin', 'entryId'],
-      handle: (message, epoch) => this.changeMapping('set', message, epoch),
-    },
-    'passmesh:remove-origin-mapping': {
-      keys: ['origin', 'entryId'],
-      handle: (message, epoch) => this.changeMapping('remove', message, epoch),
-    },
-    'passmesh:set-entry-icon': { keys: ['entryId', 'image'], handle: (message, epoch) => setIcon(message, epoch) },
-    'passmesh:fetch-site-icon': {
-      keys: ['origin', 'entryId'],
-      handle: (message, epoch) => this.fetchSiteIcon(message, epoch),
-    },
-  };
-
   constructor(
     private readonly provider: PassmeshCredentialProvider,
     private readonly mappings: OriginMappingStore,
   ) {}
-
-  /** Resolves to undefined for anything that is not a well-formed trusted page command. */
-  async handle(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
-    const command = routeFor(this.routes, message, sender);
-    if (command === null) return undefined;
-    const epoch = requestEpoch();
-    if (command.message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
-    return command.route.handle(command.message, epoch);
-  }
 
   /** Restores the reader after a worker restart and makes the fill provider serve its catalog. */
   async restore(epoch: number): Promise<Catalog | null> {
@@ -194,7 +154,7 @@ export class TrustedPages {
     });
   }
 
-  private async reset(): Promise<unknown> {
+  async reset(): Promise<unknown> {
     const result = await runReset(() =>
       resetLocalEnrollment(true, {
         quiesce: async () => {
@@ -208,7 +168,7 @@ export class TrustedPages {
     return result;
   }
 
-  private async replaceToken(message: Message, epoch: number): Promise<unknown> {
+  async replaceToken(message: Message, epoch: number): Promise<unknown> {
     const token = message.token;
     if (typeof token !== 'string') return { ok: false };
     const replaced = await runIfCurrent(epoch, () => replaceRepositoryToken(token)).catch(() => false);
@@ -217,7 +177,7 @@ export class TrustedPages {
     return { ok: true };
   }
 
-  private async sync(epoch: number): Promise<unknown> {
+  async sync(epoch: number): Promise<unknown> {
     this.invalidateFills();
     const result = await syncVault();
     if (!isCurrent(epoch)) return { ok: false, status: 'error' };
@@ -225,25 +185,25 @@ export class TrustedPages {
     return result;
   }
 
-  private async catalog(epoch: number): Promise<unknown> {
+  async catalog(epoch: number): Promise<unknown> {
     const catalog = syncedCatalog() ?? (await this.restore(epoch));
     if (catalog === null) return { ok: false };
     return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
   }
 
-  private async lock(epoch: number): Promise<unknown> {
+  async lock(epoch: number): Promise<unknown> {
     this.invalidateFills();
     const result = await lockVault();
     await this.refreshProvider(epoch);
     return result;
   }
 
-  private async originMappings(): Promise<unknown> {
+  async originMappings(): Promise<unknown> {
     if (syncedCatalog() === null) return { ok: false };
     return { ok: true, mappings: await this.mappings.list() };
   }
 
-  private async changeMapping(change: 'set' | 'remove', message: Message, epoch: number): Promise<unknown> {
+  async changeMapping(change: 'set' | 'remove', message: Message, epoch: number): Promise<unknown> {
     const { origin, entryId } = message;
     const catalog = syncedCatalog();
     const entry = catalog?.entries.find((item) => item.id === entryId);
@@ -262,7 +222,7 @@ export class TrustedPages {
   }
 
   /** Downloads /favicon.ico only for an origin the user linked to this entry. */
-  private async fetchSiteIcon(message: Message, epoch: number): Promise<unknown> {
+  async fetchSiteIcon(message: Message, epoch: number): Promise<unknown> {
     const { origin, entryId } = message;
     if (typeof origin !== 'string' || !knownEntry(entryId)) return { ok: false };
     try {
@@ -274,4 +234,48 @@ export class TrustedPages {
       return { ok: false };
     }
   }
+}
+
+/** Answers commands from the popup and options page; undefined for anything else. */
+export function trustedPageHandler(
+  pages: TrustedPages,
+): (message: unknown, sender: chrome.runtime.MessageSender) => Promise<unknown> {
+  const routes: Readonly<Record<string, Route>> = {
+    'passmesh:reset': { keys: [], handle: () => pages.reset() },
+    'passmesh:enrollment-state': { keys: [], handle: () => enrollmentState() },
+    'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => enroll(message, epoch) },
+    'passmesh:pin-master': { keys: ['fingerprint'], handle: (message, epoch) => pin(message, epoch) },
+    'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => pages.replaceToken(message, epoch) },
+    'passmesh:sync': { keys: [], handle: (_message, epoch) => pages.sync(epoch) },
+    'passmesh:catalog': { keys: [], handle: (_message, epoch) => pages.catalog(epoch) },
+    'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
+    'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
+    'passmesh:unlock': { keys: ['passphrase'], handle: (message) => unlock(message) },
+    'passmesh:lock': { keys: [], handle: (_message, epoch) => pages.lock(epoch) },
+    'passmesh:read-field': {
+      keys: ['entryId', 'fieldName', 'passphrase'],
+      handle: (message) => readField(message),
+    },
+    'passmesh:origin-mappings': { keys: [], handle: () => pages.originMappings() },
+    'passmesh:set-origin-mapping': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => pages.changeMapping('set', message, epoch),
+    },
+    'passmesh:remove-origin-mapping': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => pages.changeMapping('remove', message, epoch),
+    },
+    'passmesh:set-entry-icon': { keys: ['entryId', 'image'], handle: (message, epoch) => setIcon(message, epoch) },
+    'passmesh:fetch-site-icon': {
+      keys: ['origin', 'entryId'],
+      handle: (message, epoch) => pages.fetchSiteIcon(message, epoch),
+    },
+  };
+  return async (message, sender) => {
+    const command = routeFor(routes, message, sender);
+    if (command === null) return undefined;
+    const epoch = requestEpoch();
+    if (command.message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
+    return command.route.handle(command.message, epoch);
+  };
 }

@@ -11,7 +11,7 @@ import { OriginMappingStore } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
 import { SECRET_EXPIRY_ALARM } from './secret-key-store.js';
 import { expireSecretSession, readEntry, syncedCatalog } from './sync.js';
-import { TrustedPages } from './trusted-pages.js';
+import { TrustedPages, trustedPageHandler } from './trusted-pages.js';
 
 declare const __PASSMESH_TEST__: boolean;
 declare const __PASSMESH_STATS_GLOBAL__: string;
@@ -31,7 +31,7 @@ const stats = startBroker({
   fields: LOGIN_FIELDS,
   ready,
   linkPending: (origin, entryId) => pages.linkPending(origin, entryId),
-  extra: (message, sender) => pages.handle(message, sender),
+  extra: trustedPageHandler(pages),
 });
 if (__PASSMESH_STATS_GLOBAL__) (globalThis as Record<string, unknown>)[__PASSMESH_STATS_GLOBAL__] = stats;
 
