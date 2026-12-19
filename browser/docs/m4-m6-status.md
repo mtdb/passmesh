@@ -30,10 +30,11 @@ Commands run on the feature branch:
   only install warning reported was **`Read and change all your data on all websites`**.
 - Reproducibility was checked for the same build inputs by the M0 spike; this
   report does not claim a signed or reproducible-release attestation for the ZIP.
-- Full clean-branch gate: `./scripts/quality.sh --full --base main` is run on
-  the committed feature branch as the final gate, including `go test -race` and
-  the RepoWise health, security and doc-drift checks. Its result is recorded in
-  the final handoff after the commit.
+- Full clean-branch gate: `./scripts/quality.sh --full --base main` **passed**
+  on the committed feature branch: 15 checks in 326 seconds, including
+  `go test -race`, Android checks, the browser checks above, RepoWise health
+  (`failing=0 warnings=0`), the changed-file structure-score policy, RepoWise
+  security (`failing=0`) and doc-drift (`findings=0`).
 
 The manifest requests `activeTab`, `alarms`, `favicon` and `storage`, plus host
 access to `https://api.github.com/*` and `https://*/*`, with
@@ -148,7 +149,8 @@ Release checklist:
 - [ ] Live GitHub verification with an owner-supplied disposable private repository and fine-grained read-only token
 - [ ] Edge smoke test and headed `action.openPopup` verification on a display server
 - [ ] Authorized public-site exploratory testing (no real accounts/passwords/submission)
-- [ ] Full clean-branch quality gate recorded on the final commit: `./scripts/quality.sh --full --base main`
+- [x] Full clean-branch quality gate passed on the committed feature branch:
+  `./scripts/quality.sh --full --base main` (15 checks)
 - [ ] Store distribution or production-readiness approval (not planned for this alpha)
 
 Unsupported or documented compatibility limits are not release blockers by
