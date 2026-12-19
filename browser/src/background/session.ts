@@ -55,14 +55,20 @@ export class SecretSession<Key> {
     const epoch = this.epoch;
     const saved = await this.persistence.load();
     if (saved === null) return;
-    const remaining = saved.expiresAt - this.now();
-    if (epoch === this.epoch && this.key === null && remaining > 0 && remaining <= this.timeoutMs) {
+    const idle = epoch === this.epoch && this.key === null;
+    if (idle && this.withinTimeout(saved.expiresAt)) {
       this.key = saved.key;
       this.expiresAt = saved.expiresAt;
       return;
     }
     this.wipe(saved.key);
-    if (epoch === this.epoch && this.key === null) await this.persistence.clear();
+    if (idle) await this.persistence.clear();
+  }
+
+  /** A saved deadline is valid only if it is in the future and no later than one timeout from now. */
+  private withinTimeout(expiresAt: number): boolean {
+    const remaining = expiresAt - this.now();
+    return remaining > 0 && remaining <= this.timeoutMs;
   }
 
   async unlock(passphrase: string): Promise<void> {

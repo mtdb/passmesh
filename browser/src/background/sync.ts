@@ -211,18 +211,27 @@ export async function setSessionTimeout(timeoutMs: unknown): Promise<{ ok: boole
   });
 }
 
+/** An unlock result counts only if no sync, lock or reader change happened meanwhile. */
+function unlockStillCurrent(epoch: number): boolean {
+  return epoch === operationEpoch && syncsInProgress === 0;
+}
+
+async function currentSession(): Promise<Reader['session'] | null> {
+  return runSerialized(async () => (quiesced ? null : ((await loadReader())?.session ?? null)));
+}
+
 export async function unlockVault(passphrase: string): Promise<{ ok: boolean }> {
   const epoch = operationEpoch;
-  if (syncsInProgress > 0) return { ok: false };
-  try {
-    const session = await runSerialized(async () => (quiesced ? null : ((await loadReader())?.session ?? null)));
-    if (session === null || epoch !== operationEpoch || syncsInProgress > 0) return { ok: false };
-    await session.unlock(passphrase);
-    if (epoch === operationEpoch && reader?.session === session && syncsInProgress === 0) return { ok: true };
-    session.lock();
-  } catch {
-    // A wrong passphrase, a stale request or an invalid enrollment all leave the key locked.
-  }
+  if (!unlockStillCurrent(epoch)) return { ok: false };
+  const session = await currentSession().catch(() => null);
+  if (session === null || !unlockStillCurrent(epoch)) return { ok: false };
+  const unlocked = await session.unlock(passphrase).then(
+    () => true,
+    () => false, // A wrong passphrase or a stale request leaves the key locked.
+  );
+  if (!unlocked) return { ok: false };
+  if (unlockStillCurrent(epoch) && reader?.session === session) return { ok: true };
+  session.lock();
   return { ok: false };
 }
 

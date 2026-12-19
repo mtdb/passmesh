@@ -49,8 +49,7 @@ export class RollbackStore implements StateStore {
     const raw = (await chrome.storage.local.get(LOCAL_KEYS.catalogCache))[LOCAL_KEYS.catalogCache];
     if (raw === undefined) return null;
     const state = await this.read();
-    if (!state || !isRollbackState(raw) || typeof raw.ciphertext !== 'string' || !sameState(raw, state))
-      invalidState('cached catalog invalid');
+    if (state === null || !isCachedCatalog(raw, state)) invalidState('cached catalog invalid');
     return { state, encryptedCatalog: base64ToBytes(raw.ciphertext) };
   }
 
@@ -90,6 +89,10 @@ function isRollbackState(value: unknown): value is RollbackState & Record<string
     Number.isSafeInteger(value.generation) &&
     hasStringFields(value, STRING_FIELDS)
   );
+}
+
+function isCachedCatalog(value: unknown, state: RollbackState): value is RollbackState & { ciphertext: string } {
+  return isRollbackState(value) && typeof value.ciphertext === 'string' && sameState(value, state);
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

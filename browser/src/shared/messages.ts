@@ -123,14 +123,21 @@ export function parseLinkPending(message: unknown): LinkPending | null {
   return { type: 'passmesh:link-pending', requestId: message.requestId, entryId: message.entryId };
 }
 
+const AUTHORIZE_KEYS = ['type', 'requestId', 'entryId'] as const;
+
+/** The passphrase is optional: absent while a timed unlock holds, required otherwise. */
+function authorizePassphrase(message: Record<string, unknown>): { passphrase?: string } | null {
+  if (hasExactKeys(message, AUTHORIZE_KEYS)) return {};
+  if (!hasExactKeys(message, [...AUTHORIZE_KEYS, 'passphrase'])) return null;
+  return isPassphrase(message.passphrase) ? { passphrase: message.passphrase } : null;
+}
+
 export function parseAuthorize(message: unknown): Authorize | null {
   if (!isRecord(message) || message.type !== 'passmesh:authorize') return null;
-  const withPassphrase = hasExactKeys(message, ['type', 'requestId', 'entryId', 'passphrase']);
-  if (!withPassphrase && !hasExactKeys(message, ['type', 'requestId', 'entryId'])) return null;
-  const { requestId, entryId, passphrase } = message;
-  if (!isUuid(requestId) || !isEntryId(entryId)) return null;
-  if (!withPassphrase) return { type: 'passmesh:authorize', requestId, entryId };
-  return isPassphrase(passphrase) ? { type: 'passmesh:authorize', requestId, entryId, passphrase } : null;
+  const { requestId, entryId } = message;
+  const passphrase = authorizePassphrase(message);
+  if (passphrase === null || !isUuid(requestId) || !isEntryId(entryId)) return null;
+  return { type: 'passmesh:authorize', requestId, entryId, ...passphrase };
 }
 
 export function parseFillCommand(message: unknown, allowed: readonly Field[]): FillCommand | null {

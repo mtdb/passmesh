@@ -75,14 +75,28 @@ function parseCandidates(value: unknown): Candidate[] | null {
   return valid ? value.map(({ entryId, label }) => ({ entryId, label })) : null;
 }
 
+function parsePendingFields(value: unknown): Field[] | null {
+  return Array.isArray(value) && value.every((field) => FIELDS.includes(field)) ? (value as Field[]) : null;
+}
+
+function hasPendingScalars(value: Record<string, unknown>): boolean {
+  const { requestId, origin, inFrame, popupOpened } = value;
+  return (
+    isUuid(requestId) && typeof origin === 'string' && typeof inFrame === 'boolean' && typeof popupOpened === 'boolean'
+  );
+}
+
 export function parsePendingView(value: unknown): PendingView | null {
-  if (!isRecord(value) || !isUuid(value.requestId) || typeof value.origin !== 'string') return null;
-  const { requestId, origin, inFrame, fields, popupOpened } = value;
+  if (!isRecord(value) || !hasPendingScalars(value)) return null;
+  const fields = parsePendingFields(value.fields);
   const candidates = parseCandidates(value.candidates);
   const entries = parseCandidates(value.entries);
-  if (typeof inFrame !== 'boolean' || typeof popupOpened !== 'boolean' || !candidates || !entries) return null;
-  if (!Array.isArray(fields) || !fields.every((field) => FIELDS.includes(field))) return null;
-  return { requestId, origin, inFrame, fields: fields as Field[], candidates, entries, popupOpened };
+  if (!fields || !candidates || !entries) return null;
+  const { requestId, origin, inFrame, popupOpened } = value as Pick<
+    PendingView,
+    'requestId' | 'origin' | 'inFrame' | 'popupOpened'
+  >;
+  return { requestId, origin, inFrame, fields, candidates, entries, popupOpened };
 }
 
 export async function enrollmentState(): Promise<EnrollmentView | null> {

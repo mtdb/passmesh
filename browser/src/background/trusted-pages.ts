@@ -50,22 +50,61 @@ function knownEntry(entryId: unknown): entryId is string {
   return isUuid(entryId) && syncedCatalog()?.entries.some((entry) => entry.id === entryId) === true;
 }
 
+async function enrollmentState(): Promise<unknown> {
+  const state = await readPendingEnrollment();
+  return state === null ? null : publicEnrollment(state);
+}
+
+async function enroll(message: Message, epoch: number): Promise<unknown> {
+  return hasStringFields(message, ENROLLMENT_KEYS) ? startEnrollment(message as EnrollmentInput, epoch) : undefined;
+}
+
+async function pin(message: Message, epoch: number): Promise<unknown> {
+  return typeof message.fingerprint === 'string' ? pinMaster(message.fingerprint, epoch) : undefined;
+}
+
+async function unlock(message: Message): Promise<unknown> {
+  if (!isPassphrase(message.passphrase)) return { ok: false };
+  invalidatePendingAuthorization();
+  return unlockVault(message.passphrase);
+}
+
+async function readField(message: Message): Promise<unknown> {
+  const { entryId, fieldName, passphrase } = message;
+  if (typeof entryId !== 'string' || typeof fieldName !== 'string') return null;
+  if (passphrase !== null && !isPassphrase(passphrase)) return null;
+  const epoch = currentReadEpoch();
+  const value = await readFieldValue(entryId, fieldName, passphrase);
+  return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
+}
+
+/** The route for a well-formed command from a trusted page, if any. */
+function routeFor(
+  routes: Readonly<Record<string, Route>>,
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+): { message: Message; route: Route } | null {
+  if (!isTrustedPageSender(sender) || !isRecord(message) || typeof message.type !== 'string') return null;
+  const route = Object.hasOwn(routes, message.type) ? routes[message.type] : undefined;
+  return route !== undefined && hasExactKeys(message, ['type', ...route.keys]) ? { message, route } : null;
+}
+
 export class TrustedPages {
   private readonly routes: Readonly<Record<string, Route>> = {
     'passmesh:reset': { keys: [], handle: () => this.reset() },
-    'passmesh:enrollment-state': { keys: [], handle: () => this.enrollmentState() },
-    'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => this.enroll(message, epoch) },
-    'passmesh:pin-master': { keys: ['fingerprint'], handle: (message, epoch) => this.pin(message, epoch) },
+    'passmesh:enrollment-state': { keys: [], handle: () => enrollmentState() },
+    'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => enroll(message, epoch) },
+    'passmesh:pin-master': { keys: ['fingerprint'], handle: (message, epoch) => pin(message, epoch) },
     'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => this.replaceToken(message, epoch) },
     'passmesh:sync': { keys: [], handle: (_message, epoch) => this.sync(epoch) },
     'passmesh:catalog': { keys: [], handle: (_message, epoch) => this.catalog(epoch) },
     'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
     'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
-    'passmesh:unlock': { keys: ['passphrase'], handle: (message) => this.unlock(message) },
+    'passmesh:unlock': { keys: ['passphrase'], handle: (message) => unlock(message) },
     'passmesh:lock': { keys: [], handle: (_message, epoch) => this.lock(epoch) },
     'passmesh:read-field': {
       keys: ['entryId', 'fieldName', 'passphrase'],
-      handle: (message) => this.readField(message),
+      handle: (message) => readField(message),
     },
     'passmesh:origin-mappings': { keys: [], handle: () => this.originMappings() },
     'passmesh:set-origin-mapping': {
@@ -90,12 +129,11 @@ export class TrustedPages {
 
   /** Resolves to undefined for anything that is not a well-formed trusted page command. */
   async handle(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
-    if (!isTrustedPageSender(sender) || !isRecord(message) || typeof message.type !== 'string') return undefined;
-    const route = Object.hasOwn(this.routes, message.type) ? this.routes[message.type] : undefined;
-    if (route === undefined || !hasExactKeys(message, ['type', ...route.keys])) return undefined;
+    const command = routeFor(this.routes, message, sender);
+    if (command === null) return undefined;
     const epoch = requestEpoch();
-    if (message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
-    return route.handle(message, epoch);
+    if (command.message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
+    return command.route.handle(command.message, epoch);
   }
 
   /** Restores the reader after a worker restart and makes the fill provider serve its catalog. */
@@ -156,19 +194,6 @@ export class TrustedPages {
     return result;
   }
 
-  private async enrollmentState(): Promise<unknown> {
-    const state = await readPendingEnrollment();
-    return state === null ? null : publicEnrollment(state);
-  }
-
-  private async enroll(message: Message, epoch: number): Promise<unknown> {
-    return hasStringFields(message, ENROLLMENT_KEYS) ? startEnrollment(message as EnrollmentInput, epoch) : undefined;
-  }
-
-  private async pin(message: Message, epoch: number): Promise<unknown> {
-    return typeof message.fingerprint === 'string' ? pinMaster(message.fingerprint, epoch) : undefined;
-  }
-
   private async replaceToken(message: Message, epoch: number): Promise<unknown> {
     const token = message.token;
     if (typeof token !== 'string') return { ok: false };
@@ -192,26 +217,11 @@ export class TrustedPages {
     return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
   }
 
-  private async unlock(message: Message): Promise<unknown> {
-    if (!isPassphrase(message.passphrase)) return { ok: false };
-    invalidatePendingAuthorization();
-    return unlockVault(message.passphrase);
-  }
-
   private async lock(epoch: number): Promise<unknown> {
     this.invalidateFills();
     const result = await lockVault();
     await this.refreshProvider(epoch);
     return result;
-  }
-
-  private async readField(message: Message): Promise<unknown> {
-    const { entryId, fieldName, passphrase } = message;
-    if (typeof entryId !== 'string' || typeof fieldName !== 'string') return null;
-    if (passphrase !== null && !isPassphrase(passphrase)) return null;
-    const epoch = currentReadEpoch();
-    const value = await readFieldValue(entryId, fieldName, passphrase);
-    return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
   }
 
   private async originMappings(): Promise<unknown> {
