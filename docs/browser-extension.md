@@ -2,7 +2,7 @@
 
 **Status:** experimental Chromium reader under development; synthetic data only. The [Linux CLI](linux-cli.md) and [Android app](android.md) are developed in parallel.
 
-The client uses DuckDuckGo Autofill for form detection and insertion, with a Passmesh-owned reader and trusted popup. See [the spike results](../browser/docs/autofill-spike.md) and [implementation plan](browser-implementation-plan.md). The reader is not yet security-reviewed or release-ready.
+The client uses DuckDuckGo Autofill for form detection and insertion, with a Passmesh-owned reader and trusted popup. See [the adapter design](../browser/docs/duckduckgo-adapter.md) and [implementation plan](browser-implementation-plan.md). The reader is not yet security-reviewed or release-ready.
 
 ## Goal
 
@@ -54,11 +54,11 @@ The token only gives access to encrypted files. Steps 4 and 5 are what allow thi
 
 ### Keys in the browser
 
-| Item | Where it is kept | Protection |
-| --- | --- | --- |
-| CK, GitHub token, saved generation, master fingerprint, encrypted catalog cache | Extension storage on disk | The user's system login only; catalog ciphertext is reverified against the pinned master whenever restored |
-| SK | Extension storage on disk | Its passphrase |
-| Unlocked SK | Service worker memory and `chrome.storage.session` | Memory only, trusted extension contexts only. Removed at the selected absolute timeout (5 minutes by default; 1 or 15 minutes), on lock, sync, timeout change or reset, and when the browser or extension restarts. One-time use keeps no unlocked SK |
+| Item                                                                            | Where it is kept                                   | Protection                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CK, GitHub token, saved generation, master fingerprint, encrypted catalog cache | Extension storage on disk                          | The user's system login only; catalog ciphertext is reverified against the pinned master whenever restored                                                                                                                                            |
+| SK                                                                              | Extension storage on disk                          | Its passphrase                                                                                                                                                                                                                                        |
+| Unlocked SK                                                                     | Service worker memory and `chrome.storage.session` | Memory only, trusted extension contexts only. Removed at the selected absolute timeout (5 minutes by default; 1 or 15 minutes), on lock, sync, timeout change or reset, and when the browser or extension restarts. One-time use keeps no unlocked SK |
 
 CK therefore unlocks automatically. Someone who copies the browser profile can read entry names and download the encrypted repository, but needs the SK passphrase to open entries.
 
@@ -86,4 +86,4 @@ A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key
 ## Remaining work
 
 The popup supports path search, explicit per-field reveal and copy, and inline
-unlock. The options page supports selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage are recorded with executed commands and results in [the browser M4/M6 status report](../browser/docs/m4-m6-status.md), including deceptive origin attacks, frame removal during a pending request, and failure/recovery cases. Independent security review, live GitHub verification, Edge smoke testing, store approval and the remaining release-checklist items are still outstanding; see [the browser handoff](../browser/docs/remaining-work.md) and [the status report](../browser/docs/m4-m6-status.md). Clipboard clearing is not planned for the first version. Firefox and additional Git hosts are later work.
+unlock. The options page supports selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, and failure/recovery cases, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md). Independent security review, live GitHub verification and Edge smoke testing are still outstanding. Clipboard clearing is not planned for the first version. Firefox and additional Git hosts are later work.

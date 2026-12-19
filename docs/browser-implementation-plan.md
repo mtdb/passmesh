@@ -58,19 +58,19 @@ A source inspection of upstream `main` on 17 December 2026 identified commit `99
 
 Inspect these upstream files at the chosen revision:
 
-| Upstream path                                                        | What to investigate                                                                                         |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Upstream path                                                                                                                                                         | What to investigate                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `package.json`, `README.md`, [scripts/bundle.mjs](https://github.com/duckduckgo/duckduckgo-autofill/blob/998455fc57fc2881c6d87545e4cfd6fa980bceeb/scripts/bundle.mjs) | Package acquisition, build outputs, generated files, CSS/assets, versioning and whether direct imports work |
-| `src/autofill.js`, `src/DeviceInterface.js`                          | Auto-starting entry point and hard-coded platform selection                                                 |
-| `src/DeviceInterface/InterfacePrototype.js`                          | Shared initialization, scanner, data selection, filling, save and generation flows                          |
-| `src/DeviceInterface/ExtensionInterface.js`                          | Browser-specific integration; currently focused on email protection                                         |
-| `src/DeviceInterface/AppleDeviceInterface.js`, `WindowsInterface.js` | Existing password/card integration and example UI controllers                                               |
-| `src/deviceApiCalls/transports/extension.transport.js`               | Browser transport; does not currently implement all password/card calls                                     |
-| `src/deviceApiCalls/api.json`, `schemas/`                            | Exact typed calls, results and feature configuration                                                        |
-| `src/Scanner.js`, `src/Form/`                                        | DOM detection, matching, field visibility and filling behavior                                              |
-| `src/DeviceInterface/initFormSubmissionsApi.js`                      | Save/capture integration; must remain disabled in release reader mode                                       |
-| `src/UI/controllers/HTMLTooltipUIController.js`                      | In-page UI and whether it can be reused without exposing sensitive metadata                                 |
-| `integration-test/`, `test-forms/`                                   | Test harness and regression forms; reuse permitted fixtures, not a claim of website coverage                |
+| `src/autofill.js`, `src/DeviceInterface.js`                                                                                                                           | Auto-starting entry point and hard-coded platform selection                                                 |
+| `src/DeviceInterface/InterfacePrototype.js`                                                                                                                           | Shared initialization, scanner, data selection, filling, save and generation flows                          |
+| `src/DeviceInterface/ExtensionInterface.js`                                                                                                                           | Browser-specific integration; currently focused on email protection                                         |
+| `src/DeviceInterface/AppleDeviceInterface.js`, `WindowsInterface.js`                                                                                                  | Existing password/card integration and example UI controllers                                               |
+| `src/deviceApiCalls/transports/extension.transport.js`                                                                                                                | Browser transport; does not currently implement all password/card calls                                     |
+| `src/deviceApiCalls/api.json`, `schemas/`                                                                                                                             | Exact typed calls, results and feature configuration                                                        |
+| `src/Scanner.js`, `src/Form/`                                                                                                                                         | DOM detection, matching, field visibility and filling behavior                                              |
+| `src/DeviceInterface/initFormSubmissionsApi.js`                                                                                                                       | Save/capture integration; must remain disabled in release reader mode                                       |
+| `src/UI/controllers/HTMLTooltipUIController.js`                                                                                                                       | In-page UI and whether it can be reused without exposing sensitive metadata                                 |
+| `integration-test/`, `test-forms/`                                                                                                                                    | Test harness and regression forms; reuse permitted fixtures, not a claim of website coverage                |
 
 Important verified architectural constraints:
 
@@ -182,7 +182,6 @@ Demonstrate that DuckDuckGo's actual detection and filling engine can run in a s
 - At minimum, the upstream engine detects and fills a conventional login and a dynamically inserted login with explicit authorization and controlled-input compatibility; an origin mismatch, hidden decoy and stale target receive no credentials. Same-origin iframe, Shadow DOM and multi-step outcomes are recorded as tested, failed or blocked, not asserted by source inspection.
 - Trusted account selection works with fake data, without exposing catalog summaries or secrets before selection. No automatic submit, capture, telemetry or network traffic to DuckDuckGo.
 - Any upstream patches are small, mechanically reproducible and reviewed. No broad fork or modifications to the classifier are required; if a narrow patch is not enough, report a blocker before proceeding.
-- Deliver `browser/docs/autofill-spike.md` with tested revision, exact build steps, adapter call map, patch diff/stat, measured results, known unsupported scenarios, security findings, and a go/no-go recommendation. Show a short demo using synthetic data. Update the design document only for verified facts.
 
 ## 5. Engine adapter and provider contracts — M1
 
@@ -485,17 +484,17 @@ M1 and M2 can be developed in parallel after M0 passes, but do not integrate a r
 
 Raise these at the relevant milestone rather than guessing; do not let an optional question block unrelated safe work.
 
-| Decision                                         | Proposed default                                                                         | When required |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------- |
-| Upstream integration and approved dependency set | Immutable DuckDuckGo source + small adapter; minimal patch only if necessary             | M0            |
-| Browser target                                   | Chrome/Chromium MV3 first, optional Edge smoke test; Firefox later                       | M0            |
-| Origin mapping                                   | Explicit exact HTTPS origin-to-entry bindings in trusted local storage, no schema change | Before M4     |
-| Contextual suggestions                           | Generic indicator, trusted extension selection; no catalog metadata in content script    | M0/M1         |
+| Decision                                         | Proposed default                                                                                                             | When required |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Upstream integration and approved dependency set | Immutable DuckDuckGo source + small adapter; minimal patch only if necessary                                                 | M0            |
+| Browser target                                   | Chrome/Chromium MV3 first, optional Edge smoke test; Firefox later                                                           | M0            |
+| Origin mapping                                   | Explicit exact HTTPS origin-to-entry bindings in trusted local storage, no schema change                                     | Before M4     |
+| Contextual suggestions                           | Generic indicator, trusted extension selection; no catalog metadata in content script                                        | M0/M1         |
 | SK session persistence                           | Decided 2026-12-18: timed unlocks are kept in `chrome.storage.session` with an expiry alarm, so they survive worker restarts | M3            |
-| Sync and offline policy                          | Manual sync; online-only if simpler; suspend fills after verification failure/revocation | M2/M3         |
-| Site permissions                                 | Decided 2026-12-18: global HTTPS host access at install; fills still need an exact-origin link and popup selection | M0/M1         |
-| Cards                                            | Optional, same-origin only, approved generic field mapping; CVV off by default           | M5            |
-| Future writes                                    | Separate design; investigate master-approved encrypted proposals                         | Post-MVP      |
+| Sync and offline policy                          | Manual sync; online-only if simpler; suspend fills after verification failure/revocation                                     | M2/M3         |
+| Site permissions                                 | Decided 2026-12-18: global HTTPS host access at install; fills still need an exact-origin link and popup selection           | M0/M1         |
+| Cards                                            | Optional, same-origin only, approved generic field mapping; CVV off by default                                               | M5            |
+| Future writes                                    | Separate design; investigate master-approved encrypted proposals                                                             | Post-MVP      |
 
 ## 14. Reference material
 

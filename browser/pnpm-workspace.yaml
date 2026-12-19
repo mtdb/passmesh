@@ -1,5 +1,3 @@
-# Supply-chain settings for the browser extension. See browser/docs/autofill-spike.md.
-
 # Never run dependency lifecycle scripts. esbuild works through its
 # platform-specific optional package and does not need its postinstall check.
 ignoreScripts: true
