@@ -59,6 +59,29 @@ func TestSealOpen(t *testing.T) {
 	}
 }
 
+func TestOpenProposalChecksWriterSigner(t *testing.T) {
+	master, masterPub := newKey(t)
+	writer, writerPub := newKey(t)
+	other, _ := newKey(t)
+	valid, err := Seal([]byte("synthetic proposal"), writer, []*PublicKey{masterPub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := OpenProposal(valid, master, writerPub, 1000)
+	if err != nil || string(got) != "synthetic proposal" {
+		t.Fatalf("OpenProposal = %q, %v", got, err)
+	}
+	for name, data := range map[string][]byte{
+		"other signer":  seal(t, other, masterPub),
+		"master signer": seal(t, master, masterPub),
+	} {
+		got, err := OpenProposal(data, master, writerPub, 1000)
+		if !errors.Is(err, ErrVerify) || got != nil {
+			t.Errorf("%s: OpenProposal = %q, %v", name, got, err)
+		}
+	}
+}
+
 func TestOpenRejectsWrongSigner(t *testing.T) {
 	master, masterPub := newKey(t)
 	device, devicePub := newKey(t)

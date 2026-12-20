@@ -85,12 +85,40 @@ type CatalogEntry struct {
 
 // Catalog lists the entries one device can read.
 type Catalog struct {
-	Schema     int            `json:"schema"`
-	Kind       string         `json:"kind"`
-	DeviceID   string         `json:"device_id"`
-	Generation int64          `json:"generation"`
-	IssuedAt   time.Time      `json:"issued_at"`
-	Entries    []CatalogEntry `json:"entries"`
+	Schema           int               `json:"schema"`
+	Kind             string            `json:"kind"`
+	DeviceID         string            `json:"device_id"`
+	Generation       int64             `json:"generation"`
+	IssuedAt         time.Time         `json:"issued_at"`
+	Entries          []CatalogEntry    `json:"entries"`
+	Access           string            `json:"access,omitzero"`
+	ProposalsThrough int64             `json:"proposals_through,omitzero"`
+	ProposalOutcomes []ProposalOutcome `json:"proposal_outcomes,omitzero"`
+}
+
+// ProposalOutcome is a bounded master-authored result for one writer sequence.
+type ProposalOutcome struct {
+	Seq    int64  `json:"seq"`
+	Status string `json:"status"`
+}
+
+// Proposal is a writer's signed request for one vault change.
+type Proposal struct {
+	Schema     int           `json:"schema"`
+	Kind       string        `json:"kind"`
+	ID         string        `json:"id"`
+	DeviceID   string        `json:"device_id"`
+	Seq        int64         `json:"seq"`
+	Op         string        `json:"op"`
+	Entry      ProposalEntry `json:"entry"`
+	BaseSHA256 string        `json:"base_sha256,omitzero"`
+}
+
+// ProposalEntry carries complete content for creates and updates, and just identity for deletes.
+type ProposalEntry struct {
+	ID     string  `json:"id"`
+	Path   string  `json:"path"`
+	Fields []Field `json:"fields,omitzero"`
 }
 
 // Group connects devices to entries.
@@ -101,12 +129,15 @@ type Group struct {
 
 // Device is one enrolled device, including the master.
 type Device struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Status string   `json:"status"`
-	CK     string   `json:"ck"`
-	SK     string   `json:"sk"`
-	Groups []string `json:"groups"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Status           string            `json:"status"`
+	CK               string            `json:"ck"`
+	SK               string            `json:"sk"`
+	Groups           []string          `json:"groups"`
+	Access           string            `json:"access,omitzero"`
+	ProposalsThrough int64             `json:"proposals_through,omitzero"`
+	ProposalOutcomes []ProposalOutcome `json:"proposal_outcomes,omitzero"`
 }
 
 // PolicyEntry is a catalog entry with the groups that can read it.
@@ -143,6 +174,7 @@ type Request struct {
 	// SSHKey is the device's SSH public key, to register as a read-only
 	// deploy key. It is optional.
 	SSHKey string `json:"ssh_key,omitzero"`
+	Access string `json:"access,omitzero"`
 }
 
 // NamedEntry is an entry path with the names of its groups.
@@ -293,6 +325,38 @@ func (e *Entry) Check() error {
 		CheckFieldNames(FieldNames(e.Fields)))
 }
 
+// Check validates a proposal before any of its content is applied.
+func (p *Proposal) Check() error {
+	if err := errors.Join(checkHeader(p.Schema, p.Kind, "proposal"), checkID(p.ID), checkID(p.DeviceID), checkID(p.Entry.ID), CheckPath(p.Entry.Path)); err != nil {
+		return err
+	}
+	if p.Seq < 1 || p.Seq > maxGeneration {
+		return Invalid("proposal sequence out of range")
+	}
+	switch p.Op {
+	case "create":
+		if p.BaseSHA256 != "" {
+			return Invalid("create proposal has a base hash")
+		}
+		return CheckFieldNames(FieldNames(p.Entry.Fields))
+	case "update":
+		if !hashPattern.MatchString(p.BaseSHA256) {
+			return Invalid("proposal has no valid base hash")
+		}
+		return CheckFieldNames(FieldNames(p.Entry.Fields))
+	case "delete":
+		if !hashPattern.MatchString(p.BaseSHA256) {
+			return Invalid("proposal has no valid base hash")
+		}
+		if len(p.Entry.Fields) != 0 {
+			return Invalid("delete proposal has fields")
+		}
+		return nil
+	default:
+		return Invalid("unknown proposal operation")
+	}
+}
+
 // unique fails when the same value is added twice.
 type unique map[string]bool
 
@@ -322,8 +386,31 @@ func checkEntries(entries []CatalogEntry) error {
 }
 
 func (c *Catalog) Check() error {
+	if err := checkAccess(c.Access); err != nil {
+		return err
+	}
+	if c.ProposalsThrough < 0 || c.ProposalsThrough > maxGeneration {
+		return Invalid("proposal sequence out of range")
+	}
 	return errors.Join(checkHeader(c.Schema, c.Kind, "catalog"), checkID(c.DeviceID),
-		checkGeneration(c.Generation), checkEntries(c.Entries))
+		checkGeneration(c.Generation), checkEntries(c.Entries), checkProposalOutcomes(c.ProposalOutcomes, c.ProposalsThrough))
+}
+
+func checkProposalOutcomes(outcomes []ProposalOutcome, through int64) error {
+	if len(outcomes) > 100 {
+		return Invalid("too many proposal outcomes")
+	}
+	last := int64(0)
+	for _, out := range outcomes {
+		if out.Seq <= last || out.Seq > through {
+			return Invalid("proposal outcomes are not strictly ordered")
+		}
+		if out.Status != "applied" && out.Status != "conflict" && out.Status != "rejected" {
+			return Invalid("invalid proposal outcome")
+		}
+		last = out.Seq
+	}
+	return nil
 }
 
 func (p *Policy) Check() error {
@@ -388,6 +475,15 @@ func (p *Policy) checkDevices(groups unique) error {
 }
 
 func checkDevice(d Device, groups, ids, names, keys unique) error {
+	if err := checkAccess(d.Access); err != nil {
+		return err
+	}
+	if d.ProposalsThrough < 0 || d.ProposalsThrough > maxGeneration {
+		return Invalid("proposal sequence out of range")
+	}
+	if err := checkProposalOutcomes(d.ProposalOutcomes, d.ProposalsThrough); err != nil {
+		return err
+	}
 	if err := errors.Join(checkID(d.ID), CheckName(d.Name), ids.add(d.ID, "device ID"),
 		checkMembership(groups, d.Groups), keys.addKeys(d.CK, d.SK)); err != nil {
 		return err
@@ -439,6 +535,7 @@ func ParseRequest(data []byte) (*Request, error) {
 		checkID(r.DeviceID),
 		CheckName(r.Name),
 		checkOptionalName(r.Group),
+		checkAccess(r.Access),
 	); err != nil {
 		return nil, err
 	}
@@ -453,6 +550,13 @@ func ParseRequest(data []byte) (*Request, error) {
 		}
 	}
 	return &r, nil
+}
+
+func checkAccess(access string) error {
+	if access != "" && access != "read" && access != "write" {
+		return Invalid("unknown device access")
+	}
+	return nil
 }
 
 // RequestCode returns the first 128 bits of the file's SHA-256, in groups that

@@ -193,4 +193,10 @@ export class ReaderCore {
     const entry = parseEntry(plaintext, descriptor);
     return { id: entry.id, path: entry.path, fields: entry.fields };
   }
+
+  /** Metadata from the last fully verified catalog, for trusted writer operations. */
+  acceptedWriterContext(): { masterPublicKey: string; catalog: Catalog } | null {
+    if (this.accepted === null || this.accepted.masterFingerprint !== this.pinned) return null;
+    return { masterPublicKey: this.accepted.masterPublicKey, catalog: this.accepted.catalog };
+  }
 }

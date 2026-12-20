@@ -33,10 +33,10 @@ New bound API, all in `mobile`, using `internal/format`, `internal/crypto` and
   skipped after a failed push is harmless: the master requires only strictly
   increasing values (shared §4).
 - **Pending list** is stored in `noBackupFilesDir`, encrypted with CK like other
-  name-bearing state. On sync, remove items with `seq <= proposals_through`.
-  For each removed item, report whether the catalog shows the expected outcome
-  (the entry exists or is updated or gone) or not, which means rejected or in
-  conflict.
+  name-bearing state. On sync, resolve items with `seq <= proposals_through`
+  from the matching `proposal_outcomes` status. If the bounded outcome list no
+  longer contains that sequence, report the result as unknown; never infer
+  success from entry hashes or presence alone.
 - **Push** uses the device's existing SSH key and pinned host keys, and only
   `refs/heads/inbox/<device-id>`. If the push is rejected or the network fails,
   return a typed error and keep nothing.

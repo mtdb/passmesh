@@ -105,4 +105,18 @@ class UnlockFlowTest {
         assertEquals(SecretAction.ShowStored, flow.current?.action)
         assertTrue(checkNotNull(flow.current).id != first.id)
     }
+
+    @Test
+    fun cancellingAProposalUnlockWipesItsTransientFields() {
+        val flow = UnlockFlow()
+        val fields = "secret form values".toByteArray()
+        flow.start(
+            SecretAction.Propose("create", "", "example/site", fields),
+            biometricEnabled = true,
+        )
+
+        flow.clear()
+
+        assertTrue(fields.all { it == 0.toByte() })
+    }
 }

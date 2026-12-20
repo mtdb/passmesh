@@ -20,6 +20,7 @@ const MAX_ROWS = 10_000;
 const FIELDS: readonly unknown[] = [...LOGIN_FIELDS, ...CARD_FIELDS];
 
 export type CatalogEntryView = { id: string; path: string; fields: string[] };
+export type CatalogView = CatalogEntryView[] & { access: 'read' | 'write'; proposalsThrough: number };
 export type OriginMappingView = { origin: string; entryId: string; entryPath: string };
 export type EnrollmentView = {
   repository: string;
@@ -125,7 +126,7 @@ export async function sessionState(): Promise<SessionView | null> {
 }
 
 /** The verified catalog held in worker memory, without contacting GitHub. */
-export async function loadCatalog(): Promise<CatalogEntryView[] | null> {
+export async function loadCatalog(): Promise<CatalogView | null> {
   try {
     return parseCatalogView(await send({ type: 'passmesh:catalog' }));
   } catch {
@@ -181,7 +182,13 @@ export function syncFailureMessage(reason: unknown): string {
   return SYNC_FAILURES.unknown as string;
 }
 
-export function parseCatalogView(value: unknown): CatalogEntryView[] | null {
+export function parseCatalogView(value: unknown): CatalogView | null {
+  if (
+    !isRecord(value) ||
+    (value.access !== 'read' && value.access !== 'write') ||
+    !Number.isSafeInteger(value.proposalsThrough)
+  )
+    return null;
   const candidates = responseRows(value, 'entries');
   if (candidates === null) return null;
   const entries: CatalogEntryView[] = [];
@@ -192,7 +199,10 @@ export function parseCatalogView(value: unknown): CatalogEntryView[] | null {
     ids.add(entry.id);
     entries.push(entry);
   }
-  return entries;
+  return Object.assign(entries, {
+    access: value.access as 'read' | 'write',
+    proposalsThrough: value.proposalsThrough as number,
+  });
 }
 
 function parseCatalogEntry(candidate: unknown): CatalogEntryView | null {

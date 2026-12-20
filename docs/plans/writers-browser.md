@@ -36,8 +36,10 @@ interop tests need S3 and S4.
   A 409 or 422 on the ref update is a rejected push: report it and keep nothing.
   The token is still sent only to `https://api.github.com`. The function takes
   no ref parameter, so no other ref can be written.
-- `reader.ts`: unchanged verification. After sync, compare `proposals_through`
-  with the pending list (see §3).
+- `reader.ts`: unchanged verification. After sync, resolve pending items from
+  their exact `proposal_outcomes` sequence. If `proposals_through` passed an
+  item but its outcome was evicted, show that its result is unknown; never infer
+  success from an entry hash.
 
 ## 3. Background (`browser/src/background`)
 

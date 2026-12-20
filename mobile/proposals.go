@@ -1,0 +1,293 @@
+package mobile
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"os"
+	"passmesh/internal/crypto"
+	"passmesh/internal/format"
+	"passmesh/internal/git/inbox"
+	"path/filepath"
+)
+
+// Access returns the access level in the last accepted master-signed catalog.
+func (d *Device) Access() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.vault == nil || d.vault.catalog.Access == "" {
+		return "read"
+	}
+	return d.vault.catalog.Access
+}
+
+func (d *Device) proposeCreate(path string, names, values []string, key *SecretKey, ckData []byte) (string, error) {
+	return d.propose("create", "", path, names, values, key, ckData)
+}
+
+// ProposeUpdate pushes replacement fields for an entry in the accepted catalog.
+func (d *Device) proposeUpdate(entryID string, names, values []string, key *SecretKey, ckData []byte) (string, error) {
+	return d.propose("update", entryID, "", names, values, key, ckData)
+}
+
+// ProposeDelete pushes a delete proposal for an entry in the accepted catalog.
+func (d *Device) proposeDelete(entryID string, key *SecretKey, ckData []byte) (string, error) {
+	return d.propose("delete", entryID, "", nil, nil, key, ckData)
+}
+
+// Propose accepts fields as JSON bytes to keep the gomobile binding surface to
+// supported scalar and byte-array types. The JSON contains only field names and values.
+func (d *Device) Propose(op, entryID, path string, fieldsJSON []byte, key *SecretKey, ckData []byte) (string, error) {
+	var fields []format.Field
+	if op != "delete" {
+		if err := json.Unmarshal(fieldsJSON, &fields); err != nil {
+			return "", failf(CodeInvalid, "fields are invalid")
+		}
+	}
+	names, values := make([]string, len(fields)), make([]string, len(fields))
+	for i, field := range fields {
+		names[i], values[i] = field.Name, field.Value
+	}
+	switch op {
+	case "create":
+		return d.proposeCreate(path, names, values, key, ckData)
+	case "update":
+		return d.proposeUpdate(entryID, names, values, key, ckData)
+	case "delete":
+		return d.proposeDelete(entryID, key, ckData)
+	default:
+		return "", failf(CodeInvalid, "proposal operation is invalid")
+	}
+}
+
+func (d *Device) propose(op, entryID, path string, names, values []string, key *SecretKey, ckData []byte) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.vault == nil {
+		return "", failf(CodeOffline, "the vault is not open")
+	}
+	if d.vault.catalog.Access != "write" {
+		return "", failf(CodeInvalid, "this device does not have write access")
+	}
+	if key == nil || key.key == nil {
+		return "", failf(CodePassphrase, "SK is locked")
+	}
+	ck, err := crypto.UnmarshalPrivate(ckData)
+	if err != nil {
+		return "", failf(CodeInvalid, "CK is not valid")
+	}
+	defer ck.Wipe()
+	id := format.NewID()
+	base := ""
+	entry := format.ProposalEntry{ID: id, Path: path}
+	if op != "create" {
+		var found *format.CatalogEntry
+		for i := range d.vault.catalog.Entries {
+			if d.vault.catalog.Entries[i].ID == entryID {
+				found = &d.vault.catalog.Entries[i]
+				break
+			}
+		}
+		if found == nil {
+			return "", failf(CodeNotFound, "the entry is not in the catalog")
+		}
+		entry.ID, entry.Path, base = found.ID, found.Path, found.SHA256
+	}
+	if op != "delete" {
+		if len(names) != len(values) {
+			return "", failf(CodeInvalid, "field names and values do not match")
+		}
+		for i := range names {
+			entry.Fields = append(entry.Fields, format.Field{Name: names[i], Value: values[i]})
+		}
+	}
+	seq := d.state.NextSeq + 1
+	if seq < 1 {
+		seq = 1
+	}
+	d.state.NextSeq = seq
+	if err := d.save(); err != nil {
+		return "", err
+	}
+	proposal := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: id, DeviceID: d.state.DeviceID, Seq: seq, Op: op, Entry: entry, BaseSHA256: base}
+	if err := proposal.Check(); err != nil {
+		return "", fail(CodeInvalid, err)
+	}
+	plain, err := json.Marshal(proposal, json.Deterministic(true))
+	if err != nil {
+		return "", failf(CodeInvalid, "cannot encode proposal")
+	}
+	master := d.vault.master
+	cipher, err := crypto.Seal(plain, key.key, []*crypto.PublicKey{master})
+	if err != nil {
+		return "", err
+	}
+	remote, err := d.remote(d.state)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	err = inbox.Push(ctx, inbox.Remote{URL: remote.URL, Key: remote.Key, HostKeys: remote.HostKeys}, d.state.DeviceID, id, cipher)
+	if err != nil {
+		return "", err
+	}
+	if err := d.addPending(pendingItem{ID: id, Op: op, EntryID: entry.ID, Path: entry.Path, Seq: seq, BaseSHA256: base}, ck, key.key); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+type pendingItem struct {
+	ID         string `json:"id"`
+	Op         string `json:"op"`
+	EntryID    string `json:"entry_id"`
+	Path       string `json:"path"`
+	Seq        int64  `json:"seq"`
+	BaseSHA256 string `json:"base_sha256,omitempty"`
+}
+
+// PendingProposal contains name-only metadata for a proposal awaiting the master.
+type PendingProposal struct {
+	ID         string `json:"id"`
+	Op         string `json:"op"`
+	EntryID    string `json:"entry_id"`
+	Path       string `json:"path"`
+	Seq        int64  `json:"seq"`
+	BaseSHA256 string `json:"base_sha256,omitempty"`
+	Status     string `json:"status"`
+}
+type pendingState struct {
+	Item pendingItem `json:"item"`
+}
+
+// Pending returns locally recorded proposals with outcomes from the accepted catalog.
+func (d *Device) Pending(ckData []byte) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ck, err := crypto.UnmarshalPrivate(ckData)
+	if err != nil {
+		return nil, failf(CodeInvalid, "CK is not valid")
+	}
+	defer ck.Wipe()
+	items, err := d.readPending(ck)
+	if err != nil {
+		return nil, err
+	}
+	through := int64(0)
+	outcomes := []format.ProposalOutcome(nil)
+	if d.vault != nil {
+		through = d.vault.catalog.ProposalsThrough
+		outcomes = d.vault.catalog.ProposalOutcomes
+	}
+	out := make([]PendingProposal, 0, len(items))
+	for i := range items {
+		status := "pending"
+		if items[i].Seq <= through {
+			status = "unknown"
+			for _, outcome := range outcomes {
+				if outcome.Seq == items[i].Seq {
+					status = outcome.Status
+					break
+				}
+			}
+		}
+		out = append(out, PendingProposal{ID: items[i].ID, Op: items[i].Op, EntryID: items[i].EntryID, Path: items[i].Path, Seq: items[i].Seq, BaseSHA256: items[i].BaseSHA256, Status: status})
+	}
+	return json.Marshal(out, json.Deterministic(true))
+}
+
+// ResolvePending removes the encrypted local records named by proposal IDs after the UI has consumed their outcome.
+func (d *Device) ResolvePending(idsJSON []byte) error {
+	var ids []string
+	if err := json.Unmarshal(idsJSON, &ids); err != nil {
+		return failf(CodeInvalid, "pending identifiers are invalid")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, id := range ids {
+		if !validPendingID(id) {
+			return failf(CodeInvalid, "pending identifier is invalid")
+		}
+		if err := os.Remove(filepath.Join(d.dir, pendingDir, id+".pgp")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func validPendingID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, r := range id {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if r != '-' {
+				return false
+			}
+			continue
+		}
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Device) addPending(item pendingItem, ck, sk *crypto.PrivateKey) error {
+	plain, err := json.Marshal(pendingState{Item: item}, json.Deterministic(true))
+	if err != nil {
+		return failf(CodeInvalid, "cannot encode pending state")
+	}
+	pub, err := ck.Public()
+	if err != nil {
+		return err
+	}
+	cipher, err := crypto.Seal(plain, sk, []*crypto.PublicKey{pub})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(d.dir, pendingDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(dir, item.ID+".pgp"), cipher)
+}
+
+func (d *Device) readPending(ck *crypto.PrivateKey) ([]pendingItem, error) {
+	dir := filepath.Join(d.dir, pendingDir)
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if d.state.SKPublic == "" {
+		return nil, failf(CodeInvalid, "device signing key is unavailable")
+	}
+	pub, err := crypto.ParsePublic(d.state.SKPublic)
+	if err != nil {
+		return nil, failf(CodeInvalid, "device signing key is invalid")
+	}
+	items := make([]pendingItem, 0, len(files))
+	for _, file := range files {
+		if file.IsDir() || filepath.Ext(file.Name()) != ".pgp" {
+			return nil, failf(CodeInvalid, "pending state is invalid")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		if err != nil {
+			return nil, err
+		}
+		plain, err := crypto.Open(data, ck, pub, format.MaxIndexSize)
+		if err != nil {
+			return nil, failf(CodeInvalid, "pending state is invalid")
+		}
+		var state pendingState
+		if err := json.Unmarshal(plain, &state); err != nil {
+			return nil, failf(CodeInvalid, "pending state is invalid")
+		}
+		items = append(items, state.Item)
+	}
+	return items, nil
+}

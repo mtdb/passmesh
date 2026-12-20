@@ -1,7 +1,7 @@
 // "All entries" tab: searchable entry names, and a detail view where each
 // field is revealed or copied only after an explicit request.
 
-import { type CatalogEntryView, isRecord, send, sendOk, sessionState } from '../api.js';
+import { type CatalogEntryView, type CatalogView, isRecord, send, sendOk, sessionState } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { loadEntryIcons } from '../entry-icons.js';
 import { entryIcon, icon, setIcon } from '../icons.js';
@@ -11,15 +11,20 @@ import { iconSettings } from './icon-settings.js';
 const ONE_TIME_REVEAL_MS = 15_000;
 const MAX_REVEAL_MS = 15 * 60_000;
 
-export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[] | null): void {
+export function renderEntriesTab(panel: HTMLElement, catalog: CatalogView | null): void {
   panel.replaceChildren();
   if (catalog === null) {
     panel.append(paragraph('Sync to load your entries.', 'hint'));
     return;
   }
-  if (catalog.length === 0) {
+  if (catalog.length === 0 && catalog.access !== 'write') {
     panel.append(paragraph('No entries are available to this device.', 'hint'));
     return;
+  }
+  if (catalog.access === 'write') {
+    const create = createButton('New entry', 'primary');
+    create.addEventListener('click', () => renderCreateEditor(panel, catalog));
+    panel.append(create);
   }
   const search = element('input');
   search.type = 'search';
@@ -33,6 +38,34 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[]
       item.hidden = !item.dataset.entryPath?.includes(query);
   });
   panel.append(search, list);
+  void send({ type: 'passmesh:proposal-state' })
+    .then((result) => {
+      if (!isRecord(result) || !Array.isArray(result.pending)) return;
+      if (result.notApplied === true) panel.prepend(paragraph('A change was not applied. Edit again.', 'hint'));
+      if (result.outcomeUnknown === true)
+        panel.prepend(
+          paragraph('The master processed a change, but its outcome is no longer available. Check the entry.', 'hint'),
+        );
+      const paths = new Set(
+        result.pending.flatMap((item) =>
+          isRecord(item) && typeof item.path === 'string' && ['create', 'update', 'delete'].includes(String(item.op))
+            ? [item.path]
+            : [],
+        ),
+      );
+      for (const item of list.querySelectorAll<HTMLLIElement>('li')) {
+        if (paths.has(item.dataset.entryPath ?? '')) item.append(paragraph('Waiting for master', 'hint'));
+      }
+      for (const pending of result.pending) {
+        if (!isRecord(pending) || pending.op !== 'create' || typeof pending.path !== 'string') continue;
+        if (catalog.some((entry) => entry.path === pending.path)) continue;
+        const item = element('li', 'row');
+        item.dataset.entryPath = pending.path.toLowerCase();
+        item.append(paragraph(pending.path, 'grow'), paragraph('Waiting for master', 'hint'));
+        list.append(item);
+      }
+    })
+    .catch(() => undefined);
   void loadEntryIcons()
     .then((images) => {
       for (const tile of list.querySelectorAll<HTMLElement>('[data-icon-entry]')) {
@@ -46,7 +79,118 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogEntryView[]
   search.focus();
 }
 
-function entryItem(panel: HTMLElement, catalog: CatalogEntryView[], entry: CatalogEntryView): HTMLLIElement {
+function renderCreateEditor(
+  panel: HTMLElement,
+  catalog: CatalogView,
+  onCreated?: (entryId: string) => Promise<boolean>,
+): void {
+  renderEntryEditor(panel, catalog, null, [{ name: 'password', value: '' }], onCreated);
+}
+
+export function renderSiteEntryEditor(
+  panel: HTMLElement,
+  catalog: CatalogView,
+  onCreated: (entryId: string) => Promise<boolean>,
+): void {
+  renderCreateEditor(panel, catalog, onCreated);
+}
+
+function renderEntryEditor(
+  panel: HTMLElement,
+  catalog: CatalogView,
+  existing: CatalogEntryView | null,
+  initial: Array<{ name: string; value: string }>,
+  onCreated?: (entryId: string) => Promise<boolean>,
+): void {
+  const back = createButton('Cancel', 'secondary');
+  const rows = element('div', 'fields');
+  const heading = paragraph(existing === null ? 'New entry' : `Edit ${existing.path}`, 'heading-sm');
+  const path = element('input');
+  path.autocomplete = 'off';
+  path.spellcheck = false;
+  path.placeholder = 'path/name';
+  path.setAttribute('aria-label', 'Entry path');
+  path.value = existing?.path ?? '';
+  path.readOnly = existing !== null;
+  const fieldInputs: Array<{ name: HTMLInputElement; value: HTMLInputElement; row: HTMLElement }> = [];
+  const addField = (field = { name: '', value: '' }): void => {
+    const row = element('div', 'field-row');
+    const name = element('input');
+    name.value = field.name;
+    name.autocomplete = 'off';
+    name.spellcheck = false;
+    name.setAttribute('aria-label', 'Field name');
+    const value = element('input');
+    value.type = 'password';
+    value.value = field.value;
+    value.autocomplete = 'off';
+    value.spellcheck = false;
+    value.setAttribute('aria-label', 'Field value');
+    const remove = createButton('Remove field', 'secondary');
+    remove.addEventListener('click', () => {
+      value.value = '';
+      fieldInputs.splice(
+        fieldInputs.findIndex((item) => item.row === row),
+        1,
+      );
+      row.remove();
+    });
+    row.append(name, value, remove);
+    rows.append(row);
+    fieldInputs.push({ name, value, row });
+  };
+  for (const field of initial) addField(field);
+  const add = createButton('Add field', 'secondary');
+  add.addEventListener('click', () => addField());
+  const passphrase = element('input');
+  passphrase.type = 'password';
+  passphrase.autocomplete = 'off';
+  passphrase.spellcheck = false;
+  passphrase.placeholder = 'Only needed when the secret key is locked';
+  passphrase.setAttribute('aria-label', 'Secret key passphrase');
+  const status = statusLine();
+  const save = createButton(existing === null ? 'Save and send to master' : 'Save changes', 'primary');
+  back.addEventListener('click', () => {
+    if (fieldInputs.some((field) => field.value.value !== '') && !window.confirm('Discard these changes?')) return;
+    for (const field of fieldInputs) field.value.value = '';
+    renderEntriesTab(panel, catalog);
+  });
+  save.addEventListener('click', () => {
+    save.disabled = true;
+    const fields = fieldInputs.map((field) => ({ name: field.name.value, value: field.value.value }));
+    void send({
+      type: existing === null ? 'passmesh:propose-create' : 'passmesh:propose-update',
+      ...(existing === null ? { path: path.value } : { entryId: existing.id }),
+      fields,
+      ...(passphrase.value ? { passphrase: passphrase.value } : {}),
+    })
+      .then(async (result) => {
+        if (isRecord(result) && result.ok === true) {
+          const entryId = typeof result.entryId === 'string' ? result.entryId : null;
+          for (const field of fieldInputs) field.value.value = '';
+          passphrase.value = '';
+          status.textContent = onCreated && entryId !== null ? 'Saving the site link…' : 'Waiting for master.';
+          save.hidden = true;
+          if (existing === null && entryId !== null && onCreated) {
+            const linked = await onCreated(entryId).catch(() => false);
+            status.textContent = linked
+              ? 'Waiting for master. This entry will be linked to this site after publication.'
+              : 'Waiting for master. The site link could not be saved; link the entry after publication.';
+          }
+        } else {
+          status.textContent = 'Could not send this change. Check write access and try again.';
+          save.disabled = false;
+        }
+      })
+      .catch(() => {
+        status.textContent = 'Could not send this change. Check your connection and try again.';
+        save.disabled = false;
+      });
+  });
+  panel.replaceChildren(back, heading, path, rows, add, passphrase, save, status);
+}
+
+function entryItem(panel: HTMLElement, catalog: CatalogView, entry: CatalogEntryView): HTMLLIElement {
   const item = element('li');
   item.dataset.entryPath = entry.path.toLowerCase();
   const open = createButton('', 'choice entry-choice');
@@ -67,7 +211,7 @@ function entryItem(panel: HTMLElement, catalog: CatalogEntryView[], entry: Catal
   return item;
 }
 
-function renderEntryDetail(panel: HTMLElement, catalog: CatalogEntryView[], entry: CatalogEntryView): void {
+function renderEntryDetail(panel: HTMLElement, catalog: CatalogView, entry: CatalogEntryView): void {
   const back = createButton('', 'link');
   setIcon(back, 'left', 'All entries');
   back.setAttribute('aria-label', 'Back to all entries');
@@ -98,7 +242,82 @@ function renderEntryDetail(panel: HTMLElement, catalog: CatalogEntryView[], entr
     });
   const action = createButton('', 'primary detail-unlock');
   mountDetailAction(panel, fields, action, unlockHost);
-  panel.replaceChildren(back, title, fields, action, unlockHost, status, iconSettings(entry, catalog, updateIcon));
+  const details = [back, title, fields, action, unlockHost, status, iconSettings(entry, catalog, updateIcon)];
+  if (catalog.access === 'write') {
+    const edit = createButton('Edit entry', 'secondary');
+    edit.addEventListener('click', () => {
+      edit.disabled = true;
+      void loadEditableEntry(entry.id).then((loaded) => {
+        edit.disabled = false;
+        if (loaded === null) {
+          const passphrase = element('input');
+          passphrase.type = 'password';
+          passphrase.autocomplete = 'off';
+          passphrase.spellcheck = false;
+          passphrase.setAttribute('aria-label', 'Secret key passphrase');
+          const unlock = createButton('Unlock and edit', 'secondary');
+          unlock.addEventListener('click', () => {
+            unlock.disabled = true;
+            void loadEditableEntry(entry.id, passphrase.value).then((fields) => {
+              passphrase.value = '';
+              if (fields) renderEntryEditor(panel, catalog, entry, fields);
+              else {
+                status.textContent = 'Could not unlock this entry. Check the passphrase and try again.';
+                unlock.disabled = false;
+              }
+            });
+          });
+          details.splice(2, 0, passphrase, unlock);
+          panel.replaceChildren(...details);
+          return;
+        }
+        renderEntryEditor(panel, catalog, entry, loaded);
+      });
+    });
+    details.push(edit);
+    const remove = createButton('Delete entry', 'secondary');
+    remove.addEventListener('click', () => {
+      if (!window.confirm(`Delete ${entry.path}? The master must approve this change.`)) return;
+      void (async () => {
+        remove.disabled = true;
+        const grant = await authorizeSecret(unlockHost, 'delete this entry');
+        if (grant === null) {
+          remove.disabled = false;
+          return;
+        }
+        const result = await send({
+          type: 'passmesh:propose-delete',
+          entryId: entry.id,
+          ...(grant.passphrase === null ? {} : { passphrase: grant.passphrase }),
+        }).catch(() => null);
+        if (grant.passphrase !== null) announceSessionChange();
+        if (isRecord(result) && result.ok === true) {
+          status.textContent = 'Delete is waiting for the master.';
+          remove.hidden = true;
+        } else {
+          status.textContent = 'Could not send this delete. Check write access and try again.';
+          remove.disabled = false;
+        }
+      })();
+    });
+    details.push(remove);
+  }
+  panel.replaceChildren(...details);
+}
+
+async function loadEditableEntry(
+  entryId: string,
+  passphrase: string | null = null,
+): Promise<Array<{ name: string; value: string }> | null> {
+  const first = await send({ type: 'passmesh:read-entry-for-edit', entryId, passphrase }).catch(() => null);
+  if (isRecord(first) && first.ok === true && Array.isArray(first.fields))
+    return first.fields
+      .filter(isRecord)
+      .filter((field) => typeof field.name === 'string' && typeof field.value === 'string') as Array<{
+      name: string;
+      value: string;
+    }>;
+  return null;
 }
 
 function mountDetailAction(

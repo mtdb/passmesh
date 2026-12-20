@@ -1,10 +1,145 @@
 package mobile
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"os"
+	"path/filepath"
 	"testing"
+
+	"passmesh/internal/crypto"
+	"passmesh/internal/format"
 )
+
+func TestPendingMetadataEncryptedAtRest(t *testing.T) {
+	ck, err := crypto.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ck.Wipe()
+	sk, err := crypto.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sk.Wipe()
+	d := &Device{dir: t.TempDir(), state: state{SKPublic: func() string {
+		p, e := sk.Public()
+		if e != nil {
+			t.Fatal(e)
+		}
+		a, e := p.Armor()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return a
+	}()}}
+	id := "00000000-0000-4000-8000-000000000001"
+	if err := d.addPending(pendingItem{ID: id, Op: "create", EntryID: "entry", Path: "private/path", Seq: 1}, ck, sk); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(d.dir, pendingDir, id+".pgp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("private/path")) || bytes.Contains(data, []byte("entry")) {
+		t.Fatal("pending names are stored in plaintext")
+	}
+	items, err := d.readPending(ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Path != "private/path" {
+		t.Fatalf("pending items = %#v", items)
+	}
+	idsJSON, err := json.Marshal([]string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ResolvePending(idsJSON); err != nil {
+		t.Fatal(err)
+	}
+	items, err = d.readPending(ck)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("consumed pending items remain: %#v, %v", items, err)
+	}
+}
+
+func TestPendingUsesExactCatalogOutcomesAndReportsEvictionUnknown(t *testing.T) {
+	ck, err := crypto.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ck.Wipe()
+	sk, err := crypto.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sk.Wipe()
+	pub, err := sk.Public()
+	if err != nil {
+		t.Fatal(err)
+	}
+	armor, err := pub.Armor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Device{dir: t.TempDir(), state: state{SKPublic: armor}}
+	ids := []string{
+		"00000000-0000-4000-8000-000000000001",
+		"00000000-0000-4000-8000-000000000002",
+		"00000000-0000-4000-8000-000000000003",
+		"00000000-0000-4000-8000-000000000004",
+	}
+	for i, id := range ids {
+		if err := d.addPending(pendingItem{ID: id, Op: "create", EntryID: "entry", Path: "site/account", Seq: int64(i + 1)}, ck, sk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.vault = &openVault{catalog: &format.Catalog{
+		ProposalsThrough: 4,
+		ProposalOutcomes: []format.ProposalOutcome{
+			{Seq: 1, Status: "applied"},
+			{Seq: 2, Status: "conflict"},
+			{Seq: 3, Status: "rejected"},
+		},
+	}}
+	ckData, err := ck.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(ckData)
+	encoded, err := d.Pending(ckData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []PendingProposal
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"applied", "conflict", "rejected", "unknown"}
+	if len(got) != len(want) {
+		t.Fatalf("pending count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Status != want[i] {
+			t.Errorf("sequence %d status = %q, want %q", got[i].Seq, got[i].Status, want[i])
+		}
+	}
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ResolvePending(idsJSON); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := d.readPending(ck)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("resolved pending items remain: %#v, %v", remaining, err)
+	}
+	if err := d.ResolvePending([]byte(`["../../outside"]`)); err == nil {
+		t.Fatal("accepted unsafe pending identifier")
+	}
+}
 
 // TestOneTimeCodes is test A4 of docs/android.md: every shared vector gives
 // its code or is rejected.

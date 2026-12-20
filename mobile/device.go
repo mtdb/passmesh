@@ -24,6 +24,7 @@ import (
 const (
 	stateFile   = "device.json"
 	requestFile = "request.json"
+	pendingDir  = "pending"
 	skFile      = "sk.asc"
 	sshKeyFile  = "ssh_key"
 	cacheDir    = "cache"
@@ -38,11 +39,14 @@ type state struct {
 	Name     string `json:"name"`
 	Group    string `json:"group,omitzero"`
 	// Master, URL and HostKeys are set when the device joins.
-	Master   string   `json:"master,omitzero"`
-	URL      string   `json:"url,omitzero"`
-	HostKeys []string `json:"host_keys,omitzero"`
-	Accepted accepted `json:"accepted,omitzero"`
-	LastSync int64    `json:"last_sync,omitzero"`
+	Master       string   `json:"master,omitzero"`
+	MasterPublic string   `json:"master_public,omitzero"`
+	SKPublic     string   `json:"sk_public,omitzero"`
+	NextSeq      int64    `json:"next_seq,omitzero"`
+	URL          string   `json:"url,omitzero"`
+	HostKeys     []string `json:"host_keys,omitzero"`
+	Accepted     accepted `json:"accepted,omitzero"`
+	LastSync     int64    `json:"last_sync,omitzero"`
 }
 
 // accepted is the version of the vault that the last sync accepted.
@@ -79,6 +83,12 @@ type Enrollment struct {
 // Enroll creates the device's ID, CK, SK and SSH key in dir, which must not
 // hold a device yet. SK is protected by passphrase.
 func Enroll(dir, name, group string, passphrase []byte) (*Enrollment, error) {
+	return EnrollWithAccess(dir, name, group, "read", passphrase)
+}
+
+// EnrollWithAccess creates a device request that asks the master for access.
+// The master remains authoritative and may grant a different level.
+func EnrollWithAccess(dir, name, group, access string, passphrase []byte) (*Enrollment, error) {
 	name = format.NormalizePath(name)
 	group = format.NormalizePath(group)
 	if err := checkEnroll(dir, name, passphrase); err != nil {
@@ -100,7 +110,10 @@ func Enroll(dir, name, group string, passphrase []byte) (*Enrollment, error) {
 		return nil, err
 	}
 	defer sk.Wipe()
-	request, err := newRequest(dir, format.NewID(), name, group, ck, sk, passphrase)
+	if access != "read" && access != "write" {
+		return nil, failf(CodeInvalid, "access level is invalid")
+	}
+	request, err := newRequest(dir, format.NewID(), name, group, access, ck, sk, passphrase)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +138,7 @@ func checkEnroll(dir, name string, passphrase []byte) error {
 }
 
 // newRequest writes the keys and the request of a new device, then its state.
-func newRequest(dir, id, name, group string, ck, sk *crypto.PrivateKey, passphrase []byte) ([]byte, error) {
+func newRequest(dir, id, name, group, access string, ck, sk *crypto.PrivateKey, passphrase []byte) ([]byte, error) {
 	lockedSK, err := sk.Lock(passphrase)
 	if err != nil {
 		return nil, err
@@ -143,7 +156,7 @@ func newRequest(dir, id, name, group string, ck, sk *crypto.PrivateKey, passphra
 		return nil, err
 	}
 	request, err := format.Encode(format.Request{
-		Schema: format.Schema, Kind: "request", DeviceID: id, Name: name, Group: group, CK: ckPublic, SK: skPublic, SSHKey: sshLine,
+		Schema: format.Schema, Kind: "request", DeviceID: id, Name: name, Group: group, Access: access, CK: ckPublic, SK: skPublic, SSHKey: sshLine,
 	}, format.MaxRequestSize)
 	if err != nil {
 		return nil, err
@@ -152,7 +165,7 @@ func newRequest(dir, id, name, group string, ck, sk *crypto.PrivateKey, passphra
 	if err != nil {
 		return nil, err
 	}
-	return request, saveState(dir, state{Schema: format.Schema, DeviceID: id, Name: name, Group: group})
+	return request, saveState(dir, state{Schema: format.Schema, DeviceID: id, Name: name, Group: group, SKPublic: skPublic})
 }
 
 func armorPublic(key *crypto.PrivateKey) (string, error) {

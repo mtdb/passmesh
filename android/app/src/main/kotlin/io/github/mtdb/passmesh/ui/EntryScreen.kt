@@ -7,20 +7,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -28,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -86,6 +93,119 @@ internal fun EntryTopBar(home: HomeState) {
 }
 
 @Composable
+private fun EditEntryDialog(
+    path: String,
+    initial: List<Pair<String, ByteArray>>,
+    lockEpoch: Long,
+    pending: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (List<Pair<String, SecretChars>>) -> Unit,
+) {
+    val fields =
+        remember(initial) {
+            mutableStateListOf(
+                *initial
+                    .map { (name, value) ->
+                        try {
+                            EditField(name, SecretChars(value.decodeToString().toCharArray()))
+                        } finally {
+                            value.fill(0)
+                        }
+                    }
+                    .toTypedArray()
+            )
+        }
+    var visible by remember { mutableStateOf(false) }
+    fun clearDraft() {
+        fields.indices.forEach { index ->
+            fields[index].value.clear()
+            fields[index] = fields[index].copy(name = "")
+        }
+        fields.clear()
+        onDismiss()
+    }
+    LaunchedEffect(lockEpoch) {
+        clearDraft()
+    }
+    LaunchedEffect(pending) { if (pending) clearDraft() }
+    AlertDialog(
+        onDismissRequest = ::clearDraft,
+        title = { Text(stringResource(R.string.edit_entry)) },
+        text = {
+            LazyColumn {
+                item { Text(path, modifier = Modifier.padding(bottom = 8.dp)) }
+                items(fields.size) { index ->
+                    val field = fields[index]
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = field.name,
+                            onValueChange = { fields[index] = field.copy(name = it) },
+                            label = { Text(stringResource(R.string.field_name)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(onClick = { visible = !visible }) {
+                            Text(
+                                if (visible) stringResource(R.string.hide)
+                                else stringResource(R.string.show)
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                field.value.clear()
+                                fields[index] = field.copy(name = "")
+                                fields.removeAt(index)
+                            }
+                        ) {
+                            Text("−")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = field.value.display(),
+                        onValueChange = {
+                            field.value.replace(it)
+                            fields[index] = field.copy()
+                        },
+                        label = { Text(field.name) },
+                        visualTransformation =
+                            if (visible) androidx.compose.ui.text.input.VisualTransformation.None
+                            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                            ),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                }
+                item {
+                    Button(onClick = { fields.add(EditField("", SecretChars())) }) {
+                        Text(stringResource(R.string.add_field))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = fields.isNotEmpty() && fields.all { it.name.isNotBlank() },
+                onClick = {
+                    onSave(fields.map { it.name to it.value })
+                },
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = ::clearDraft) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+private data class EditField(val name: String, val value: SecretChars)
+
+@Composable
 private fun ActionIcon(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled) {
         Icon(painterResource(icon), contentDescription = stringResource(label))
@@ -95,6 +215,8 @@ private fun ActionIcon(icon: Int, label: Int, enabled: Boolean, onClick: () -> U
 @Composable
 private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val selected = home.navigation.selected
     val close = { expanded = false }
     Box {
         ActionIcon(R.drawable.ic_more_vert, R.string.more_options, !home.busy) { expanded = true }
@@ -102,6 +224,12 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
             if (rawVisible) MenuItem(R.string.hide, close, onClick = onHideRaw)
             else MenuItem(R.string.show_as_stored, close) { home.request(SecretAction.ShowStored) }
             MenuItem(R.string.copy_entry_path, close, onClick = home::copyEntryPath)
+            if (home.device?.access() == "write" && selected != null) {
+                MenuItem(R.string.edit_entry, close) {
+                    home.request(SecretAction.LoadForEdit(selected))
+                }
+                MenuItem(R.string.delete_entry, close) { confirmDelete = true }
+            }
             MenuItem(R.string.hide_all_fields, close, home.revealed.isNotEmpty(), home::hideAll)
             if (home.biometricEnabled) {
                 MenuItem(R.string.disable_biometric, close, onClick = home::disableBiometric)
@@ -109,6 +237,40 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
                 MenuItem(R.string.enable_biometric, close) { home.showBiometricSetup = true }
             }
         }
+    }
+    if (confirmDelete && selected != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.delete_entry)) },
+            text = { Text(stringResource(R.string.delete_entry_confirmation, selected.path)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        home.request(
+                            SecretAction.Propose("delete", selected.id, selected.path, ByteArray(0))
+                        )
+                    }
+                ) {
+                    Text(stringResource(R.string.delete_entry))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+    home.editorFields?.let { fields ->
+        EditEntryDialog(
+            path = selected?.path.orEmpty(),
+            initial = fields,
+            lockEpoch = home.lockEpoch,
+            pending = home.message == R.string.proposal_waiting,
+            onDismiss = home::clearEditor,
+            onSave = { updated -> selected?.let { home.updateProposal(it, updated) } },
+        )
     }
 }
 
@@ -144,6 +306,15 @@ internal fun EntryRoute(home: HomeState) {
             )
         }
         item(key = "field-count") { FieldCount(entry) }
+        if (home.pendingProposals.any { it.entryId == entry.id }) {
+            item(key = "pending") {
+                Text(
+                    stringResource(R.string.waiting_for_master),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
         item(key = "message") { HomeMessage(home, Modifier.padding(horizontal = 16.dp)) }
         if (storedText != null) {
             item(key = "raw-text") { RawText(storedText, home::hideStored) }

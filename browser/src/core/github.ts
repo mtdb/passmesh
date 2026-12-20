@@ -101,10 +101,10 @@ function validRequestInput(url: URL, token: string): boolean {
   return !/[\r\n]/.test(token);
 }
 
-async function fetchResponse(url: URL, token: string, accept: string): Promise<Response> {
+async function fetchApi(url: URL, token: string, accept: string, method = 'GET', body?: unknown): Promise<Response> {
   try {
     return await fetch(url, {
-      method: 'GET',
+      method,
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(20_000),
@@ -112,7 +112,9 @@ async function fetchResponse(url: URL, token: string, accept: string): Promise<R
         Accept: accept,
         Authorization: `Bearer ${token}`,
         'X-GitHub-Api-Version': API_VERSION,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
     throw new GitHubError('network');
@@ -180,7 +182,7 @@ async function readBoundedResponse(response: Response, maxBytes: number): Promis
 
 async function request(url: URL, token: string, accept: string, maxBytes: number): Promise<Uint8Array> {
   if (!validRequestInput(url, token)) throw new GitHubError('invalid-response');
-  const response = await fetchResponse(url, token, accept);
+  const response = await fetchApi(url, token, accept);
   const error = responseError(response);
   if (error !== null) throw error;
   return readBoundedResponse(response, maxBytes);
@@ -230,10 +232,102 @@ export class GitHubReader {
     return this.file(commit, `entries/${entryId}.pgp`, MAX_ENTRY_BYTES + CIPHER_OVERHEAD);
   }
 
+  /** Append one proposal to this device's inbox branch using a non-forced ref update. */
+  async pushProposal(deviceId: string, proposalId: string, proposal: Uint8Array): Promise<void> {
+    if (
+      !isUuid(deviceId) ||
+      !isUuid(proposalId) ||
+      proposal.byteLength === 0 ||
+      proposal.byteLength > MAX_ENTRY_BYTES + CIPHER_OVERHEAD
+    )
+      throw new GitHubError('invalid-response');
+    const refName = `refs/heads/inbox/${deviceId}`;
+    const refUrl = new URL(`${this.base}/git/refs/heads/inbox/${deviceId}`);
+    let parent: { sha: string; tree: string } | null = null;
+    const existing = await fetchJson(refUrl, this.token, 'GET', null, true);
+    if (existing !== null) {
+      const object = (existing as { object?: { type?: unknown; sha?: unknown } }).object;
+      if (object?.type !== 'commit' || typeof object.sha !== 'string' || !COMMIT.test(object.sha))
+        throw new GitHubError('invalid-response');
+      const commitSha = object.sha;
+      const commit = await fetchJson(new URL(`${this.base}/git/commits/${commitSha}`), this.token, 'GET', null);
+      const tree = (commit as { tree?: { sha?: unknown } }).tree?.sha;
+      if (typeof tree !== 'string' || !COMMIT.test(tree)) throw new GitHubError('invalid-response');
+      parent = { sha: commitSha, tree };
+    }
+    const blob = await fetchJson(new URL(`${this.base}/git/blobs`), this.token, 'POST', {
+      content: encodeBase64(proposal),
+      encoding: 'base64',
+    });
+    const blobSha = (blob as { sha?: unknown }).sha;
+    if (typeof blobSha !== 'string' || !COMMIT.test(blobSha)) throw new GitHubError('invalid-response');
+    const tree = await fetchJson(new URL(`${this.base}/git/trees`), this.token, 'POST', {
+      ...(parent === null ? {} : { base_tree: parent.tree }),
+      tree: [{ path: `proposals/${proposalId}.pgp`, mode: '100644', type: 'blob', sha: blobSha }],
+    });
+    const treeSha = (tree as { sha?: unknown }).sha;
+    if (typeof treeSha !== 'string' || !COMMIT.test(treeSha)) throw new GitHubError('invalid-response');
+    const commit = await fetchJson(new URL(`${this.base}/git/commits`), this.token, 'POST', {
+      message: 'passmesh proposal',
+      tree: treeSha,
+      ...(parent === null ? {} : { parents: [parent.sha] }),
+      author: { name: 'passmesh', email: 'passmesh@localhost' },
+    });
+    const commitSha = (commit as { sha?: unknown }).sha;
+    if (typeof commitSha !== 'string' || !COMMIT.test(commitSha)) throw new GitHubError('invalid-response');
+    const result = await fetchJson(
+      new URL(`${this.base}/git/refs`),
+      this.token,
+      parent === null ? 'POST' : 'PATCH',
+      parent === null ? { ref: refName, sha: commitSha } : { sha: commitSha, force: false },
+      parent !== null ? false : undefined,
+      parent === null ? undefined : refUrl,
+    );
+    void result;
+  }
+
   /** One file in raw format at exactly `commit`. */
   private async file(commit: string, path: string, maxBytes: number): Promise<Uint8Array> {
     if (!COMMIT.test(commit) || !isVaultPath(path)) throw new GitHubError('invalid-response');
     const url = new URL(`${this.base}/contents/${path}?ref=${commit}`);
     return request(url, this.token, 'application/vnd.github.raw+json', maxBytes);
   }
+}
+
+async function fetchJson(
+  url: URL,
+  token: string,
+  method: string,
+  body: unknown,
+  missingOk = false,
+  overrideUrl?: URL,
+): Promise<unknown | null> {
+  if (url.origin !== API || !token || /[\r\n]/.test(token)) throw new GitHubError('invalid-response');
+  const response = await fetchApi(
+    overrideUrl ?? url,
+    token,
+    'application/vnd.github+json',
+    method,
+    body === null ? undefined : body,
+  );
+  if (missingOk && response.status === 404) return null;
+  if (!response.ok)
+    throw response.status === 401
+      ? new GitHubError('invalid-token')
+      : response.status === 403
+        ? new GitHubError('forbidden')
+        : response.status === 404
+          ? new GitHubError('not-found')
+          : new GitHubError('http');
+  try {
+    return await response.json();
+  } catch {
+    throw new GitHubError('invalid-response');
+  }
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }

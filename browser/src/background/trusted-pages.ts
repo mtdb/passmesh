@@ -2,8 +2,8 @@
 // has a fixed key set; anything else is ignored. Fill authorization stays in
 // the broker and is limited to the popup.
 
-import type { Catalog } from '../core/format.js';
-import { hasExactKeys, hasStringFields, isRecord, isUuid } from '../shared/guards.js';
+import { type Catalog, type Proposal, parseProposal } from '../core/format.js';
+import { hasStringFields, isRecord, isUuid } from '../shared/guards.js';
 import { isIconDataUrl, isPassphrase } from '../shared/messages.js';
 import { invalidatePendingAuthorization } from './broker.js';
 import { type EnrollmentInput, pinMaster, publicEnrollment, startEnrollment } from './enrollment.js';
@@ -12,12 +12,25 @@ import { removeStaleEntryIcons, storeEntryIcon } from './entry-icons.js';
 import { isCurrent, isResetting, requestEpoch, runIfCurrent, runReset, runSerialized } from './lifecycle.js';
 import type { OriginMappingStore } from './origin-mappings.js';
 import type { PassmeshCredentialProvider } from './passmesh-provider.js';
+import {
+  addPendingProposal,
+  linkPendingCreate as linkPendingProposalOrigin,
+  pendingProposals,
+  proposalResolution,
+  reserveProposalSequence,
+  resolvePendingProposals,
+  setProposalNotice,
+  takeProposalNotice,
+} from './proposal-state.js';
 import { resetLocalEnrollment } from './reset.js';
+import { hasRouteKeys } from './route-keys.js';
 import { downloadSiteIcon } from './site-icon.js';
 import {
   currentReadEpoch,
   lockVault,
+  pushProposal,
   quiesceVault,
+  readEntry,
   readFieldValue,
   restoreVault,
   resumeVault,
@@ -29,10 +42,22 @@ import {
 } from './sync.js';
 
 type Message = Record<string, unknown>;
-type Route = { keys: readonly string[]; handle: (message: Message, epoch: number) => Promise<unknown> };
+type Route = {
+  keys: readonly string[];
+  optionalKeys?: readonly string[];
+  handle: (message: Message, epoch: number) => Promise<unknown>;
+};
 
 const TRUSTED_PAGES = new Set(['/popup.html', '/options.html']);
-const ENROLLMENT_KEYS = ['repository', 'token', 'deviceName', 'group', 'passphrase', 'confirmPassphrase'] as const;
+const ENROLLMENT_KEYS = [
+  'repository',
+  'token',
+  'deviceName',
+  'group',
+  'access',
+  'passphrase',
+  'confirmPassphrase',
+] as const;
 const extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
 
 /** The toolbar popup and the options page, identified by browser metadata. */
@@ -56,11 +81,58 @@ async function enrollmentState(): Promise<unknown> {
 }
 
 async function enroll(message: Message, epoch: number): Promise<unknown> {
-  return hasStringFields(message, ENROLLMENT_KEYS) ? startEnrollment(message as EnrollmentInput, epoch) : undefined;
+  return hasStringFields(message, ENROLLMENT_KEYS) && (message.access === 'read' || message.access === 'write')
+    ? startEnrollment(message as EnrollmentInput, epoch)
+    : undefined;
 }
 
 async function pin(message: Message, epoch: number): Promise<unknown> {
   return typeof message.fingerprint === 'string' ? pinMaster(message.fingerprint, epoch) : undefined;
+}
+
+async function propose(message: Message, op: Proposal['op']): Promise<unknown> {
+  const catalog = syncedCatalog();
+  const enrollment = await readPendingEnrollment();
+  if (catalog?.access !== 'write' || !enrollment) return { ok: false };
+  if (message.passphrase !== undefined && message.passphrase !== null && !isPassphrase(message.passphrase))
+    return { ok: false };
+  const entryId = op === 'create' ? crypto.randomUUID() : message.entryId;
+  if (typeof entryId !== 'string' || (op !== 'create' && !isUuid(entryId))) return { ok: false };
+  const current = catalog.entries.find((entry) => entry.id === entryId);
+  if (op !== 'create' && !current) return { ok: false };
+  const seq = await reserveProposalSequence();
+  const raw: Record<string, unknown> = {
+    schema: 1,
+    kind: 'proposal',
+    id: crypto.randomUUID(),
+    device_id: enrollment.deviceId,
+    seq,
+    op,
+    entry: {
+      id: entryId,
+      path: op === 'create' ? message.path : current?.path,
+      ...(op === 'delete' ? {} : { fields: message.fields }),
+    },
+    ...(op === 'create' ? {} : { base_sha256: current?.sha256 }),
+  };
+  let proposal: Proposal;
+  try {
+    proposal = parseProposal(new TextEncoder().encode(JSON.stringify(raw)));
+  } catch {
+    return { ok: false };
+  }
+  const pushed = await pushProposal(proposal, typeof message.passphrase === 'string' ? message.passphrase : null).catch(
+    () => false,
+  );
+  if (!pushed) return { ok: false, reason: 'proposal-push-failed' };
+  await addPendingProposal({
+    proposalId: proposal.id,
+    op,
+    entryId,
+    path: proposal.entry.path,
+    seq,
+  });
+  return { ok: true, proposalId: proposal.id, entryId, path: proposal.entry.path, seq };
 }
 
 async function unlock(message: Message): Promise<unknown> {
@@ -76,6 +148,13 @@ async function readField(message: Message): Promise<unknown> {
   const epoch = currentReadEpoch();
   const value = await readFieldValue(entryId, fieldName, passphrase);
   return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
+}
+
+async function readEntryForEditor(message: Message): Promise<unknown> {
+  if (!isUuid(message.entryId)) return { ok: false };
+  const passphrase = message.passphrase === null ? null : isPassphrase(message.passphrase) ? message.passphrase : null;
+  const entry = await readEntry(message.entryId, passphrase);
+  return entry === null ? { ok: false } : { ok: true, fields: entry.fields };
 }
 
 async function setIcon(message: Message, epoch: number): Promise<unknown> {
@@ -100,7 +179,8 @@ function routeFor(
 ): { message: Message; route: Route } | null {
   if (!isTrustedPageSender(sender) || !isRecord(message) || typeof message.type !== 'string') return null;
   const route = Object.hasOwn(routes, message.type) ? routes[message.type] : undefined;
-  return route !== undefined && hasExactKeys(message, ['type', ...route.keys]) ? { message, route } : null;
+  if (route === undefined) return null;
+  return hasRouteKeys(message, route.keys, route.optionalKeys) ? { message, route } : null;
 }
 
 /** Reader actions behind the trusted page commands; see trustedPageHandler. */
@@ -182,13 +262,36 @@ export class TrustedPages {
     const result = await syncVault();
     if (!isCurrent(epoch)) return { ok: false, status: 'error' };
     await this.refreshProvider(epoch);
+    const catalog = syncedCatalog();
+    if (catalog) {
+      const resolved = await resolvePendingProposals(catalog.proposals_through);
+      let linkedCreate = false;
+      let notice: 'not-applied' | 'unknown' | null = null;
+      for (const item of resolved) {
+        const byId = catalog.entries.find((entry) => entry.id === item.entryId);
+        const resolution = proposalResolution(item.seq, catalog.proposals_through, catalog.proposal_outcomes);
+        if (resolution === 'unknown') notice = 'unknown';
+        else if (resolution === 'not-applied' && notice === null) notice = 'not-applied';
+        if (item.op === 'create' && resolution === 'applied' && item.linkedOrigin && byId?.path === item.path) {
+          await this.mappings.set(item.linkedOrigin, item.entryId, item.path);
+          linkedCreate = true;
+        }
+      }
+      if (notice !== null) await setProposalNotice(notice);
+      if (linkedCreate) await this.refreshProvider(epoch);
+    }
     return result;
   }
 
   async catalog(epoch: number): Promise<unknown> {
     const catalog = syncedCatalog() ?? (await this.restore(epoch));
     if (catalog === null) return { ok: false };
-    return { ok: true, entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })) };
+    return {
+      ok: true,
+      access: catalog.access,
+      proposalsThrough: catalog.proposals_through,
+      entries: catalog.entries.map(({ id, path, fields }) => ({ id, path, fields })),
+    };
   }
 
   async lock(epoch: number): Promise<unknown> {
@@ -201,6 +304,16 @@ export class TrustedPages {
   async originMappings(): Promise<unknown> {
     if (syncedCatalog() === null) return { ok: false };
     return { ok: true, mappings: await this.mappings.list() };
+  }
+
+  /** Saves a site's local link on the encrypted pending-create record until the master publishes it. */
+  async linkPendingCreate(message: Message): Promise<unknown> {
+    if (!isUuid(message.entryId) || typeof message.origin !== 'string') return { ok: false };
+    try {
+      return { ok: await linkPendingProposalOrigin(message.entryId, message.origin) };
+    } catch {
+      return { ok: false };
+    }
   }
 
   async changeMapping(change: 'set' | 'remove', message: Message, epoch: number): Promise<unknown> {
@@ -248,6 +361,19 @@ export function trustedPageHandler(
     'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => pages.replaceToken(message, epoch) },
     'passmesh:sync': { keys: [], handle: (_message, epoch) => pages.sync(epoch) },
     'passmesh:catalog': { keys: [], handle: (_message, epoch) => pages.catalog(epoch) },
+    'passmesh:proposal-state': {
+      keys: [],
+      handle: async () => {
+        const pending = await pendingProposals();
+        const notice = await takeProposalNotice();
+        return {
+          ok: true,
+          pending,
+          notApplied: notice === 'not-applied',
+          outcomeUnknown: notice === 'unknown',
+        };
+      },
+    },
     'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
     'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
     'passmesh:unlock': { keys: ['passphrase'], handle: (message) => unlock(message) },
@@ -256,7 +382,15 @@ export function trustedPageHandler(
       keys: ['entryId', 'fieldName', 'passphrase'],
       handle: (message) => readField(message),
     },
+    'passmesh:read-entry-for-edit': {
+      keys: ['entryId', 'passphrase'],
+      handle: (message) => readEntryForEditor(message),
+    },
     'passmesh:origin-mappings': { keys: [], handle: () => pages.originMappings() },
+    'passmesh:link-pending-create': {
+      keys: ['origin', 'entryId'],
+      handle: (message) => pages.linkPendingCreate(message),
+    },
     'passmesh:set-origin-mapping': {
       keys: ['origin', 'entryId'],
       handle: (message, epoch) => pages.changeMapping('set', message, epoch),
@@ -269,6 +403,21 @@ export function trustedPageHandler(
     'passmesh:fetch-site-icon': {
       keys: ['origin', 'entryId'],
       handle: (message, epoch) => pages.fetchSiteIcon(message, epoch),
+    },
+    'passmesh:propose-create': {
+      keys: ['path', 'fields'],
+      optionalKeys: ['passphrase'],
+      handle: (message) => propose(message, 'create'),
+    },
+    'passmesh:propose-update': {
+      keys: ['entryId', 'fields'],
+      optionalKeys: ['passphrase'],
+      handle: (message) => propose(message, 'update'),
+    },
+    'passmesh:propose-delete': {
+      keys: ['entryId'],
+      optionalKeys: ['passphrase'],
+      handle: (message) => propose(message, 'delete'),
     },
   };
   return async (message, sender) => {

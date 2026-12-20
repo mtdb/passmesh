@@ -169,6 +169,61 @@ func (r *Repo) Push(commit string) error {
 	return err
 }
 
+// FetchInboxes fetches inbox branches into a separate private ref namespace.
+func (r *Repo) FetchInboxes() error {
+	_, _, err := r.runRemote("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", remote,
+		"+refs/heads/inbox/*:refs/passmesh/inbox/*")
+	return err
+}
+
+// InboxTips lists fetched inbox tips as device ID to commit hash.
+func (r *Repo) InboxTips() (map[string]string, error) {
+	out, err := r.run(nil, "for-each-ref", "--format=%(refname) %(objectname)", "refs/passmesh/inbox")
+	if err != nil {
+		return nil, err
+	}
+	tips := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		id := strings.TrimPrefix(fields[0], "refs/passmesh/inbox/")
+		if id != fields[0] {
+			tips[id] = fields[1]
+		}
+	}
+	return tips, nil
+}
+
+// DeleteInbox deletes a processed branch only if it still has the processed tip.
+func (r *Repo) DeleteInbox(deviceID, tip string) error {
+	if !validInboxID(deviceID) || len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
+		return errors.New("invalid inbox reference")
+	}
+	_, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+deviceID+":"+tip,
+		remote, ":refs/heads/inbox/"+deviceID)
+	return err
+}
+
+func validInboxID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, c := range id {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 // SetBranch makes commit the tip of the local main branch.
 func (r *Repo) SetBranch(commit string) error {
 	_, err := r.run(nil, "update-ref", branch, commit)
@@ -189,6 +244,15 @@ func (r *Repo) IsAncestor(old, commit string) (bool, error) {
 func (r *Repo) History(commit string) ([]string, error) {
 	out, err := r.run(nil, "rev-list", commit)
 	return strings.Fields(string(out)), err
+}
+
+// PathEverExisted reports whether path appears in any commit reachable from commit.
+func (r *Repo) PathEverExisted(commit, path string) (bool, error) {
+	if strings.ContainsAny(path, "\x00\n") {
+		return false, errors.New("invalid repository path")
+	}
+	out, err := r.run(nil, "log", "--format=%H", commit, "--", path)
+	return len(bytes.TrimSpace(out)) > 0, err
 }
 
 // List returns every file in commit. Anything but a regular file is an error.

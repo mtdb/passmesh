@@ -17,7 +17,9 @@ internal fun folderAncestors(folder: String): List<String> {
 
 /** An immutable snapshot of names from one accepted catalog, never field values. */
 class CatalogIndex(entries: List<CatalogEntry>) {
-    private val entries = entries.map { CatalogEntry(it.path, it.fields.toList()) }
+    private val entries = entries.map {
+        CatalogEntry(it.path, it.fields.toList(), it.id, it.sha256)
+    }
     private val entriesByPath = this.entries.associateBy { it.path }
     val allEntries: List<CatalogEntry>
         get() = entries

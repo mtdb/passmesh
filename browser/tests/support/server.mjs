@@ -77,8 +77,12 @@ export async function startServer() {
       (port) =>
         new Promise((resolve, reject) => {
           const server = createServer({ key, cert }, (request, response) => {
-            if (request.headers.host?.startsWith('api.localhost:')) apiResponder(request, response);
-            else void serve(request, response);
+            if (request.headers.host?.startsWith('api.localhost:')) {
+              void Promise.resolve(apiResponder(request, response)).catch(() => {
+                if (!response.headersSent) response.writeHead(500);
+                response.end('synthetic API fixture failed');
+              });
+            } else void serve(request, response);
           });
           server.once('error', reject);
           server.listen(port, '127.0.0.1', () => resolve(server));

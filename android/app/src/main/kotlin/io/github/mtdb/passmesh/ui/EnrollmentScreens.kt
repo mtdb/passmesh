@@ -37,12 +37,13 @@ internal fun enrollmentCommand(request: String): String = "passmesh device add $
 
 /** The device name, access group and SK passphrase of a new enrollment. */
 @Composable
-internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, ByteArray) -> Unit) {
+internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, String, ByteArray) -> Unit) {
     val defaultName = Build.MODEL.orEmpty().ifBlank { stringResource(R.string.default_device_name) }
     var name by remember { mutableStateOf(defaultName) }
     var group by remember { mutableStateOf("device-${UUID.randomUUID().toString().take(8)}") }
     var passphrase by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    var access by remember { mutableStateOf("read") }
     Text(stringResource(R.string.join_intro))
     OutlinedTextField(
         name,
@@ -50,6 +51,16 @@ internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, ByteArray)
         label = { Text(stringResource(R.string.device_name)) },
         modifier = Modifier.fillMaxWidth(),
     )
+    Text(stringResource(R.string.device_access))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { access = "read" }, enabled = access != "read") {
+            Text(stringResource(R.string.read_only))
+        }
+        TextButton(onClick = { access = "write" }, enabled = access != "write") {
+            Text(stringResource(R.string.read_write))
+        }
+    }
+    if (access == "write") Text(stringResource(R.string.write_access_consequence))
     OutlinedTextField(
         group,
         { group = it },
@@ -64,7 +75,7 @@ internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, ByteArray)
             val bytes = passphrase.toByteArray()
             passphrase = ""
             confirmation = ""
-            onEnroll(name.ifBlank { defaultName }, group, bytes)
+            onEnroll(name.ifBlank { defaultName }, group, access, bytes)
         },
         enabled =
             !busy && group.isNotBlank() && passphrase.isNotEmpty() && passphrase == confirmation,

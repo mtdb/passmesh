@@ -149,6 +149,7 @@ test('two concurrent enrollments create one device', async ({ context, extension
       token: 'synthetic-token',
       deviceName: 'synthetic device',
       group: '',
+      access: 'read',
       passphrase: 'synthetic-passphrase',
       confirmPassphrase: 'synthetic-passphrase',
     };

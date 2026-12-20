@@ -9,8 +9,8 @@ This document defines what every client shares: the security model, keys, file f
 | Document | Status |
 | --- | --- |
 | [Linux CLI](linux-cli.md) | First release; master and reader |
-| [Android app](android.md) | First release; reader |
-| [Browser extension](browser-extension.md) | First release; Chromium reader over the GitHub API |
+| [Android app](android.md) | Writer and reader |
+| [Browser extension](browser-extension.md) | Writer and reader over the GitHub API |
 
 The clients share one version and are released together; see [Releases](release.md).
 
@@ -18,17 +18,15 @@ MUST marks a requirement. Everything here is decided.
 
 ## 1. Model
 
-- **Master device.** The device that initializes the vault. It is the only writer: it creates entries, manages groups and devices, and signs everything. Its newly generated SK is the vault's master key.
-- **Reader devices.** Every other client. Readers never write to the vault.
+- **Master device.** The device that initializes the vault. It is the only writer to `main`: it creates entries, manages groups and devices, and signs vault files. Its newly generated SK is the vault's master key.
+- **Reader devices.** Read-access clients never write. Writer devices can submit signed proposals to their own inbox branch; only the master applies proposals to `main`.
 - **Entry.** One secret item with one or more fields, stored as one encrypted file. It is the smallest unit of sharing.
 - **Group.** A label that connects devices to entries. A device can read an entry if they have at least one group in common. An entry with no group is readable only by the master.
 - **Catalog.** One encrypted file per device that lists the names of the entries it can read. It contains no secret values.
 
 ### Not in scope
 
-Multiple writers, nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, and hardware keys.
-
-Other clients may be allowed to write in a future design. This release has exactly one writer; adding writers requires a separate security and publishing design.
+Nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, and hardware keys.
 
 ## 2. Keys
 
@@ -36,7 +34,7 @@ Other clients may be allowed to write in a future design. This release has exact
 | --- | --- | --- | --- |
 | CK, catalog key | Every device | Decrypt its own catalog: entry and field names | Automatic, with the user's system session |
 | SK, secret key | Every device | Decrypt the entries shared with it | Passphrase, or an optional device-protected unlock where specified by the client, for a short time |
-| Repository credential | Every device | Reach the Git repository. Read-only for readers, read/write for the master | Automatic |
+| Repository credential | Every device | Reach the Git repository. Read-only for readers; read/write for writers and master | Automatic |
 
 **The master's SK is also the signing key.** It is one OpenPGP key with a signing primary key and an encryption subkey. Its fingerprint is the identity of the vault, and every reader pins it. There is no separate admin key or recovery key.
 
@@ -64,6 +62,8 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | A device's CK | The names in that device's current and past catalogs. On the master, also group names, device names and the groups of each entry, if its local files are taken too. |
 | A device's SK | Every entry version ever encrypted to that device. |
 | The master SK | Everything. |
+| A writer's SK and passphrase | Propose creating entries in that device's groups, or editing and deleting entries it can read. The master must apply the proposal. |
+| A writer's Git credential | Repository write access, including pushing to `main` or deleting branches. The master detects unexpected changes to `main`. |
 
 ### Limits that always apply
 
@@ -105,6 +105,7 @@ vault.json                  public: format version and master public key
 policy.pgp                  readable by: master SK
 catalogs/<device-id>.pgp    readable by: that device's CK
 entries/<entry-id>.pgp      readable by: master SK + SK of each allowed device
+inbox/<device-id>           writer proposals only: proposals/<proposal-id>.pgp, readable by master SK
 ```
 
 The repository MUST contain nothing else, and the vault is on its `main` branch. IDs are random lowercase UUIDv4 and are never reused.
@@ -144,6 +145,15 @@ As in the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, a
 
 `testdata/otp/vectors.json` contains values and codes that every client must pass.
 
+### Proposal
+
+Writer devices sign proposals with their SK and encrypt them to the master. A
+proposal has a random `id`, its `device_id`, a strictly increasing per-device
+`seq`, an `op` (`create`, `update` or `delete`), and an `entry`. Create carries
+complete content and no `base_sha256`; update carries complete replacement
+content and delete carries only entry ID and path. Update and delete carry the
+SHA-256 of the encrypted entry file from the writer's accepted catalog.
+
 ### Catalog
 
 ```json
@@ -153,6 +163,9 @@ As in the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, a
   "device_id": "<device-id>",
   "generation": 42,
   "issued_at": "2026-12-13T08:00:00Z",
+  "access": "write",
+  "proposals_through": 3,
+  "proposal_outcomes": [{"seq": 1, "status": "applied"}, {"seq": 2, "status": "conflict"}, {"seq": 3, "status": "rejected"}],
   "entries": [
     {
       "id": "<entry-id>",
@@ -180,7 +193,10 @@ As in the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, a
       "status": "active",
       "ck": "<armored public key>",
       "sk": "<armored public key>",
-      "groups": ["<group-id>"]
+      "groups": ["<group-id>"],
+      "access": "write",
+      "proposals_through": 3,
+      "proposal_outcomes": [{"seq": 1, "status": "applied"}, {"seq": 2, "status": "conflict"}, {"seq": 3, "status": "rejected"}]
     }
   ],
   "entries": [
@@ -195,7 +211,7 @@ As in the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, a
 }
 ```
 
-The policy is the source of truth for access. Device status is `active` or `revoked`. The master is one of the devices; it reads every entry and needs no groups. A revoked device has no groups.
+The policy is the source of truth for access. Device status is `active` or `revoked`. Device `access` is `read` or `write`; missing means `read`. `proposals_through` is the highest proposal sequence processed or rejected. A device stores the last 100 outcomes in strictly increasing sequence order; each status is `applied`, `conflict` or `rejected`. Older outcomes may be evicted. A writer resolves a pending item only from its exact sequence outcome; if the sequence is processed but no outcome remains, the result is unknown and the client MUST NOT infer success from entry hashes. The master is one of the devices; it reads every entry and needs no groups. A revoked device has no groups.
 
 ### Request
 
@@ -210,11 +226,12 @@ A new device gives this file to the master (section 8). It never enters the repo
   "group": "device-a1b2c3d4",
   "ck": "<armored public key>",
   "sk": "<armored public key>",
-  "ssh_key": "ssh-ed25519 <key>"
+  "ssh_key": "ssh-ed25519 <key>",
+  "access": "write"
 }
 ```
 
-`ssh_key` is optional: the device's SSH public key, which the master shows so that the user can register it as a read-only deploy key. It has no comment, because comments often name the user or host.
+`ssh_key` is optional: the device's SSH public key, which the master shows so that the user can register it as a deploy key. Writer credentials need write access to the repository; Git hosting cannot limit them to one branch. It has no comment, because comments often name the user or host. `access: write` asks for write access; the master decides.
 
 `group` is optional for older clients. A new Android client includes the access group selected by the user. The master creates it if it does not exist. Reusing an existing group requires explicit confirmation because the device gains access to every entry shared with that group. The request only suggests the group; the master remains the authority that creates it and assigns the device.
 
@@ -246,7 +263,9 @@ The saved generation MUST be kept outside the Git cache, so that clearing the ca
 
 ## 7. Publishing
 
-Only the master publishes. One user action produces one commit:
+Only the master publishes to `main`. Writer devices push only proposals to their own `inbox/<device-id>` branch. The master verifies and applies proposals as one publish action. Inbox branches contain only `proposals/*.pgp`, and after processing the master compare-and-delete pushes at the exact processed tip as the sole deletion exception to never force-push.
+
+One master publish action produces one commit:
 
 1. Lock the local vault, fetch, and verify the current policy. Stop if the remote is not the commit the master last accepted or published.
 2. Apply the change and work out the recipients of each affected entry: the master plus every active device with a group in common.

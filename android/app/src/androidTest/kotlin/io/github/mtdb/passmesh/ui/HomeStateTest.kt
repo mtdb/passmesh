@@ -32,7 +32,12 @@ class HomeStateTest {
         val home = HomeState(context, root, "passmesh.test.home.$id")
         try {
             instrumentation.runOnMainSync {
-                home.enroll("Synthetic phone", "synthetic", "synthetic passphrase".toByteArray())
+                home.enroll(
+                    "Synthetic phone",
+                    "synthetic",
+                    "read",
+                    "synthetic passphrase".toByteArray(),
+                )
             }
             awaitIdle(home)
             assertNull(home.message)
@@ -102,7 +107,12 @@ class HomeStateTest {
             ) as MainActivity
         try {
             instrumentation.runOnMainSync {
-                home.enroll("Synthetic phone", "synthetic", "synthetic passphrase".toByteArray())
+                home.enroll(
+                    "Synthetic phone",
+                    "synthetic",
+                    "read",
+                    "synthetic passphrase".toByteArray(),
+                )
             }
             awaitIdle(home)
             assertNull(home.message)

@@ -1,11 +1,11 @@
 // Everyday popup view for an approved device: "This site" and "All entries"
 // tabs over the verified catalog in worker memory, plus a manual sync.
 
-import { type CatalogEntryView, loadCatalog, syncCatalog } from '../api.js';
+import { type CatalogView, loadCatalog, sendOk, syncCatalog } from '../api.js';
 import { createButton, element, httpsOrigin, paragraph, statusLine } from '../dom.js';
 import { icon, setIcon } from '../icons.js';
 import { announceSessionChange } from '../unlock.js';
-import { clearRevealedValues, renderEntriesTab } from './entries.js';
+import { clearRevealedValues, renderEntriesTab, renderSiteEntryEditor } from './entries.js';
 import { renderSiteTab } from './site.js';
 
 type Tab = 'site' | 'entries';
@@ -14,7 +14,7 @@ type Home = {
   panel: HTMLElement;
   tabs: Record<Tab, HTMLButtonElement>;
   status: HTMLParagraphElement;
-  catalog: CatalogEntryView[] | null;
+  catalog: CatalogView | null;
   origin: string | null;
   faviconPage: string | null;
   active: Tab;
@@ -63,7 +63,14 @@ async function activeSite(): Promise<{ origin: string | null; faviconPage: strin
 async function showTab(home: Home, tab: Tab): Promise<void> {
   home.active = tab;
   for (const name of ['site', 'entries'] as const) home.tabs[name].setAttribute('aria-selected', String(name === tab));
-  if (tab === 'site') await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage);
+  if (tab === 'site')
+    await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage, '', () => {
+      if (home.catalog)
+        renderSiteEntryEditor(home.panel, home.catalog, async (entryId) => {
+          if (!home.origin) return false;
+          return sendOk({ type: 'passmesh:link-pending-create', origin: home.origin, entryId });
+        });
+    });
   else renderEntriesTab(home.panel, home.catalog);
 }
 

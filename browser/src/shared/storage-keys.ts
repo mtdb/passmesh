@@ -9,6 +9,9 @@ export const LOCAL_KEYS = {
   sessionTimeout: 'passmesh.secret.timeout.v1',
   originMappings: 'passmesh.origin-mappings.v1',
   entryIcons: 'passmesh.entry-icons.v1',
+  proposalSequence: 'passmesh.proposal-sequence.v1',
+  pendingProposals: 'passmesh.pending-proposals.v1',
+  proposalNotice: 'passmesh.proposal-notice.v1',
 } as const;
 
 /** chrome.storage.session: memory only, cleared when the browser or extension restarts. */

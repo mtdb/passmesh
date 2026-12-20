@@ -11,6 +11,13 @@ import (
 // exampleParsers decode and check the content of each kind of file.
 var exampleParsers = map[string]func([]byte) error{
 	"catalog": func(data []byte) error { return parseCatalog(string(data)) },
+	"proposal": func(data []byte) error {
+		var p Proposal
+		if err := Decode(data, MaxEntrySize+CipherOverhead, &p); err != nil {
+			return err
+		}
+		return p.Check()
+	},
 	"entry": func(data []byte) error {
 		var e Entry
 		return errors.Join(Decode(data, MaxEntrySize, &e), e.Check())

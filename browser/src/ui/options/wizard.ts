@@ -21,7 +21,9 @@ type Wizard = {
   error: HTMLParagraphElement;
   back: HTMLButtonElement;
   next: HTMLButtonElement;
-  inputs: Record<'repository' | 'token' | 'device' | 'group' | 'passphrase' | 'confirm', HTMLInputElement>;
+  inputs: Record<'repository' | 'token' | 'device' | 'group' | 'passphrase' | 'confirm', HTMLInputElement> & {
+    access: HTMLSelectElement;
+  };
   step: number;
   onEnrolled: (notice: string) => void;
 };
@@ -62,9 +64,14 @@ export async function renderWizard(app: HTMLElement, onEnrolled: (notice: string
 function connectionInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'repository' | 'token'> {
   const repository = labeledInput(panel, 'GitHub repository (owner/repo or URL)', 'text');
   repository.placeholder = 'owner / repository';
-  const token = labeledInput(panel, 'Fine-grained GitHub token (Contents: read only)', 'password');
+  const token = labeledInput(panel, 'Fine-grained GitHub token', 'password');
   token.placeholder = 'GitHub token';
-  panel.append(paragraph('Use a token limited to this repository with read-only Contents access.', 'hint'));
+  panel.append(
+    paragraph(
+      'Use a token limited to this repository. Read only needs Contents: read. Read and write needs Contents: read and write; GitHub cannot limit the token to one branch.',
+      'hint',
+    ),
+  );
   const link = element('a', undefined, 'Create a fine-grained token ↗');
   link.href = 'https://github.com/settings/personal-access-tokens/new';
   link.target = '_blank';
@@ -73,12 +80,33 @@ function connectionInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'reposi
   return { repository, token };
 }
 
-function deviceInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'device' | 'group'> {
+function deviceInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'device' | 'group' | 'access'> {
   const device = labeledInput(panel, 'Device name', 'text');
   device.placeholder = 'e.g. Work laptop';
   const group = labeledInput(panel, 'Requested group (optional)', 'text');
   group.placeholder = 'e.g. personal';
-  return { device, group };
+  const accessLabel = element('label', 'field');
+  accessLabel.append(element('span', 'field-label', 'Access'));
+  const access = document.createElement('select');
+  access.className = 'text-input';
+  for (const [value, label] of [
+    ['read', 'Read only'],
+    ['write', 'Read and write'],
+  ] as const) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    access.append(option);
+  }
+  accessLabel.append(access);
+  panel.append(
+    accessLabel,
+    paragraph(
+      'Read and write lets this browser propose changes to entries it can read. The master must approve each change.',
+      'hint',
+    ),
+  );
+  return { device, group, access };
 }
 
 function passphraseInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'passphrase' | 'confirm'> {
@@ -160,6 +188,7 @@ async function submit(wizard: Wizard): Promise<void> {
     token: inputs.token.value,
     deviceName: inputs.device.value,
     group: inputs.group.value,
+    access: inputs.access.value === 'write' ? 'write' : 'read',
     passphrase: inputs.passphrase.value,
     confirmPassphrase: inputs.confirm.value,
   }).catch(() => null);

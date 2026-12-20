@@ -20,7 +20,7 @@ async function fillConnectionDraft(options) {
     'href',
     'https://github.com/settings/personal-access-tokens/new',
   );
-  await options.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
+  await options.getByLabel('Fine-grained GitHub token').fill(TOKEN);
   await expect
     .poll(() => options.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
     .toEqual({ 'passmesh.enrollment.repositoryDraft': REPOSITORY });
@@ -29,12 +29,12 @@ async function fillConnectionDraft(options) {
 async function reopenWithDraft(context, extensionId) {
   const options = await openOptions(context, extensionId);
   await expect(options.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
-  await expect(options.getByLabel('Fine-grained GitHub token (Contents: read only)')).toHaveValue('');
+  await expect(options.getByLabel('Fine-grained GitHub token')).toHaveValue('');
   return options;
 }
 
 async function submitEnrollmentForm(options) {
-  await options.getByLabel('Fine-grained GitHub token (Contents: read only)').fill(TOKEN);
+  await options.getByLabel('Fine-grained GitHub token').fill(TOKEN);
   await options.getByRole('button', { name: 'Continue' }).click();
   await expect(options.getByText('Name this browser')).toBeVisible();
   await options.getByRole('button', { name: 'Back' }).click();
@@ -177,6 +177,8 @@ async function installRuntimeMock(popup) {
         state.catalogMessages.push(message);
         return {
           ok: true,
+          access: 'read',
+          proposalsThrough: 0,
           entries: [
             { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', path: state.catalogPath, fields: ['username', 'password'] },
           ],

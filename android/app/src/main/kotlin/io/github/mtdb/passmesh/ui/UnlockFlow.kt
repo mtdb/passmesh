@@ -96,6 +96,7 @@ internal class UnlockFlow {
     fun clear(): UnlockRequest? {
         val request = current
         current = null
+        request?.action?.forget()
         return request
     }
 }

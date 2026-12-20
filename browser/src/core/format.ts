@@ -64,6 +64,7 @@ function header(v: Obj, kind: string): void {
 
 export type VaultInfo = { schema: 1; master_public_key: string };
 export type CatalogEntry = { id: string; path: string; sha256: string; fields: string[] };
+export type ProposalOutcome = { seq: number; status: 'applied' | 'conflict' | 'rejected' };
 export type Catalog = {
   schema: 1;
   kind: 'catalog';
@@ -71,8 +72,62 @@ export type Catalog = {
   generation: number;
   issued_at: string;
   entries: CatalogEntry[];
+  access: 'read' | 'write';
+  proposals_through: number;
+  proposal_outcomes: ProposalOutcome[];
 };
 export type Entry = { schema: 1; kind: 'entry'; id: string; path: string; fields: { name: string; value: string }[] };
+export type Proposal = {
+  schema: 1;
+  kind: 'proposal';
+  id: string;
+  device_id: string;
+  seq: number;
+  op: 'create' | 'update' | 'delete';
+  entry: { id: string; path: string; fields?: { name: string; value: string }[] };
+  base_sha256?: string;
+};
+
+export function parseProposal(data: Uint8Array): Proposal {
+  const v = parseStrictJson(data, MAX_ENTRY_BYTES);
+  if (!object(v)) return fail();
+  const o = v as Obj;
+  header(o, 'proposal');
+  if (!isUuid(o.id) || !isUuid(o.device_id) || !Number.isSafeInteger(o.seq) || (o.seq as number) < 1) fail();
+  if (!object(o.entry)) fail();
+  const entry = o.entry as Obj;
+  if (!isUuid(entry.id) || !validPath(entry.path)) fail();
+  const op = o.op;
+  if (op === 'create' || op === 'update') {
+    if (op === 'create' ? o.base_sha256 !== undefined : typeof o.base_sha256 !== 'string' || !HASH.test(o.base_sha256))
+      fail();
+    if (!Array.isArray(entry.fields) || entry.fields.length < 1 || entry.fields.length > 256) fail();
+    const fields = (entry.fields as unknown[]).map(parseEntryField);
+    if (!uniqueFieldObjects(fields)) fail();
+    return {
+      schema: 1,
+      kind: 'proposal',
+      id: o.id as string,
+      device_id: o.device_id as string,
+      seq: o.seq as number,
+      op,
+      entry: { id: entry.id as string, path: entry.path as string, fields },
+      ...(op === 'update' ? { base_sha256: o.base_sha256 as string } : {}),
+    };
+  }
+  if (op !== 'delete' || typeof o.base_sha256 !== 'string' || !HASH.test(o.base_sha256) || entry.fields !== undefined)
+    fail();
+  return {
+    schema: 1,
+    kind: 'proposal',
+    id: o.id as string,
+    device_id: o.device_id as string,
+    seq: o.seq as number,
+    op: 'delete',
+    entry: { id: entry.id as string, path: entry.path as string },
+    base_sha256: o.base_sha256 as string,
+  };
+}
 
 export function parseVault(data: Uint8Array): VaultInfo {
   const v = parseStrictJson(data, MAX_VAULT_BYTES);
@@ -138,9 +193,16 @@ export function parseCatalog(data: Uint8Array, deviceId: string): Catalog {
   header(o, 'catalog');
   if (!validCatalogIdentity(o, deviceId)) fail();
   if (!validCatalogMeta(o)) fail();
+  if (o.access !== undefined && o.access !== 'read' && o.access !== 'write') fail();
+  if (
+    o.proposals_through !== undefined &&
+    (!Number.isSafeInteger(o.proposals_through) || (o.proposals_through as number) < 0)
+  )
+    fail();
   const ids = new Set<string>(),
     paths = new Set<string>();
   const entries = (o.entries as unknown[]).map((item) => parseCatalogEntry(item, ids, paths));
+  const proposalOutcomes = parseProposalOutcomes(o.proposal_outcomes, (o.proposals_through as number | undefined) ?? 0);
   return {
     schema: 1,
     kind: 'catalog',
@@ -148,7 +210,24 @@ export function parseCatalog(data: Uint8Array, deviceId: string): Catalog {
     generation: o.generation as number,
     issued_at: o.issued_at as string,
     entries,
+    access: o.access === 'write' ? 'write' : 'read',
+    proposals_through: (o.proposals_through as number | undefined) ?? 0,
+    proposal_outcomes: proposalOutcomes,
   };
+}
+
+function parseProposalOutcomes(value: unknown, through: number): ProposalOutcome[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 100) return fail();
+  const seen = new Set<number>();
+  return value.map((item) => {
+    if (!object(item)) return fail();
+    if (!Number.isSafeInteger(item.seq) || (item.seq as number) < 1 || (item.seq as number) > through) return fail();
+    if (item.status !== 'applied' && item.status !== 'conflict' && item.status !== 'rejected') return fail();
+    if (seen.has(item.seq as number)) return fail();
+    seen.add(item.seq as number);
+    return { seq: item.seq as number, status: item.status };
+  });
 }
 
 function matchesEntryIdentity(o: Obj, expected: CatalogEntry): boolean {

@@ -6,7 +6,14 @@ export { generateDeviceKeys } from './crypto.js';
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
-export type EnrollmentRequestInput = { deviceId: string; name: string; group?: string; ck: string; sk: string };
+export type EnrollmentRequestInput = {
+  deviceId: string;
+  name: string;
+  group?: string;
+  access?: 'write';
+  ck: string;
+  sk: string;
+};
 export type EnrollmentRequest = { bytes: Uint8Array; json: string; code: string };
 
 function invalidInput(): never {
@@ -26,6 +33,7 @@ function requestJson(input: EnrollmentRequestInput): string {
     device_id: input.deviceId,
     name: input.name,
     ...(input.group === undefined ? {} : { group: input.group }),
+    ...(input.access === undefined ? {} : { access: input.access }),
     ck: input.ck,
     sk: input.sk,
   };

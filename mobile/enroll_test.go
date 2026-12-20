@@ -34,6 +34,20 @@ func TestEnroll(t *testing.T) {
 	}
 }
 
+func TestEnrollAccessRequest(t *testing.T) {
+	for _, access := range []string{"read", "write"} {
+		enrollment := must(EnrollWithAccess(t.TempDir(), "Pixel", "mobiles", access, passphrase))(t)
+		data := must(format.FromText(format.RequestPrefix, enrollment.Request))(t)
+		request := must(format.ParseRequest(data))(t)
+		if request.Access != access {
+			t.Errorf("request access = %q, want %q", request.Access, access)
+		}
+	}
+	if _, err := EnrollWithAccess(t.TempDir(), "Pixel", "mobiles", "admin", passphrase); code(err) != CodeInvalid {
+		t.Fatalf("invalid access: %v", err)
+	}
+}
+
 // A pending enrollment survives a restart.
 func TestPendingEnrollment(t *testing.T) {
 	dir := t.TempDir()

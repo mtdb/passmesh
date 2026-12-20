@@ -280,6 +280,12 @@ func (a *app) reportSynced(client *vault.Client, ck *crypto.PrivateKey) error {
 		a.note("The vault has no remote, so there is nothing to fetch.")
 	}
 	a.note("Up to date at generation %d, with %d entries.", client.State.Accepted.PolicyGeneration, len(v.Catalog.Entries))
+	if client.Identity.Role == vault.RoleMaster {
+		client.SetNetwork(true, true)
+		if count, err := client.PendingProposalCount(); err == nil {
+			a.note("Pending proposals: %d.", count)
+		}
+	}
 	return nil
 }
 
@@ -313,13 +319,14 @@ type statusReport struct {
 	Location   string `json:"location"`
 	Generation int64  `json:"generation"`
 	// Local is true if the vault has no remote.
-	Local      bool       `json:"local"`
-	LastSync   *time.Time `json:"last_sync"`
-	Vault      string     `json:"vault"`
-	Names      string     `json:"names,omitempty"`
-	CatalogKey string     `json:"catalog_key"`
-	SecretKey  string     `json:"secret_key"`
-	CacheBytes int64      `json:"cache_bytes"`
+	Local            bool       `json:"local"`
+	LastSync         *time.Time `json:"last_sync"`
+	Vault            string     `json:"vault"`
+	Names            string     `json:"names,omitempty"`
+	CatalogKey       string     `json:"catalog_key"`
+	SecretKey        string     `json:"secret_key"`
+	CacheBytes       int64      `json:"cache_bytes"`
+	PendingProposals *int       `json:"pending_proposals,omitempty"`
 }
 
 func (a *app) status(c *call) error {
@@ -352,6 +359,12 @@ func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 		r.LastSync = &last
 	}
 	a.checkLocalFiles(client, &r)
+	if isMaster {
+		client.SetNetwork(true, true)
+		if count, err := client.PendingProposalCount(); err == nil {
+			r.PendingProposals = &count
+		}
+	}
 	if client.State.Pending != nil {
 		r.Vault += "; a publication is not confirmed, run \"passmesh sync\""
 	}
@@ -418,11 +431,19 @@ func (a *app) printStatus(r statusReport) {
 		{"Catalog key", r.CatalogKey},
 		{"Secret key", r.SecretKey},
 		{"Cache size", cacheSize},
+		{"Pending proposals", fmt.Sprint(valueOrDash(r.PendingProposals))},
 	} {
 		if row[1] != "" {
 			fmt.Fprintf(a.out, "%-12s %s\n", row[0]+":", row[1])
 		}
 	}
+}
+
+func valueOrDash(n *int) string {
+	if n == nil {
+		return ""
+	}
+	return fmt.Sprint(*n)
 }
 
 func dirSize(dir string) (int64, error) {

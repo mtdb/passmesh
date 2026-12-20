@@ -17,6 +17,10 @@ cd "$(dirname "$0")/.."
 bin=$(mktemp -d)
 trap 'rm -rf -- "$bin"' EXIT
 
+# gomobile compiles generated bindings from a temporary directory outside the
+# repository; Go's automatic VCS stamping fails there because no .git exists.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+
 # gomobile looks for gobind on PATH.
 go build -o "$bin/gobind" golang.org/x/mobile/cmd/gobind
 mkdir -p "$(dirname -- "$out")"

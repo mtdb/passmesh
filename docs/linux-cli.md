@@ -61,7 +61,9 @@ While SK is cached, other programs running as the same user could read it. On th
 | `share <path> --group <name>` | Share an entry, or all existing entries under a folder ending in `/` |
 | `unshare <path> --group <name>` | Remove a group from an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
-| `device add <request> --group <name>` | Approve a device. The request is a file or its text form. |
+| `device add <request> --group <name> --access read\|write` | Approve a device; access defaults to read. |
+| `device set-access <device> read\|write` | Change whether a device may submit proposals. |
+| `inbox`, `inbox apply [-f]` | Review pending proposals, then apply valid changes in one publish. |
 | `device code` | Show the join code for the Android app again |
 | `device set-groups <device> [name]...` | Replace a device's groups. Without names, it has none. |
 | `device revoke`, `device ls` | Revoke or list devices |

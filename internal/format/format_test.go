@@ -83,6 +83,29 @@ func TestCatalogValidation(t *testing.T) {
 	}
 }
 
+func TestProposalValidation(t *testing.T) {
+	base := Proposal{Schema: 1, Kind: "proposal", ID: idA, DeviceID: idB, Seq: 1, Op: "create", Entry: ProposalEntry{ID: idA, Path: "dev/test", Fields: []Field{{Name: "password", Value: "synthetic"}}}}
+	if err := base.Check(); err != nil {
+		t.Fatalf("valid create: %v", err)
+	}
+	for name, mutate := range map[string]func(*Proposal){
+		"unknown op":          func(p *Proposal) { p.Op = "rename" },
+		"create base":         func(p *Proposal) { p.BaseSHA256 = sum },
+		"bad seq":             func(p *Proposal) { p.Seq = 0 },
+		"unsafe path":         func(p *Proposal) { p.Entry.Path = "../x" },
+		"duplicate field":     func(p *Proposal) { p.Entry.Fields = append(p.Entry.Fields, p.Entry.Fields[0]) },
+		"update missing base": func(p *Proposal) { p.Op = "update" },
+		"delete fields":       func(p *Proposal) { p.Op = "delete"; p.BaseSHA256 = sum },
+	} {
+		p := base
+		p.Entry.Fields = slices.Clone(base.Entry.Fields)
+		mutate(&p)
+		if err := p.Check(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
 func TestCheckPath(t *testing.T) {
 	for _, path := range []string{"a", "a/b c", "caf\u00e9", "...", "a:b", "-x", strings.Repeat("x", maxPathBytes)} {
 		if err := CheckPath(path); err != nil {

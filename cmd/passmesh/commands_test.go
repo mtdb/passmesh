@@ -208,7 +208,9 @@ func TestLockedSecretService(t *testing.T) {
 	if m.secrets.prompted {
 		t.Error("--no-prompt asked the Secret Service to unlock")
 	}
-	contains(t, "status", m.ok("status"), "Catalog key: catalog key: locked")
+	status := m.ok("status")
+	contains(t, "status", status, "Catalog key: catalog key: locked")
+	contains(t, "status pending count", status, "Pending proposals: 0")
 	if m.secrets.prompted {
 		t.Error("status asked the Secret Service to unlock")
 	}

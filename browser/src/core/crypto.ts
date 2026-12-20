@@ -1,6 +1,6 @@
 import * as openpgp from 'openpgp';
 import { isUuid } from '../shared/guards.js';
-import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES } from './format.js';
+import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES, type Proposal, parseProposal } from './format.js';
 
 export type DecryptFailure = 'message-format' | 'decryption' | 'signature';
 
@@ -93,6 +93,35 @@ export async function decryptVerified(
   );
   await requireMasterSignature(signatures, master);
   return boundedCopy(data, limit);
+}
+
+/** Sign a proposal with this device's SK and encrypt it only to the pinned master. */
+export async function encryptProposal(
+  proposal: Proposal,
+  writer: openpgp.PrivateKey,
+  master: openpgp.PublicKey,
+): Promise<Uint8Array> {
+  const plain = new TextEncoder().encode(JSON.stringify(proposal));
+  parseProposal(plain);
+  if (plain.byteLength > MAX_CATALOG_BYTES) throw new Error('proposal too large');
+  try {
+    const message = await openpgp.createMessage({ binary: plain });
+    const encrypted = await openpgp.encrypt({
+      message,
+      encryptionKeys: master,
+      signingKeys: writer,
+      format: 'binary',
+      config: {
+        preferredSymmetricAlgorithm: openpgp.enums.symmetric.aes256,
+        preferredCompressionAlgorithm: openpgp.enums.compression.uncompressed,
+      },
+    });
+    const bytes = encrypted instanceof Uint8Array ? encrypted : new Uint8Array(encrypted);
+    if (bytes.byteLength > MAX_CATALOG_BYTES + CIPHER_OVERHEAD) throw new Error('proposal too large');
+    return bytes;
+  } catch {
+    throw new Error('proposal encryption failed');
+  }
 }
 
 async function requireMasterSignature(

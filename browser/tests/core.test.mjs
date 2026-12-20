@@ -118,8 +118,8 @@ test('catalog and entry validate Core bindings and rollback tuple', async () => 
   core.checkRollback(null, { generation: 1, catalogHash: hash });
 });
 
-test('shared Core format fixtures parse valid catalog and entry files and reject invalid ones', async () => {
-  const { parseCatalog, parseEntry } = await load('../src/core/format.ts');
+test('shared Core format fixtures parse catalog, entry and proposal files and reject invalid ones', async () => {
+  const { parseCatalog, parseEntry, parseProposal } = await load('../src/core/format.ts');
   const valid = new URL('../../testdata/format/valid/', import.meta.url);
   const invalid = new URL('../../testdata/format/invalid/', import.meta.url);
   const deviceId = 'ee7be2cf-675b-4430-a0b6-5ca5f85e6ac7';
@@ -129,6 +129,44 @@ test('shared Core format fixtures parse valid catalog and entry files and reject
     assert.deepEqual(catalog.entries[0].fields, ['password', 'username'], name);
   }
   const catalog = parseCatalog(new Uint8Array(await readFile(new URL('catalog.json', valid))), deviceId);
+  assert.equal(catalog.access, 'read');
+  assert.equal(catalog.proposals_through, 0);
+  assert.deepEqual(catalog.proposal_outcomes, []);
+  const writerCatalogJson = JSON.parse(await readFile(new URL('catalog.json', valid), 'utf8'));
+  writerCatalogJson.access = 'write';
+  writerCatalogJson.proposals_through = 7;
+  writerCatalogJson.proposal_outcomes = [
+    { seq: 6, status: 'conflict' },
+    { seq: 7, status: 'applied' },
+  ];
+  const writerCatalog = parseCatalog(new TextEncoder().encode(JSON.stringify(writerCatalogJson)), deviceId);
+  assert.equal(writerCatalog.access, 'write');
+  assert.equal(writerCatalog.proposals_through, 7);
+  assert.deepEqual(writerCatalog.proposal_outcomes, [
+    { seq: 6, status: 'conflict' },
+    { seq: 7, status: 'applied' },
+  ]);
+  for (const [through, outcomes] of [
+    [7, [{ seq: 8, status: 'applied' }]],
+    [
+      7,
+      [
+        { seq: 7, status: 'conflict' },
+        { seq: 7, status: 'rejected' },
+      ],
+    ],
+    [7, [{ seq: 7, status: 'unknown' }]],
+    [101, Array.from({ length: 101 }, (_, index) => ({ seq: index + 1, status: 'applied' }))],
+  ]) {
+    await assert.rejects(async () =>
+      parseCatalog(
+        new TextEncoder().encode(
+          JSON.stringify({ ...writerCatalogJson, proposals_through: through, proposal_outcomes: outcomes }),
+        ),
+        deviceId,
+      ),
+    );
+  }
   const entry = parseEntry(new Uint8Array(await readFile(new URL('entry.json', valid))), catalog.entries[0]);
   assert.deepEqual(entry.fields, [
     { name: 'password', value: 'example' },
@@ -147,6 +185,160 @@ test('shared Core format fixtures parse valid catalog and entry files and reject
       async () => parseEntry(new Uint8Array(await readFile(new URL(name, invalid))), catalog.entries[0]),
       `entry fixture should reject: ${name}`,
     );
+  }
+  for (const name of ['proposal-create.json', 'proposal-update.json', 'proposal-delete.json']) {
+    const proposal = parseProposal(new Uint8Array(await readFile(new URL(name, valid))));
+    assert.equal(proposal.kind, 'proposal', name);
+  }
+  for (const name of invalidNames.filter((item) => item.startsWith('proposal-'))) {
+    await assert.rejects(
+      async () => parseProposal(new Uint8Array(await readFile(new URL(name, invalid)))),
+      `proposal fixture should reject: ${name}`,
+    );
+  }
+});
+
+test('proposal messages accept an omitted passphrase but reject extra keys', async () => {
+  const { hasRouteKeys } = await load('../src/background/route-keys.ts');
+  const required = ['path', 'fields'];
+  assert.equal(
+    hasRouteKeys({ type: 'passmesh:propose-create', path: 'test/item', fields: [] }, required, ['passphrase']),
+    true,
+  );
+  assert.equal(
+    hasRouteKeys({ type: 'passmesh:propose-create', path: 'test/item', fields: [], passphrase: null }, required, [
+      'passphrase',
+    ]),
+    true,
+  );
+  assert.equal(
+    hasRouteKeys({ type: 'passmesh:propose-create', path: 'test/item', fields: [], token: 'bad' }, required, [
+      'passphrase',
+    ]),
+    false,
+  );
+});
+
+test('proposal messages are ignored from web senders and fail closed without verified write access', async () => {
+  const savedChrome = globalThis.chrome;
+  globalThis.chrome = {
+    runtime: { id: 'synthetic-extension', getURL: (path) => `chrome-extension://synthetic-extension${path}` },
+    storage: {
+      local: { get: async () => ({}), setAccessLevel: async () => {} },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
+  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.trusted-route-test-'));
+  try {
+    const bundle = join(dir, 'trusted-pages.mjs');
+    await build({
+      entryPoints: [new URL('../src/background/trusted-pages.ts', import.meta.url).pathname],
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['openpgp'],
+      outfile: bundle,
+    });
+    const { trustedPageHandler } = await import(`${pathToFileURL(bundle).href}?test=${Date.now()}`);
+    const handler = trustedPageHandler({});
+    const proposal = {
+      type: 'passmesh:propose-create',
+      path: 'synthetic/item',
+      fields: [{ name: 'password', value: 'synthetic' }],
+    };
+    assert.equal(await handler(proposal, { id: 'other-extension', url: 'https://example.test/' }), undefined);
+    assert.deepEqual(
+      await handler(proposal, {
+        id: 'synthetic-extension',
+        url: 'chrome-extension://synthetic-extension/popup.html',
+      }),
+      { ok: false },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    if (savedChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = savedChrome;
+  }
+});
+
+test('pending proposal metadata is encrypted in local storage and sequence persists', async () => {
+  const savedChrome = globalThis.chrome;
+  const values = new Map();
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: values.get(key) }),
+        set: async (items) => {
+          for (const [key, value] of Object.entries(items)) values.set(key, value);
+        },
+        remove: async (key) => values.delete(key),
+        setAccessLevel: async () => {},
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
+  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
+  try {
+    const ck = await openpgp.generateKey({
+      type: 'ecc',
+      curve: 'ed25519Legacy',
+      userIDs: [{ name: 'passmesh' }],
+      subkeys: [{ curve: 'curve25519Legacy' }],
+      format: 'armored',
+    });
+    const deviceId = randomUUID();
+    values.set('passmesh.enrollment.v1', {
+      state: 'pending',
+      repository: 'acme/vault',
+      token: 'synthetic-token',
+      deviceId,
+      deviceName: 'synthetic-device',
+      group: 'test',
+      access: 'write',
+      catalogPublicKey: ck.publicKey,
+      catalogPrivateKey: ck.privateKey,
+      secretPublicKey: ck.publicKey,
+      secretPrivateKey: ck.privateKey,
+      requestJson: '{}',
+      requestCode: 'test',
+      masterFingerprint: 'a'.repeat(40),
+    });
+    const bundle = join(dir, 'proposal-state.mjs');
+    await build({
+      entryPoints: [new URL('../src/background/proposal-state.ts', import.meta.url).pathname],
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['openpgp'],
+      outfile: bundle,
+    });
+    const state = await import(`${pathToFileURL(bundle).href}?test=${Date.now()}`);
+    assert.equal(await state.reserveProposalSequence(), 1);
+    assert.equal(await state.reserveProposalSequence(), 2);
+    const pending = { proposalId: randomUUID(), op: 'create', entryId: randomUUID(), path: 'synthetic/entry', seq: 1 };
+    await state.addPendingProposal(pending);
+    const stored = values.get('passmesh.pending-proposals.v1');
+    assert.equal(typeof stored, 'string');
+    assert.equal(stored.includes('synthetic/entry'), false);
+    assert.equal(await state.linkPendingCreate(pending.entryId, 'https://alpha.example'), true);
+    const linkedStored = values.get('passmesh.pending-proposals.v1');
+    assert.equal(linkedStored.includes('https://alpha.example'), false);
+    const linked = { ...pending, linkedOrigin: 'https://alpha.example' };
+    assert.deepEqual(await state.pendingProposals(), [linked]);
+    assert.deepEqual(await state.resolvePendingProposals(1), [linked]);
+    assert.equal(state.proposalResolution(1, 1, [{ seq: 1, status: 'applied' }]), 'applied');
+    assert.equal(state.proposalResolution(2, 2, [{ seq: 2, status: 'conflict' }]), 'not-applied');
+    assert.equal(state.proposalResolution(3, 3, [{ seq: 3, status: 'rejected' }]), 'not-applied');
+    assert.equal(state.proposalResolution(4, 4, []), 'unknown');
+    assert.equal(state.proposalResolution(5, 4, []), 'pending');
+    await state.setProposalNotice('unknown');
+    assert.equal(await state.takeProposalNotice(), 'unknown');
+    await state.setProposalNotice('not-applied');
+    assert.equal(await state.takeProposalNotice(), 'not-applied');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    if (savedChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = savedChrome;
   }
 });
 
@@ -429,6 +621,85 @@ test('GitHub transport rejects unsafe paths, redirects, authorization failures a
     await assert.rejects(
       reader.fetchEntry('a'.repeat(40), '123e4567-e89b-42d3-a456-426614174000'),
       (error) => error.code === 'too-large',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('GitHub inbox writer creates and fast-forwards only the device inbox ref', async () => {
+  const { GitHubReader, parseRepository } = await load('../src/core/github.ts');
+  const deviceId = '123e4567-e89b-42d3-a456-426614174000';
+  const proposalId = '123e4567-e89b-42d3-a456-426614174001';
+  const reader = new GitHubReader(parseRepository('acme/vault'), 'synthetic-token');
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  let branchExists = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    const body = init.body ? JSON.parse(init.body) : null;
+    requests.push({ url, init, body });
+    if (url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`)) {
+      if (!branchExists) return new Response('', { status: 404 });
+      return Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
+    }
+    if (url.pathname.endsWith('/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
+      return Response.json({ tree: { sha: 'b'.repeat(40) } });
+    if (url.pathname.endsWith('/git/blobs')) return Response.json({ sha: 'c'.repeat(40) });
+    if (url.pathname.endsWith('/git/trees')) return Response.json({ sha: 'd'.repeat(40) });
+    if (url.pathname.endsWith('/git/commits')) return Response.json({ sha: 'e'.repeat(40) });
+    if (url.pathname.endsWith('/git/refs')) {
+      if (init.method === 'POST') branchExists = true;
+      return Response.json({ ok: true });
+    }
+    return new Response('', { status: 404 });
+  };
+  try {
+    await reader.pushProposal(deviceId, proposalId, new Uint8Array([1, 2, 3]));
+    await reader.pushProposal(deviceId, proposalId, new Uint8Array([4, 5, 6]));
+    const create = requests.find(({ url }) => url.pathname.endsWith('/git/refs'));
+    assert.equal(create.body.ref, `refs/heads/inbox/${deviceId}`);
+    const update = requests.filter(
+      ({ url, init }) => url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`) && init.method === 'PATCH',
+    );
+    assert.equal(update.length, 1);
+    assert.equal(update[0].body.force, false);
+    assert.equal(update[0].url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`), true);
+    assert.equal(
+      requests.some(({ url }) => url.origin !== 'https://api.github.com'),
+      false,
+    );
+    assert.equal(
+      requests.some(({ body }) => body?.tree?.some((entry) => entry.path === `proposals/${proposalId}.pgp`)),
+      true,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('GitHub inbox writer reports a rejected ref update without claiming success', async () => {
+  const { GitHubError, GitHubReader, parseRepository } = await load('../src/core/github.ts');
+  const reader = new GitHubReader(parseRepository('acme/vault'), 'synthetic-token');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/git/refs/heads/inbox/123e4567-e89b-42d3-a456-426614174000'))
+      return new Response('', { status: 404 });
+    if (url.pathname.endsWith('/git/blobs')) return Response.json({ sha: 'c'.repeat(40) });
+    if (url.pathname.endsWith('/git/trees')) return Response.json({ sha: 'd'.repeat(40) });
+    if (url.pathname.endsWith('/git/commits')) return Response.json({ sha: 'e'.repeat(40) });
+    if (url.pathname.endsWith('/git/refs') && init.method === 'POST') return new Response('', { status: 422 });
+    return new Response('', { status: 404 });
+  };
+  try {
+    await assert.rejects(
+      reader.pushProposal(
+        '123e4567-e89b-42d3-a456-426614174000',
+        '123e4567-e89b-42d3-a456-426614174001',
+        new Uint8Array([1]),
+      ),
+      (error) => error instanceof GitHubError && error.code === 'http',
     );
   } finally {
     globalThis.fetch = originalFetch;

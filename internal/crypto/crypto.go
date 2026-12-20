@@ -215,9 +215,20 @@ func SealSignedBy(plaintext []byte, signers []*PrivateKey, recipients []*PublicK
 // intact and its single signature was made by master. maxSize limits the size
 // of the content.
 func Open(ciphertext []byte, key *PrivateKey, master *PublicKey, maxSize int) ([]byte, error) {
+	return openSignedBy(ciphertext, key, master, master, maxSize)
+}
+
+// OpenProposal decrypts a proposal with the master key and accepts exactly one
+// signature from the enrolled writer key. It returns content only after all
+// integrity and signer checks pass.
+func OpenProposal(ciphertext []byte, master *PrivateKey, writer *PublicKey, maxSize int) ([]byte, error) {
+	return openSignedBy(ciphertext, master, writer, writer, maxSize)
+}
+
+func openSignedBy(ciphertext []byte, key *PrivateKey, verifier, expected *PublicKey, maxSize int) ([]byte, error) {
 	handle, err := pgp.PGP().Decryption().
 		DecryptionKey(key.key).
-		VerificationKey(master.key).
+		VerificationKey(verifier.key).
 		VerifyTime(futureLimit()).
 		MaxDecompressedMessageSize(int64(maxSize)).
 		DisableAutomaticTextSanitize().
@@ -236,8 +247,8 @@ func Open(ciphertext []byte, key *PrivateKey, master *PublicKey, maxSize int) ([
 	// key that verified the signature must be compared with the master.
 	signedBy := result.SignedByKey()
 	if len(result.Signatures) != 1 || signedBy == nil ||
-		!bytes.Equal(signedBy.GetFingerprintBytes(), master.key.GetFingerprintBytes()) {
-		return nil, fmt.Errorf("%w: the file was not signed by the master", ErrVerify)
+		!bytes.Equal(signedBy.GetFingerprintBytes(), expected.key.GetFingerprintBytes()) {
+		return nil, fmt.Errorf("%w: the file was not signed by the expected key", ErrVerify)
 	}
 	content := result.Bytes()
 	if len(content) > maxSize {

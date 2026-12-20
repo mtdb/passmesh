@@ -18,6 +18,12 @@ func (a *app) deviceAdd(c *call) error {
 	if err != nil {
 		return err
 	}
+	if request.Access == "write" {
+		a.note("This request asks for write access: the device can propose adding, changing, and deleting entries it can read.")
+		if err := a.require("Approve write access for this device?", c.has("force")); err != nil {
+			return err
+		}
+	}
 	var fingerprint, url string
 	err = a.master(func(m *vault.Master) error {
 		fingerprint, url = m.Identity.MasterFingerprint, m.URL()
@@ -43,6 +49,23 @@ func (a *app) deviceAdd(c *call) error {
 		return err
 	}
 	return nil
+}
+
+func (a *app) deviceSetAccess(c *call) error {
+	if c.args[1] != "read" && c.args[1] != "write" {
+		return errors.New("access must be read or write")
+	}
+	return a.master(func(m *vault.Master) error {
+		e, err := m.Begin()
+		if err != nil {
+			return err
+		}
+		if err = e.SetAccess(c.args[0], c.args[1]); err != nil {
+			return err
+		}
+		a.note("Set %s access to %s.", c.args[0], c.args[1])
+		return a.publish(e, unless(c.has("force"), askAccess))
+	})
 }
 
 // confirmRequest reads a request and asks whether its code matches.
@@ -79,8 +102,16 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
 	if err := edit.AddDevice(request, groups); err != nil {
 		return err
 	}
+	if access := c.value("access"); access != "" {
+		if access != "read" && access != "write" {
+			return errors.New("access must be read or write")
+		}
+		if err := edit.SetAccess(request.Name, access); err != nil {
+			return err
+		}
+	}
 	if request.SSHKey != "" {
-		if err := a.confirmDeployKey(request.SSHKey, m.URL(), c.has("force")); err != nil {
+		if err := a.confirmDeployKey(request.SSHKey, m.URL(), c.value("access"), c.has("force")); err != nil {
 			return err
 		}
 	}
@@ -150,12 +181,13 @@ func (a *app) askGroups(policy *format.Policy) ([]string, error) {
 
 // confirmDeployKey shows the reader key and waits for its registration before
 // publishing the device approval.
-func (a *app) confirmDeployKey(key, url string, force bool) error {
+func (a *app) confirmDeployKey(key, url, access string, force bool) error {
 	a.note("")
 	a.stepHeading("STEP 1 OF 2 · Register this device's repository access")
 	a.note("")
-	a.note("Add this SSH key to your Git server as a deploy key with read-only access.")
-	a.note("Give it a name that identifies this device. Do not enable write access.")
+	for _, line := range deployKeyAccessInstructions(access) {
+		a.note("%s", line)
+	}
 	a.note("")
 	a.note("%s", key)
 	if page := deployKeyPage(url); page != "" {
@@ -168,6 +200,13 @@ func (a *app) confirmDeployKey(key, url string, force bool) error {
 	}
 	_, err := a.prompt.line("After adding the key, press Enter to publish the device approval. Ctrl+C cancels: ")
 	return err
+}
+
+func deployKeyAccessInstructions(access string) []string {
+	if access == "write" {
+		return []string{"Add this SSH key to your Git server as a deploy key with write access.", "The Git server cannot restrict this credential to the inbox branch. Protect main against force pushes and deletion."}
+	}
+	return []string{"Add this SSH key to your Git server as a deploy key with read-only access.", "Give it a name that identifies this device. Do not enable write access."}
 }
 
 func (a *app) stepHeading(text string) {

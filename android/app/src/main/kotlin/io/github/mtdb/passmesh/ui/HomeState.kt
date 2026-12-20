@@ -16,6 +16,7 @@ import androidx.core.content.edit
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.ConfirmedHost
 import io.github.mtdb.passmesh.core.JoinCandidate
+import io.github.mtdb.passmesh.core.PendingProposal
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.ReaderDevice
 import io.github.mtdb.passmesh.core.UnlockedKey
@@ -83,10 +84,16 @@ internal class HomeState(
     var message by mutableStateOf<Int?>(null)
         private set
 
+    var lockEpoch by mutableLongStateOf(0)
+        private set
+
     var device by mutableStateOf<ReaderDevice?>(null)
         private set
 
     var accessGroup by mutableStateOf("")
+        private set
+
+    var accessLevel by mutableStateOf("read")
         private set
 
     var joined by mutableStateOf(false)
@@ -99,6 +106,12 @@ internal class HomeState(
         private set
 
     var index by mutableStateOf<CatalogIndex?>(null)
+        private set
+
+    var pendingProposals by mutableStateOf<List<PendingProposal>>(emptyList())
+        private set
+
+    var editorFields by mutableStateOf<List<Pair<String, ByteArray>>?>(null)
         private set
 
     var retiredDeviceID by mutableStateOf<String?>(null)
@@ -168,11 +181,24 @@ internal class HomeState(
         }
     }
 
-    private fun showCatalog(catalog: CatalogIndex?) {
+    private fun showCatalog(catalog: CatalogIndex?, refreshPending: Boolean = true) {
         index = catalog
         downloaded.clear()
         checkingDownloads.clear()
         if (catalog != null) navigation.keepWithin(catalog)
+        val target = device
+        if (catalog != null && target != null) {
+            runWork({ target.access() }) {
+                it.onSuccess { accessLevel = it }.onFailure(::showError)
+            }
+            if (refreshPending) {
+                runWork({ withCatalogKey(target::pending) }) {
+                    it.onSuccess { consumePending(target, it) }.onFailure(::showError)
+                }
+            }
+        } else {
+            pendingProposals = emptyList()
+        }
     }
 
     /** Looks up whether [path] is downloaded, once per catalog unless [again]. */
@@ -238,11 +264,11 @@ internal class HomeState(
         }
     }
 
-    fun enroll(name: String, group: String, passphrase: ByteArray) =
+    fun enroll(name: String, group: String, access: String, passphrase: ByteArray) =
         operation(
             {
                 try {
-                    readStartup(files.enroll(name, group, passphrase))
+                    readStartup(files.enroll(name, group, access, passphrase))
                 } finally {
                     passphrase.fill(0)
                 }
@@ -287,7 +313,11 @@ internal class HomeState(
 
     /** The device stays joined even if its first catalog cannot be opened yet. */
     fun join(candidate: JoinCandidate) {
-        val target = device ?: return
+        val target =
+            device
+                ?: run {
+                    return
+                }
         operation({
             withCatalogKey { ck ->
                 target.join(candidate, ck)
@@ -301,15 +331,16 @@ internal class HomeState(
 
     fun sync() {
         val target = device ?: return
-        operation(
-            {
-                withCatalogKey { ck ->
-                    target.sync(ck)
-                    target.openCatalog(ck)
-                }
-            },
-            ::showCatalog,
-        )
+        operation({
+            withCatalogKey { ck ->
+                target.sync(ck)
+                val catalog = target.openCatalog(ck)
+                catalog to target.pending(ck)
+            }
+        }) { (catalog, pending) ->
+            showCatalog(catalog, refreshPending = false)
+            consumePending(target, pending)
+        }
     }
 
     /** Closes the catalog even if clearing fails part way, because the cache may be incomplete. */
@@ -367,6 +398,8 @@ internal class HomeState(
     // Secrets.
 
     fun lock() {
+        lockEpoch++
+        clearEditor()
         val oldKey = unlocked
         operationEpoch.invalidate()
         clearUnlock()
@@ -380,6 +413,14 @@ internal class HomeState(
 
     /** Runs [action] on the open entry with the unlocked key, or asks to unlock first. */
     fun request(action: SecretAction) {
+        if (
+            (action is SecretAction.Propose || action is SecretAction.LoadForEdit) &&
+                !writerCanPropose(accessLevel)
+        ) {
+            action.forget()
+            message = R.string.writer_access_required
+            return
+        }
         val key = unlocked
         if (key == null || !session.isValid()) {
             if (key != null) lock()
@@ -393,11 +434,17 @@ internal class HomeState(
                 return
             }
         }
-        val target = device ?: return
-        val path = navigation.selected?.path ?: return
+        val target =
+            device
+                ?: run {
+                    action.forget()
+                    return
+                }
+        val path = (action as? SecretAction.Propose)?.path ?: navigation.selected?.path ?: ""
         val token = operationEpoch.capture()
         begin()
-        runWork({ performSecretAction(target, path, key, action) }) { result ->
+        runWork({ withCatalogKey { ck -> performSecretAction(target, path, key, action, ck) } }) {
+            result ->
             busy = false
             checkDownloaded(path, again = true)
             result
@@ -417,8 +464,45 @@ internal class HomeState(
 
     fun cancelUnlock() = clearUnlock()
 
+    fun createProposal(path: String, values: List<Pair<String, CharArray>>) {
+        val json = org.json.JSONArray()
+        try {
+            values.forEach { (name, value) ->
+                json.put(org.json.JSONObject().put("name", name).put("value", String(value)))
+            }
+        } finally {
+            values.forEach { it.second.fill('\u0000') }
+        }
+        val fields = json.toString().toByteArray(Charsets.UTF_8)
+        request(SecretAction.Propose("create", "", path, fields))
+    }
+
+    fun updateProposal(
+        entry: io.github.mtdb.passmesh.core.CatalogEntry,
+        fields: List<Pair<String, SecretChars>>,
+    ) {
+        val json = org.json.JSONArray()
+        fields.forEach { (name, value) ->
+            json.put(org.json.JSONObject().put("name", name).put("value", value.display()))
+        }
+        request(
+            SecretAction.Propose(
+                "update",
+                entry.id,
+                entry.path,
+                json.toString().toByteArray(Charsets.UTF_8),
+            )
+        )
+    }
+
+    fun clearEditor() {
+        editorFields?.forEach { it.second.fill(0) }
+        editorFields = null
+    }
+
     private fun clearUnlock() {
         val request = unlockFlow.clear()
+        request?.action?.forget()
         val cancel = cancelBiometricPrompt
         cancelBiometricPrompt = null
         cancel?.invoke()
@@ -529,28 +613,32 @@ internal class HomeState(
         obtainKey: () -> UnlockedKey,
     ) {
         val target = device
-        val path = navigation.selected?.path
+        val path = (action as? SecretAction.Propose)?.path ?: navigation.selected?.path.orEmpty()
         val keep = retentionMillis > 0
         begin()
         runWork({
             val key = obtainKey()
             try {
                 checkNotNull(target)
-                val result = performSecretAction(target, checkNotNull(path), key, action)
+                val result = withCatalogKey { ck ->
+                    performSecretAction(target, path, key, action, ck)
+                }
                 UnlockedAction(key.takeIf { keep }, result).also { if (!keep) key.wipe() }
             } catch (error: Exception) {
                 key.wipe()
                 throw error
+            } finally {
+                action.forget()
             }
         }) { outcome ->
             busy = false
-            path?.let { checkDownloaded(it, again = true) }
+            if (action !is SecretAction.Propose) checkDownloaded(path, again = true)
             outcome
                 .onSuccess { completed ->
                     deliverIfCurrent(
                         operationEpoch,
                         token,
-                        { path != null && navigation.selected?.path == path },
+                        { action is SecretAction.Propose || navigation.selected?.path == path },
                         completed,
                         deliver = {
                             adoptKey(it.key)
@@ -587,6 +675,33 @@ internal class HomeState(
             is SecretActionResult.StoredValue -> {
                 storedText = result.bytes.toString(Charsets.UTF_8)
                 result.bytes.fill(0)
+            }
+            SecretActionResult.ProposalSent -> {
+                clearEditor()
+                message = R.string.proposal_waiting
+                refreshPending()
+            }
+            is SecretActionResult.EditFields -> {
+                clearEditor()
+                editorFields = result.fields
+            }
+        }
+    }
+
+    private fun refreshPending() {
+        val target = device ?: return
+        runWork({ withCatalogKey(target::pending) }) { result ->
+            result.onSuccess { consumePending(target, it) }.onFailure(::showError)
+        }
+    }
+
+    private fun consumePending(target: ReaderDevice, pending: List<PendingProposal>) {
+        val resolved = pending.filter { it.status != "pending" }
+        pendingProposals = pending.filter { it.status == "pending" }
+        if (resolved.any(::proposalNotApplied)) message = R.string.proposal_not_applied
+        if (resolved.isNotEmpty()) {
+            runWork({ target.resolvePending(resolved.map { it.id }) }) { result ->
+                result.onFailure(::showError)
             }
         }
     }

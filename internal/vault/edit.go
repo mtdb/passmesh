@@ -106,6 +106,37 @@ func (e *Edit) SetFields(path string, fields []format.Field) error {
 	return nil
 }
 
+// SetProposalEntry applies complete content from a verified writer proposal.
+// A create keeps the writer-chosen ID and receives the creator's current groups.
+func (e *Edit) SetProposalEntry(entry format.ProposalEntry, create bool, groups []string) error {
+	content := format.Entry{Schema: format.Schema, Kind: "entry", ID: entry.ID, Path: entry.Path, Fields: slices.Clone(entry.Fields)}
+	if err := content.Check(); err != nil {
+		return err
+	}
+	if create {
+		if e.next.FindEntry(entry.Path) != nil {
+			return errors.New("the destination already exists")
+		}
+		for i := range e.next.Entries {
+			if e.next.Entries[i].ID == entry.ID {
+				return errors.New("the entry ID already exists")
+			}
+		}
+		if len(groups) == 0 {
+			return errors.New("a writer needs a group to create entries")
+		}
+		e.next.Entries = append(e.next.Entries, format.PolicyEntry{ID: entry.ID, Path: entry.Path, Fields: format.FieldNames(entry.Fields), Groups: slices.Clone(groups)})
+	} else {
+		listed := e.next.FindEntry(entry.Path)
+		if listed == nil || listed.ID != entry.ID {
+			return errors.New("the entry changed")
+		}
+		listed.Fields = format.FieldNames(entry.Fields)
+	}
+	e.contents[entry.ID] = &content
+	return nil
+}
+
 // Rename changes the path of an entry.
 func (e *Edit) Rename(from, to string) error {
 	entry, err := e.findEntry(from)
@@ -241,6 +272,32 @@ func (e *Edit) SetGroups(device string, groups []string) error {
 	}
 	d.Groups, err = e.groupIDs(groups)
 	return err
+}
+
+// SetAccess changes whether an active device may submit proposals.
+func (e *Edit) SetAccess(device, access string) error {
+	d, err := e.findReader(device)
+	if err != nil {
+		return err
+	}
+	if access != "read" && access != "write" {
+		return errors.New("access must be read or write")
+	}
+	d.Access = access
+	return nil
+}
+
+// SetDeviceSigningKey replaces an enrolled device's signing public key.
+func (e *Edit) SetDeviceSigningKey(device, armored string) error {
+	d, err := e.findReader(device)
+	if err != nil {
+		return err
+	}
+	if _, err := crypto.ParsePublic(armored); err != nil {
+		return err
+	}
+	d.SK = armored
+	return e.next.Check()
 }
 
 // Revoke marks a device as revoked and returns it. It changes nothing if the
@@ -431,7 +488,7 @@ func (e *Edit) sealCatalogs(write map[string][]byte, position *Position) (remove
 // catalogIsCurrent reports whether the published catalog of a device already
 // lists entries and is encrypted to its CK. A new device has no old version.
 func (e *Edit) catalogIsCurrent(old, d *format.Device, entries []format.CatalogEntry) bool {
-	return old != nil && old.CK == d.CK && reflect.DeepEqual(entries, e.old.Readable(old))
+	return old != nil && old.CK == d.CK && old.Access == d.Access && old.ProposalsThrough == d.ProposalsThrough && reflect.DeepEqual(d.ProposalOutcomes, old.ProposalOutcomes) && reflect.DeepEqual(entries, e.old.Readable(old))
 }
 
 // sealCatalog encrypts a catalog to its device. Only CK, which the master does
@@ -439,7 +496,7 @@ func (e *Edit) catalogIsCurrent(old, d *format.Device, entries []format.CatalogE
 func (e *Edit) sealCatalog(d *format.Device, entries []format.CatalogEntry) ([]byte, error) {
 	plain, err := format.Encode(format.Catalog{
 		Schema: format.Schema, Kind: "catalog", DeviceID: d.ID, Generation: e.next.Generation,
-		IssuedAt: time.Now().UTC().Truncate(time.Second), Entries: entries,
+		IssuedAt: time.Now().UTC().Truncate(time.Second), Entries: entries, Access: effectiveAccess(d.Access), ProposalsThrough: d.ProposalsThrough, ProposalOutcomes: slices.Clone(d.ProposalOutcomes),
 	}, format.MaxIndexSize)
 	if err != nil {
 		return nil, err
@@ -449,6 +506,13 @@ func (e *Edit) sealCatalog(d *format.Device, entries []format.CatalogEntry) ([]b
 		return nil, err
 	}
 	return crypto.Seal(plain, e.m.sk, []*crypto.PublicKey{ck})
+}
+
+func effectiveAccess(access string) string {
+	if access == "" {
+		return "read"
+	}
+	return access
 }
 
 // checkCommit checks the complete result: exactly the files of the policy,

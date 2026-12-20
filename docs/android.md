@@ -4,16 +4,16 @@
 
 ## 1. Goal and scope
 
-Build a small, fast native Android reader for a passmesh vault, with a pleasant interface for navigating entries by folder. The app has its own device ID, CK, SK and read-only repository credential. The master controls which groups and entries it can access. Share only the entries needed on the phone.
+Build a small, fast native Android client for a passmesh vault, with a pleasant interface for navigating entries by folder. The app has its own device ID, CK, SK and repository credential. The master controls which groups and entries it can access. Share only the entries needed on the phone.
 
-The first version enrolls the device, syncs a catalog, browses and searches it, and opens or copies shared fields, with a passphrase or a biometric unlock. It works without Google Play Services. It never writes to the vault or publishes changes.
+The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval. It works without Google Play Services.
 
-Out of scope for the first version: editing, creating or sharing entries; autofill in other apps or browsers; background synchronization and notifications; multiple vaults; and downloading every entry for offline use.
+Out of scope: sharing changes, renames, autofill in other apps or browsers, background synchronization and notifications, multiple vaults, and downloading every entry for offline use.
 
 ## 2. Technology and layout
 
 - Kotlin, Jetpack Compose and Material 3. Keep the interface simple, responsive and accessible, including dark and light themes, system text sizes and screen readers.
-- Git over SSH with a per-device read-only credential. Do not rely on Google Play Services.
+- Git over SSH with a per-device credential. Writer credentials need write access to the repository; the app pushes only its own inbox branch. Do not rely on Google Play Services.
 - Minimum Android version 13 (API 33). There is no support for older versions: every feature in this document is available there without compatibility code, including per-use biometric keys, sensitive clipboard content and backup exclusion rules.
 - Prefer the Android platform and AndroidX (Compose, Material 3, Biometric, CameraX). Add another library only where the platform has nothing. It must be free software that F-Droid can build, widely used and actively maintained. Ask before adding any dependency.
 - The reader core is the CLI's Go code, bound for Kotlin with `gomobile`: the same format, verification, rollback and one-time code code serves both clients, and is tested once. Kotlin keeps the interface, the Keystore and biometric unlock. The libraries chosen in milestone 1 (section 8) are GopenPGP (through `internal/crypto`), go-git v5 for Git over SSH, and ZXing's core library with CameraX for QR codes.
@@ -21,19 +21,20 @@ Out of scope for the first version: editing, creating or sharing entries; autofi
 
 | Part | Responsibility |
 | --- | --- |
-| `mobile` (Go) | The API bound for Kotlin: enrollment keys, request, join code, sync, verification, rollback state, cached reads and one-time codes. It uses `internal/format`, `internal/crypto`, `internal/otp` and `internal/git/fetch`, never `internal/vault`, `internal/git` or `internal/keys`, so the app contains no publishing code. |
-| `internal/git/fetch` (Go) | The only code of the app that uses go-git and SSH. It fetches and never pushes. |
+| `mobile` (Go) | The API bound for Kotlin: enrollment, verified reads and writer proposals. It uses `internal/format`, `internal/crypto`, `internal/otp`, `internal/git/fetch` and `internal/git/inbox`, never `internal/vault`, `internal/git` or `internal/keys`. |
+| `internal/git/fetch` (Go) | Fetch-only go-git access for reading the vault. |
+| `internal/git/inbox` (Go) | Pushes proposals only to this device's `inbox/<device-id>` branch. |
 | `core` (Kotlin) | The only package that calls the Go core |
 | `ui` (Kotlin) | Screens, navigation, QR scanning and clipboard |
 | `keys` (Kotlin) | Keystore, biometric unlock and key files |
 
 ## 3. Enrollment
 
-Enrollment needs one paste on the master and one scan on the device. The user enters a device name, an access group and the SK passphrase.
+Enrollment needs one paste on the master and one scan on the device. The user enters a device name, an access group, an access request and the SK passphrase.
 
-1. **On the device,** the user chooses *Join a vault*. The app checks that the device has a secure screen lock, and explains how to set one if not (section 4). The user enters a device name, which defaults to the device model, never to the owner's name from the system settings, an access group, and an SK passphrase twice. The group defaults to a unique name and can be edited so multiple devices can intentionally share one group's access. The app creates a device ID, independent CK and SK, and an Ed25519 SSH key.
+1. **On the device,** the user chooses *Join a vault*. The app checks that the device has a secure screen lock, and explains how to set one if not (section 4). The user enters a device name, which defaults to the device model, never to the owner's name from the system settings, an access group, an access level (read only by default or read and write), and an SK passphrase twice. The group defaults to a unique name and can be edited so multiple devices can intentionally share one group's access. The app creates a device ID, independent CK and SK, and an Ed25519 SSH key. Read and write means this phone can add, change and delete entries it can read.
 2. The phone shows the request code and buttons to copy or share the command. It shows a shortened request, with an option to show it in full. The command is `passmesh device add passmesh-request:<request>`: a request as text (Core section 5) that includes `ssh_key`. Any channel to the master will do, because the request code protects it.
-3. **On the master,** the user pastes the command. The CLI shows the device name, requested group and request code; the user compares the code with the device. The CLI creates the requested group if it does not exist. If it already exists, the CLI explains that the device will gain access to its shared secrets and asks for confirmation. The user registers the SSH key as a read-only deploy key, then confirms to publish.
+3. **On the master,** the user pastes the command. The CLI shows the device name, requested group and request code; the user compares the code with the device. The CLI creates the requested group if it does not exist. If it already exists, the CLI explains that the device will gain access to its shared secrets and asks for confirmation. The CLI shows and confirms the requested access; a write request requires explicit confirmation. Register the SSH key with write access for a writer, or read-only access for a reader, then confirm to publish.
 4. The CLI shows the join code (Core section 8) as a QR code. **On the device,** the user taps *Scan code*. The app shows the repository and the master fingerprint from the code, and pins them when the user confirms.
 5. The app connects with the host keys from the join code, fetches and verifies the first catalog, and offers biometric unlock.
 
@@ -56,7 +57,7 @@ The master private key is never imported into the Android app. Device enrollment
 
 **CK** unlocks without a prompt. Its private key is stored encrypted with an AES-256-GCM key in the Android Keystore, in StrongBox when the device has it, usable only while the device is unlocked (`setUnlockedDeviceRequired`) and requiring no other authentication. The app must not use CK to unlock SK. Anyone able to use the unlocked device and app may see catalog names.
 
-**SK** is stored as a passphrase-protected key file, as on the CLI. The app prompts only when a secret is needed. It keeps the unlocked SK in memory for a short time, five minutes from unlock by default, configurable in settings as `0`, `1`, `5` or `15` minutes. At `0`, SK exists only while one reveal, copy or *Show as stored* operation runs; the app wipes it when the operation returns and keeps only the result in the active view. A further reveal or copy requires another unlock. An OTP display at `0` ends when its current code expires. SK is cleared on manual lock, on expiry, when the app goes to the background and when the device locks. During a blocking Go read, the UI session is invalidated immediately and late results are discarded; the serialized native operation finishes before its SK handle is wiped. SK is never persisted unlocked. Android does not guarantee that memory can be erased; keep unlocked keys and values in byte or character arrays and clear them after use where possible.
+**SK** is stored as a passphrase-protected key file, as on the CLI. The app prompts only when a secret is needed, including loading values for edits and submitting proposals. It keeps the unlocked SK in memory for a short time, five minutes from unlock by default, configurable in settings as `0`, `1`, `5` or `15` minutes. At `0`, SK exists only while one reveal, copy, *Show as stored*, edit-load or proposal operation runs; the app wipes it when the operation returns. A further operation requires another unlock. An OTP display at `0` ends when its current code expires. SK is cleared on manual lock, on expiry, when the app goes to the background and when the device locks. During a blocking Go operation, the UI session is invalidated immediately and late results are discarded; the serialized native operation finishes before its SK handle is wiped. SK is never persisted unlocked. Android does not guarantee that memory can be erased; keep unlocked keys and values in byte or character arrays and clear them after use where possible.
 
 **Biometric unlock** is optional and in the first version. To enable it, the user enters the SK passphrase once. The app then stores a copy of the unlocked SK, encrypted with a second AES-256-GCM Keystore key that:
 
@@ -76,7 +77,7 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 - The system back button retraces the on-screen steps one at a time: it closes a dialog, menu or QR scanner, then the repository move form, the status screen, an open entry (which locks SK, like its Back button), the search, and each folder level. It leaves the app only from the top of the catalog, the enrollment form, the enrollment request or the sync-required screen. On the review of a join code it returns to editing the code.
 - When the accepted catalog has no entries, explain how to add or share one from the master CLI and ask the user to sync again.
 - Show field names in entry details. Reveal a value only after an explicit action and successful SK unlock; offer hide and copy actions.
-- Entry details use the local entry name, canonical path breadcrumbs (the same row as the folder view, ending with the entry name), a field count, and a compact read-only field list with visibility and copy icon actions beside each value. Hidden values use a fixed mask; copying a hidden field still requires the existing SK authorization flow. The overflow menu offers Show as stored, Copy entry path, Hide all fields, and the existing biometric enrollment or disable action.
+- Entry details use the local entry name, canonical path breadcrumbs (the same row as the folder view, ending with the entry name), a field count, and a compact field list with visibility and copy icon actions beside each value. Writers can edit fields or submit a confirmed delete from the overflow menu. The catalog offers New entry for writers. Proposals show Waiting for master until a synced catalog contains an exact per-sequence outcome. Catalogs retain at most 100 outcomes per device; a missing outcome after `proposals_through` is shown as unknown and never inferred from entry presence or hashes. Applied outcomes clear silently; conflict, rejected and unknown outcomes display a one-time not-applied notice. Outcome records are removed from encrypted local pending state after the UI consumes them. Values stay in memory and clear when the app locks or backgrounds. Hidden values use a fixed mask; copying a hidden field still requires the existing SK authorization flow. The overflow menu also offers Show as stored, Copy entry path, Hide all fields, and the existing biometric enrollment or disable action.
 - For an `otp` field, show and copy the current code with the time left until it changes, following [Core](core.md#one-time-codes). Revealing the field shows the code, never the seed.
 - *Show as stored* reveals the whole entry in the CLI's `edit` format: the password on the first line, then one `name: value` per line. This is the only view that shows an `otp` seed. It needs the same unlock and has its own explicit action.
 - The raw view is presented as a separate state within the entry route. It shows the original stored text in monospace after the explicit Show as stored action, with a copy icon in the app bar that copies the whole text as a secret. Returning to the inspector hides the raw view; leaving the entry or locking clears it. Biometric enrollment remains on the entry screen because this release has no global Security/Settings destination; it continues to use the existing enrollment dialog and SK passphrase.
@@ -136,8 +137,14 @@ For manual tests, `make android-emulator` creates an Android 13 emulator without
 | A10 | No secret or entry name appears in logs, backups, screenshots or the recent apps screen. |
 | A11 | Listing and search over 1,000 entries respond within 100 ms on a mid-range device. |
 | A12 | The app works on a device or emulator without Google Play Services, with TalkBack, large text and both themes. |
+| A13 | A proposal created by mobile is accepted by the Go master and appears after apply and sync. |
+| A14 | Read-only access has no write actions, and a read catalog cannot propose. |
+| A15 | Sequence state survives cache clear and restart; replay is rejected by the master. |
+| A16 | A conflicting update or delete is reported as not applied after sync. |
+| A17 | Values do not appear in logs, errors, unencrypted pending state, backups or screenshots; editor values clear on lock, background and timeout `0`. |
+| A18 | `mobile` imports `internal/git/inbox` but not `internal/vault`, `internal/git` or `internal/keys`; inbox transport refuses other refs. |
 
-A1–A6 are Go tests of `internal/format` and `mobile`. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
+A1–A6 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. `TestAndroidWriter` in `cmd/passmesh` covers a mobile-generated proposal round trip through the master CLI and local SSH server, including consumption of the applied outcome. Android JVM tests cover proposal unlock cancellation and exact outcome classification. `WriterSecurityTest` checks the read/write gate and clearing a secret buffer; its APK compiles, but it has not been run on a device or emulator. Full writer UI interaction and lifecycle tests for A14 and A17 are still needed. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
 
 ## 7. Milestones
 
@@ -148,7 +155,7 @@ Develop these milestones alongside, not after, the Linux CLI:
 | 1 Feasibility (done) | OpenPGP, Git/SSH and QR scanning libraries; build setup | The libraries are approved, the sample vault's catalog and entry are read with the CLI's profile, `two-signatures` and the device's own signatures are rejected, lazy retrieval is measured, and the quality gate runs |
 | 2 Reader core (done) | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
 | 3 Enrollment and sync (done) | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
-| 4 App experience | Navigation, search, unlocking, biometric unlock, fields, clipboard, status | Tests A8–A12 pass |
+| 4 App experience | Navigation, search, unlocking, biometric unlock, fields, writer editor and delete, pending state, clipboard and status | Tests A8–A18 pass |
 | 5 Release | A signed APK in the project's GitHub releases | The signed APK is verified and published, and a security review is done |
 
 Distribution on F-Droid is later work. The dependency rule in section 2 keeps it possible.

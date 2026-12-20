@@ -15,9 +15,14 @@ import (
 // Listing is one entry of the catalog: its path and field names. It holds
 // no values.
 type Listing struct {
+	ID     string
 	Path   string
+	SHA256 string
 	fields []string
 }
+
+// Hash returns the encrypted entry hash recorded in the verified catalog.
+func (l *Listing) Hash() string { return l.SHA256 }
 
 // FieldCount returns the number of fields.
 func (l *Listing) FieldCount() int { return len(l.fields) }
@@ -47,7 +52,7 @@ func (d *Device) Entry(i int) (*Listing, error) {
 		return nil, failf(CodeNotFound, "there is no such entry")
 	}
 	e := d.vault.catalog.Entries[i]
-	return &Listing{Path: e.Path, fields: slices.Clone(e.Fields)}, nil
+	return &Listing{ID: e.ID, Path: e.Path, SHA256: e.SHA256, fields: slices.Clone(e.Fields)}, nil
 }
 
 // IsDownloaded reports whether the encrypted file of the entry at path is in

@@ -18,11 +18,13 @@ import (
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
+	"passmesh/internal/git"
 )
 
 // The sample has private keys, which must not be committed, so it is created
 // on demand.
 var sampleFlag = flag.String("sample", "", "write the sample vault to this new directory and keep it")
+var writerSampleFlag = flag.Bool("writer", false, "create a sample with writer access for interop tests")
 
 const samplePassphrase = "passmesh-test"
 
@@ -126,6 +128,9 @@ func writeSample(t *testing.T, sampleDir string) {
 		})
 	})
 	r := v.enroll("sample reader", "work")
+	if *writerSampleFlag {
+		v.change(func(e *Edit) error { return e.SetAccess("sample reader", "write") })
+	}
 	write := func(name string, data []byte) {
 		path := filepath.Join(sampleDir, name)
 		check(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -133,6 +138,9 @@ func writeSample(t *testing.T, sampleDir string) {
 	}
 	for path, data := range v.files() {
 		write("repository/"+path, data)
+	}
+	if *writerSampleFlag {
+		check(t, os.CopyFS(filepath.Join(sampleDir, "vault.git"), os.DirFS(v.master.repo.Dir)))
 	}
 	for name, key := range map[string]*crypto.PrivateKey{"master-sk": v.sk, "master-ck": v.ck, "reader-sk": r.sk, "reader-ck": r.ck} {
 		write("keys/"+name+".asc", must[[]byte](t)(key.Lock([]byte(samplePassphrase))))
@@ -267,5 +275,97 @@ func TestSampleVault(t *testing.T) {
 		if got.Path != s.info.Entries[i].Path || !slices.Equal(got.Fields, s.info.Entries[i].Fields) {
 			t.Errorf("entry %d = %+v, want %+v", i, got, s.info.Entries[i])
 		}
+	}
+}
+
+// TestApplyBrowserProposalSample consumes a synthetic browser proposal and
+// writes the resulting repository tree for the browser E2E API fixture.
+func TestApplyBrowserProposalSample(t *testing.T) {
+	sampleDir := os.Getenv("PASSMESH_BROWSER_SAMPLE_DIR")
+	proposalPath := os.Getenv("PASSMESH_BROWSER_PROPOSAL_FILE")
+	writerPath := os.Getenv("PASSMESH_BROWSER_WRITER_PUBLIC_FILE")
+	proposalID := os.Getenv("PASSMESH_BROWSER_PROPOSAL_ID")
+	forceConflict := os.Getenv("PASSMESH_BROWSER_FORCE_CONFLICT") == "1"
+	if sampleDir == "" || proposalPath == "" || writerPath == "" || proposalID == "" {
+		t.Skip("set by browser writer E2E harness")
+	}
+	var info sampleInfo
+	check(t, json.Unmarshal(must[[]byte](t)(os.ReadFile(filepath.Join(sampleDir, "sample.json"))), &info))
+	masterSK := must[*crypto.PrivateKey](t)(crypto.Unlock(must[[]byte](t)(os.ReadFile(filepath.Join(sampleDir, "keys/master-sk.asc"))), []byte(samplePassphrase)))
+	defer masterSK.Wipe()
+	masterCK := must[*crypto.PrivateKey](t)(crypto.Unlock(must[[]byte](t)(os.ReadFile(filepath.Join(sampleDir, "keys/master-ck.asc"))), []byte(samplePassphrase)))
+	defer masterCK.Wipe()
+	writerPub := string(must[[]byte](t)(os.ReadFile(writerPath)))
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	runGit(t, "init", "--quiet", "--bare", "--initial-branch=main", remote)
+	dirs := testDirs(t)
+	m := must[*Master](t)(RestoreVault(dirs, remote, filepath.Join(sampleDir, "vault.git"), CKRef{}, masterCK, masterSK, 0, true))
+	check(t, m.Finish())
+	writerKey := must[*crypto.PublicKey](t)(crypto.ParsePublic(writerPub))
+	alreadyConfigured := false
+	currentPolicy := must[*format.Policy](t)(m.Policy())
+	for _, device := range currentPolicy.Devices {
+		if device.ID != info.ReaderID {
+			continue
+		}
+		currentKey := must[*crypto.PublicKey](t)(crypto.ParsePublic(device.SK))
+		alreadyConfigured = device.Access == "write" && currentKey.Fingerprint() == writerKey.Fingerprint()
+		break
+	}
+	if !alreadyConfigured {
+		e := must[*Edit](t)(m.Begin())
+		device := e.Policy().DeviceByID(info.ReaderID)
+		if device == nil {
+			t.Fatal("sample writer device missing")
+		}
+		if device.SK != writerPub {
+			check(t, e.SetDeviceSigningKey(info.ReaderID, writerPub))
+		}
+		if device.Access != "write" {
+			check(t, e.SetAccess(info.ReaderID, "write"))
+		}
+		if e.Changed() {
+			check(t, e.Publish())
+		}
+	}
+	proposalCipher := must[[]byte](t)(os.ReadFile(proposalPath))
+	if forceConflict {
+		writer := must[*crypto.PublicKey](t)(crypto.ParsePublic(writerPub))
+		plain := must[[]byte](t)(crypto.OpenProposal(proposalCipher, masterSK, writer, format.MaxEntrySize))
+		var proposal format.Proposal
+		check(t, format.Decode(plain, format.MaxEntrySize, &proposal))
+		if proposal.Op != "update" && proposal.Op != "delete" {
+			t.Fatalf("forced conflict needs update/delete, got %s", proposal.Op)
+		}
+		edit := must[*Edit](t)(m.Begin())
+		fields := must[[]format.Field](t)(edit.Fields(proposal.Entry.Path))
+		if len(fields) == 0 {
+			t.Fatal("conflict target has no fields")
+		}
+		fields[0].Value = "synthetic master-side concurrent edit"
+		check(t, edit.SetFields(proposal.Entry.Path, fields))
+		check(t, edit.Publish())
+	}
+	pushTestInbox(t, remote, info.ReaderID, map[string][]byte{"proposals/" + proposalID + ".pgp": proposalCipher})
+	results := must[[]ProposalSummary](t)(m.ApplyInbox(nil))
+	expectedReason := ""
+	if forceConflict {
+		expectedReason = "conflict"
+	}
+	if len(results) != 1 || results[0].Reason != expectedReason {
+		t.Fatalf("browser proposal result: %#v", results)
+	}
+	policy := must[*format.Policy](t)(m.Policy())
+	device := policy.DeviceByID(info.ReaderID)
+	if len(device.ProposalOutcomes) == 0 || device.ProposalOutcomes[len(device.ProposalOutcomes)-1] != (format.ProposalOutcome{Seq: results[0].Seq, Status: map[bool]string{true: "conflict", false: "applied"}[forceConflict]}) {
+		t.Fatalf("proposal outcomes: %#v", device.ProposalOutcomes)
+	}
+	outDir := filepath.Join(sampleDir, "updated-repository")
+	check(t, os.MkdirAll(outDir, 0o700))
+	for _, file := range must[[]git.File](t)(m.repo.List(m.State.Accepted.Commit)) {
+		data := must[[]byte](t)(m.repo.Read(m.State.Accepted.Commit, file.Path, format.MaxIndexSize+format.CipherOverhead))
+		full := filepath.Join(outDir, filepath.FromSlash(file.Path))
+		check(t, os.MkdirAll(filepath.Dir(full), 0o700))
+		check(t, os.WriteFile(full, data, 0o600))
 	}
 }

@@ -17,6 +17,7 @@ export type EnrollmentInput = {
   token: string;
   deviceName: string;
   group: string;
+  access: 'read' | 'write';
   passphrase: string;
   confirmPassphrase: string;
 };
@@ -34,6 +35,7 @@ async function createEnrollment(input: EnrollmentInput): Promise<PendingEnrollme
     deviceId: keys.deviceId,
     name: deviceName,
     ...(group ? { group } : {}),
+    ...(input.access === 'write' ? { access: 'write' as const } : {}),
     ck: keys.ckPublicKey,
     sk: keys.skPublicKey,
   });
@@ -44,6 +46,7 @@ async function createEnrollment(input: EnrollmentInput): Promise<PendingEnrollme
     deviceId: keys.deviceId,
     deviceName,
     group,
+    access: input.access,
     catalogPublicKey: keys.ckPublicKey,
     catalogPrivateKey: keys.ckPrivateKey,
     secretPublicKey: keys.skPublicKey,

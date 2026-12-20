@@ -75,6 +75,8 @@ test('benchmarks trusted popup rendering and search for 10,000 synthetic entries
       if (message?.type === 'passmesh:catalog')
         return {
           ok: true,
+          access: 'read',
+          proposalsThrough: 0,
           entries: Array.from({ length: 10_000 }, (_, i) => ({
             id: `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`,
             path: `synthetic/entry-${String(i).padStart(5, '0')}`,

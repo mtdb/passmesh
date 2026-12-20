@@ -8,6 +8,7 @@ export type PendingEnrollment = {
   deviceId: string;
   deviceName: string;
   group: string;
+  access: 'read' | 'write';
   catalogPublicKey: string;
   catalogPrivateKey: string;
   secretPublicKey: string;

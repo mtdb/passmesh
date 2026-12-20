@@ -5,9 +5,25 @@ import io.github.mtdb.passmesh.go.mobile.HostKey
 import io.github.mtdb.passmesh.go.mobile.JoinCode
 import io.github.mtdb.passmesh.go.mobile.Mobile
 import io.github.mtdb.passmesh.go.mobile.SecretKey
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** The names of one entry, copied from a verified catalog. It never holds field values. */
-data class CatalogEntry(val path: String, val fields: List<String>)
+data class CatalogEntry(
+    val path: String,
+    val fields: List<String>,
+    val id: String = "",
+    val sha256: String = "",
+)
+
+data class PendingProposal(
+    val id: String,
+    val operation: String,
+    val entryId: String,
+    val path: String,
+    val seq: Long,
+    val status: String = "pending",
+)
 
 /** The current code of an otp field and how long it stays valid. */
 data class OneTimeCode(val code: String, val secondsLeft: Long)
@@ -45,6 +61,8 @@ class UnlockedKey internal constructor(internal val native: SecretKey) {
 
 /** A field value that keeps OTP seeds inside core and only exposes generated codes. */
 class VerifiedField internal constructor(private var bytes: ByteArray, val isOtp: Boolean) {
+    fun storedBytes(): ByteArray = bytes.clone()
+
     fun display(nowSeconds: Long): OneTimeCode? =
         if (!isOtp) null
         else
@@ -67,12 +85,17 @@ class VerifiedField internal constructor(private var bytes: ByteArray, val isOtp
 }
 
 object Reader {
-    fun enroll(directory: String, name: String, group: String, passphrase: ByteArray): Enrollment =
-        coreCall {
-            Mobile.enroll(directory, name, group, passphrase).let {
-                Enrollment(it.request, it.requestCode, it.ck)
-            }
+    fun enroll(
+        directory: String,
+        name: String,
+        group: String,
+        access: String,
+        passphrase: ByteArray,
+    ): Enrollment = coreCall {
+        Mobile.enrollWithAccess(directory, name, group, access, passphrase).let {
+            Enrollment(it.request, it.requestCode, it.ck)
         }
+    }
 
     fun isEnrolled(directory: String): Boolean = Mobile.isEnrolled(directory)
 
@@ -106,6 +129,68 @@ object Reader {
 
 /** Calls on a device and its keys must be serialized by the caller. */
 class ReaderDevice internal constructor(private val native: Device) {
+    fun access(): String = coreCall { native.access() }
+
+    fun pending(ck: ByteArray): List<PendingProposal> = coreCall {
+        val bytes = native.pending(ck)
+        try {
+            val array = JSONArray(bytes.toString(Charsets.UTF_8))
+            (0 until array.length()).map { i ->
+                val item = array.getJSONObject(i)
+                PendingProposal(
+                    item.getString("id"),
+                    item.getString("op"),
+                    item.getString("entry_id"),
+                    item.getString("path"),
+                    item.getLong("seq"),
+                    item.optString("status", "pending"),
+                )
+            }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    fun resolvePending(ids: List<String>) = coreCall {
+        native.resolvePending(JSONArray(ids).toString().toByteArray(Charsets.UTF_8))
+    }
+
+    fun proposeCreate(
+        path: String,
+        names: List<String>,
+        values: List<String>,
+        key: UnlockedKey,
+        ck: ByteArray,
+    ): String = coreCall {
+        native.propose("create", "", path, fieldsJson(names, values), key.native, ck)
+    }
+
+    fun proposeUpdate(
+        entryId: String,
+        names: List<String>,
+        values: List<String>,
+        key: UnlockedKey,
+        ck: ByteArray,
+    ): String = coreCall {
+        native.propose("update", entryId, "", fieldsJson(names, values), key.native, ck)
+    }
+
+    fun proposeDelete(entryId: String, key: UnlockedKey, ck: ByteArray): String = coreCall {
+        native.propose("delete", entryId, "", ByteArray(0), key.native, ck)
+    }
+
+    private fun fieldsJson(names: List<String>, values: List<String>): ByteArray {
+        require(names.size == values.size)
+        return JSONArray()
+            .apply {
+                names.indices.forEach { index ->
+                    put(JSONObject().put("name", names[index]).put("value", values[index]))
+                }
+            }
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+    }
+
     fun request(): String = coreCall { native.request() }
 
     fun requestCode(): String = coreCall { native.requestCode() }
@@ -146,7 +231,12 @@ class ReaderDevice internal constructor(private val native: Device) {
             val entry = native.entry(i.toLong())
             val fields = entry.fieldCount()
             require(fields in 0..Int.MAX_VALUE.toLong())
-            CatalogEntry(entry.path, (0 until fields.toInt()).map { entry.fieldName(it.toLong()) })
+            CatalogEntry(
+                entry.path,
+                (0 until fields.toInt()).map { entry.fieldName(it.toLong()) },
+                entry.id,
+                entry.hash(),
+            )
         }
     }
 

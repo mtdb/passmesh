@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="writer_access_required">This device does not have write access.</string>
+    <string name="proposal_waiting">Waiting for the master to review this change.</string>
     <string name="app_name">passmesh</string>
     <string name="screen_lock_required">Set a screen lock and unlock your device to use passmesh.</string>
     <string name="screen_lock_settings">Open security settings</string>
-    <string name="join_intro">Create this phone\'s read-only enrollment request.</string>
+    <string name="join_intro">Create an enrollment request for this phone.</string>
+    <string name="device_access">Access</string>
+    <string name="read_only">Read only</string>
+    <string name="read_write">Read and write</string>
+    <string name="write_access_consequence">This phone can add, change and delete entries it can read.</string>
     <string name="device_name">Device name</string>
     <string name="access_group">Access group</string>
     <string name="access_group_help">Devices in the same group can read the same shared secrets. Use the same name to share access with another device.</string>
@@ -19,7 +25,7 @@
     <string name="compare_codes_instructions">The computer will show a code. Before continuing, check that it matches this one:</string>
     <string name="codes_do_not_match">If the codes do not match, cancel the operation.</string>
     <string name="join_vault_step">3. Join the vault</string>
-    <string name="join_vault_instructions">After approving the device and registering its read-only key on the computer, scan or paste the join code shown there.</string>
+    <string name="join_vault_instructions">After approving the device and registering its repository key on the computer, scan or paste the join code shown there.</string>
     <string name="show_request">Show full request</string>
     <string name="hide_request">Hide full request</string>
     <string name="join_code">Master join code</string>
@@ -35,6 +41,15 @@
     <string name="unlock_title">Unlock SK</string>
     <string name="unlock">Unlock</string>
     <string name="cancel">Cancel</string>
+    <string name="delete_entry">Delete</string>
+    <string name="edit_entry">Edit</string>
+    <string name="field_name">Field name</string>
+    <string name="add_field">Add field</string>
+    <string name="save">Save</string>
+    <string name="show">Show</string>
+    <string name="delete_entry_confirmation">Delete %1$s? The master must approve this change.</string>
+    <string name="waiting_for_master">Waiting for master</string>
+    <string name="proposal_not_applied">A change was not applied. Edit again.</string>
     <string name="error_passphrase">That passphrase did not unlock the key.</string>
     <string name="error_refused">The server has not registered this device key yet.</string>
     <string name="error_not_approved">The master has not approved this device yet.</string>

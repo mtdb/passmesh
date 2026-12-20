@@ -1,12 +1,12 @@
 # passmesh Browser Extension
 
-**Status:** first release, 20 December 2026. A Chromium reader; what remains is listed under [Remaining work](#remaining-work).
+**Status:** Chromium reader and trusted writer controls implemented. Writer support validates, signs and encrypts proposals, pushes only the device inbox branch, offers create/edit/delete controls and tracks encrypted pending metadata. The browser-generated proposal interoperability test and writer UI flow through the Go master inbox pass.
 
 The client uses DuckDuckGo Autofill for form detection and insertion, with a passmesh-owned reader and trusted popup. See [the adapter design](../browser/docs/duckduckgo-adapter.md) and [implementation plan](browser-implementation-plan.md).
 
 ## Goal
 
-A browser extension that browses entry names and fills logins from a passmesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
+A browser extension that browses entry names, fills logins and lets a writer submit create, edit and delete proposals from trusted extension pages. The extension is its own device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
 
 ## First version: GitHub over HTTPS
 
@@ -22,7 +22,7 @@ Extension  ->  HTTPS  ->  GitHub API
 Setup runs on the extension's options page, which opens in a tab so it survives switching to a terminal or GitHub. The toolbar popup only links to it until the master approves the device.
 
 1. Enter the GitHub repository URL.
-2. Create a fine-grained token on GitHub, limited to this repository with read-only access to contents, and paste it.
+2. Create a fine-grained token on GitHub, limited to this repository. Read-only enrollment needs Contents: read; a write request needs Contents: read and write. GitHub cannot limit the token to one branch.
 3. The extension creates its CK and SK. The user chooses a passphrase for SK.
 4. The extension shows a request file and code. The user approves it on the master and chooses the groups for this browser.
 5. The user enters the master fingerprint and checks for approval, which synchronizes the verified catalog. The first verified sync marks the device as approved. "Start over" removes the local enrollment during steps 4 and 5.
@@ -66,7 +66,7 @@ Chrome stops an idle service worker after about 30 seconds. So that a timed unlo
 
 ## Autofill integration
 
-Links between entries and websites are kept only in this browser profile, as [Core section 9](core.md#9-websites) describes; the vault holds no website addresses. The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and can create an exact-origin binding using only the origin derived from the pending browser document, never a page-supplied origin. The popup and options page also manage exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout and survive worker restarts, as described under "Keys in the browser". Only encrypted catalog bytes are persisted; restoring them always repeats decryption, signature, fingerprint, format and rollback checks. A worker that Chrome restarts restores the cached catalog before it answers a fill request. A failed network sync is not reported as a successful sync. Extension storage is limited to 10 MB; if the encrypted catalog cache does not fit, the sync fails with a storage error and keeps the previous rollback state and cache.
+Links between entries and websites are kept only in this browser profile, as [Core section 9](core.md#9-websites) describes; the vault holds no website addresses. The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and exact-origin bindings. Writer proposal messages are restricted to trusted extension pages and checked against verified catalog access; page-password capture is not implemented. Create, edit and delete controls are available to writers, with pending markers, a not-applied notice and a distinct unknown-outcome notice when the master outcome has been evicted. Creating from This site keeps the exact HTTPS origin in CK-encrypted pending metadata and promotes it to a local link after the master publishes the entry. Field values stay in memory and go only into proposal requests. Unlocks use the selected absolute timeout and survive worker restarts. Only encrypted catalog bytes and CK-encrypted pending metadata are persisted; restoring the catalog repeats decryption, signature, fingerprint, format and rollback checks. Extension storage is limited to 10 MB.
 
 The manifest requests `activeTab`, `alarms` (to end a stored unlock at its deadline), `favicon`, and `storage`, plus host access to `https://api.github.com` and every HTTPS site.
 
@@ -85,7 +85,9 @@ A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key
 
 ## Remaining work
 
-The popup supports path search, explicit per-field reveal and copy, and inline unlock. The options page supports selectable secret-key timeouts, including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, and failure and recovery cases, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md).
+The popup supports path search, explicit per-field reveal and copy, and inline unlock. The options page supports selectable secret-key timeouts, including one-time use for fills, reveals and writes, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, writer access and the Go-backed browser proposal flow, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md).
+
+The Go-backed writer E2E uses synthetic keys and a temporary sample repository. The master catalog retains up to 100 explicit proposal outcomes per device; the browser resolves only an exact sequence outcome and reports an evicted outcome as unknown. A manual write check against a private GitHub test repository remains outstanding. See the [acceptance test map](../browser/docs/acceptance-tests.md) for test coverage.
 
 On 20 December 2026, `scripts/check-github-live.sh` read the catalog and every entry from a private test repository on GitHub at one pinned commit, and the extension's enrollment, sync and fill flow was tested by hand against GitHub.
 

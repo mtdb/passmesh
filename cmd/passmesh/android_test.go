@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/user"
 	"path/filepath"
@@ -10,6 +11,72 @@ import (
 	"passmesh/internal/format"
 	"passmesh/mobile"
 )
+
+// TestAndroidWriter exercises the gomobile-bound writer API against the real master CLI and local SSH server.
+func TestAndroidWriter(t *testing.T) {
+	server := newSSHServer(t)
+	master, url, fingerprint := newSSHVault(t, server)
+	phone := t.TempDir()
+	enrollment, err := mobile.EnrollWithAccess(phone, "Writer Pixel", "work", "write", []byte("p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := must[*format.Request](t)(format.ParseRequest(
+		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
+	server.allow(request.SSHKey, "git-upload-pack*|git-receive-pack*")
+	master.ok("device", "add", enrollment.Request, "--access", "write", "--force")
+	joinText := lastLine(master.stderr)
+	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(joinText))
+	equal(t, "URL", code.URL, url)
+	equal(t, "master", code.Master, fingerprint)
+	device := must[*mobile.Device](t)(mobile.Load(phone))
+	if err := device.Join(code, enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
+	defer key.Wipe()
+	fields, err := json.Marshal([]format.Field{{Name: "password", Value: "synthetic from Android"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposalID, err := device.Propose("create", "", "work/from-android", fields, key, enrollment.CK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master.ok("inbox", "apply", "--force")
+	if err := device.Sync(enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.Open(enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i := 0; i < must[int](t)(device.EntryCount()); i++ {
+		listing := must[*mobile.Listing](t)(device.Entry(i))
+		if listing.Path == "work/from-android" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("master-applied Android proposal missing from catalog")
+	}
+	secret := must[*mobile.Secret](t)(device.OpenEntry("work/from-android", key))
+	if secret.FieldCount() != 1 || string(secret.FieldValue(0)) != "synthetic from Android" {
+		t.Fatalf("Android proposal content = %#v", secret)
+	}
+	secret.Forget()
+	pending := must[[]byte](t)(device.Pending(enrollment.CK))
+	if !strings.Contains(string(pending), `"status":"applied"`) {
+		t.Fatalf("pending applied outcome = %s", pending)
+	}
+	if err := device.ResolvePending([]byte(`["` + proposalID + `"]`)); err != nil {
+		t.Fatal(err)
+	}
+	pending = must[[]byte](t)(device.Pending(enrollment.CK))
+	if string(pending) != "[]" {
+		t.Fatalf("pending after consuming outcome = %s", pending)
+	}
+}
 
 // TestAndroidEnrollment is test A7 of docs/android.md, with the rejections
 // in mobile's TestEnrollmentErrors. It enrolls the app's Go core through the CLI: the request
@@ -34,6 +101,15 @@ func TestAndroidEnrollment(t *testing.T) {
 	}
 	request := must[*format.Request](t)(format.ParseRequest(
 		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
+	writeRequest := *request
+	writeRequest.Access = "write"
+	writeText := format.ToText(format.RequestPrefix, must[[]byte](t)(format.Encode(writeRequest, format.MaxRequestSize)))
+	_, writeCanceled := master.runWith("", []string{"y", "n"}, "device", "add", writeText)
+	if writeCanceled == exitOK {
+		t.Fatal("write access request was approved without confirmation")
+	}
+	contains(t, "write approval warning", master.stderr, "This request asks for write access")
+	contains(t, "write approval cancellation", master.stderr, "cancelled")
 	server.allow(request.SSHKey, "git-upload-pack*")
 	// The new group is created automatically. The master compares the request,
 	// confirms deploy-key registration, and publishes the empty access grant.
@@ -132,6 +208,17 @@ func TestDeployKeyPage(t *testing.T) {
 		if got := deployKeyPage(url); got != want {
 			t.Errorf("deployKeyPage(%q) = %q, want %q", url, got, want)
 		}
+	}
+}
+
+func TestDeployKeyAccessInstructions(t *testing.T) {
+	read := strings.Join(deployKeyAccessInstructions("read"), " ")
+	write := strings.Join(deployKeyAccessInstructions("write"), " ")
+	if !strings.Contains(read, "read-only access") || strings.Contains(read, "deploy key with write access") {
+		t.Fatalf("read instructions: %q", read)
+	}
+	if !strings.Contains(write, "write access") || !strings.Contains(write, "Protect main") {
+		t.Fatalf("write instructions: %q", write)
 	}
 }
 

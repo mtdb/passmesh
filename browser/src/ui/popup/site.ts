@@ -1,7 +1,7 @@
 // "This site" tab: the entries linked to the active tab's exact HTTPS origin.
 // A link is required before the site can request a fill.
 
-import { type CatalogEntryView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
+import { type CatalogView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { type EntryIcons, loadEntryIcons, saveEntryIcon } from '../entry-icons.js';
 import { setIcon } from '../icons.js';
@@ -9,7 +9,7 @@ import { cachedFavicon, preferredIcon, siteIcon } from './site-icon.js';
 
 type SiteContext = {
   panel: HTMLElement;
-  catalog: CatalogEntryView[];
+  catalog: CatalogView;
   origin: string;
   faviconPage: string | null;
   images: EntryIcons;
@@ -18,10 +18,11 @@ type SiteContext = {
 
 export async function renderSiteTab(
   panel: HTMLElement,
-  catalog: CatalogEntryView[] | null,
+  catalog: CatalogView | null,
   origin: string | null,
   faviconPage: string | null = null,
   notice = '',
+  createEntry?: () => void,
 ): Promise<void> {
   panel.replaceChildren();
   if (origin === null) {
@@ -55,6 +56,11 @@ export async function renderSiteTab(
   const saved = only ? context.images[only.entryId] : undefined;
   if (saved) tile.replaceWith(siteIcon(hostname, faviconPage, saved));
   panel.append(site, linkedHeading, linkedList(context, linked), linkForm(context, linked), context.status);
+  if (catalog.access === 'write' && createEntry) {
+    const create = createButton('Create entry for this site', 'primary');
+    create.addEventListener('click', createEntry);
+    panel.prepend(create);
+  }
   panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
 }
 

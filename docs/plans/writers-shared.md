@@ -87,10 +87,13 @@ alternative of also encrypting to the writer itself).
 
 - Policy device: `"access": "read" | "write"`, missing means `read`;
   `"proposals_through": N` is the highest `seq` that the master has processed
-  (applied or rejected) for that device.
-- Catalog: `"access"` and `"proposals_through"` for the device itself. The
-  catalog is master-signed, so the device learns its access level from a
-  verified source and can clear its pending list.
+  (applied or rejected) for that device. `"proposal_outcomes"` stores the last
+  100 `{ "seq": N, "status": "applied|conflict|rejected" }` results.
+- Catalog: `"access"`, `"proposals_through"` and the same bounded
+  `"proposal_outcomes"` for the device itself. Missing outcomes default to an
+  empty list. A client resolves a pending item only from its exact outcome; if
+  the through watermark passed it but its outcome was evicted, the result is
+  unknown and the client never infers success from an entry hash.
 - Request: optional `"access": "write"`. The request only asks; the master
   decides, as it does for `group`.
 
@@ -147,7 +150,9 @@ one commit:
   do now.
 - Set `proposals_through` to the highest processed `seq` for each device, even
   for rejected proposals, so a rejected proposal is never retried. Rebuild that
-  device's catalog so the device learns the result.
+  device's catalog so the device learns the result. Add one status outcome for
+  each authenticated, structurally identifiable new sequence; retain the last
+  100 and evict older ones. A duplicate sequence gets one `rejected` result.
 - Report every rejection with its reason. Never include a secret value or entry
   name in logs or errors; the path appears only in the master's own terminal
   output, as other commands already do.

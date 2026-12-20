@@ -4,8 +4,8 @@
 // queue; operation epochs discard results that a sync, lock or reset made stale.
 
 import * as openpgp from 'openpgp';
-import { unlockPrivateKey } from '../core/crypto.js';
-import type { Catalog } from '../core/format.js';
+import { encryptProposal, parsePublicKey, unlockPrivateKey } from '../core/crypto.js';
+import type { Catalog, Proposal } from '../core/format.js';
 import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
 import { ReaderCore, ReaderSyncError } from '../core/reader.js';
@@ -178,6 +178,24 @@ export async function restoreVault(): Promise<Catalog | null> {
 
 export function syncedCatalog(): Catalog | null {
   return reader?.catalog ?? null;
+}
+
+/** Signs and pushes one proposal only after checking the last verified catalog's access. */
+export async function pushProposal(proposal: Proposal, passphrase: string | null): Promise<boolean> {
+  return runSerialized(async () => {
+    const target = await loadReader();
+    if (target === null || target.catalog?.access !== 'write') return false;
+    const context = target.core.acceptedWriterContext();
+    if (context === null || context.catalog.access !== 'write' || context.catalog.device_id !== proposal.device_id)
+      return false;
+    const enrollment = await readPinnedEnrollment();
+    if (enrollment === null || enrollment.deviceId !== proposal.device_id) return false;
+    const master = await parsePublicKey(context.masterPublicKey);
+    const ciphertext = await target.session.withKey(passphrase, (key) => encryptProposal(proposal, key, master));
+    const github = new GitHubReader(parseRepository(enrollment.repository), enrollment.token);
+    await github.pushProposal(proposal.device_id, proposal.id, ciphertext);
+    return true;
+  });
 }
 
 export function currentReadEpoch(): number {
