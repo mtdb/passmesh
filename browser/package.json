@@ -2,7 +2,7 @@
   "name": "passmesh-browser",
   "private": true,
   "version": "0.0.0",
-  "description": "passmesh browser extension (experimental reader, synthetic data only)",
+  "description": "passmesh browser extension",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {

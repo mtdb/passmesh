@@ -71,9 +71,9 @@ function manifest(variant) {
   const readerTest = variant === 'reader-test';
   return {
     manifest_version: 3,
-    name: harness ? 'passmesh test harness (TEST ONLY)' : 'passmesh (alpha)',
+    name: harness ? 'passmesh test harness (TEST ONLY)' : 'passmesh',
     version: '0.0.0',
-    description: 'Experimental reader.',
+    description: 'Fill logins from a passmesh vault.',
     // documentId messaging: 106. checkVisibility options: 121. action.openPopup: 127.
     minimum_chrome_version: '127',
     background: { service_worker: 'background.js' },
