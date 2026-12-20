@@ -12,6 +12,8 @@ This document defines what every client shares: the security model, keys, file f
 | [Android app](android.md) | First release; reader |
 | [Browser extension](browser-extension.md) | First release; Chromium reader over the GitHub API |
 
+The clients share one version and are released together; see [Releases](release.md).
+
 MUST marks a requirement. Everything here is decided.
 
 ## 1. Model

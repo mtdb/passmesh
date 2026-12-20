@@ -47,6 +47,7 @@ var masterCompletions = []struct {
 	want  string
 }{
 	{[]string{"show", ""}, "dev|dev/|home/|my bank/"},
+	{[]string{"--"}, "--help|--no-prompt|--version"},
 	{[]string{"show", "de"}, "dev|dev/"},
 	{[]string{"show", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
 	{[]string{"show", "dev/gitl"}, "dev/gitlab"},

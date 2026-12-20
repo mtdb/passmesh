@@ -1,5 +1,5 @@
 // Builds the unpacked extensions:
-//   dist/extension  production-shaped spike (login and TOTP only, no capture)
+//   dist/extension  the production extension (login and TOTP only, no capture)
 //   dist/harness    TEST-ONLY probe of upstream capture and card filling
 // Upstream DuckDuckGo Autofill is bundled from its pinned source; its own build
 // is not run. Output is deterministic: no timestamps, no source maps.
@@ -11,6 +11,9 @@ import { build } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
+// One version for every client, from the repository's VERSION file.
+const version = (await readFile(join(root, '..', 'VERSION'), 'utf8')).trim();
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('VERSION must be MAJOR.MINOR.PATCH');
 
 const licenses = {
   'duckduckgo-autofill.md': 'node_modules/@duckduckgo/autofill/LICENSE.md',
@@ -72,7 +75,7 @@ function manifest(variant) {
   return {
     manifest_version: 3,
     name: harness ? 'passmesh test harness (TEST ONLY)' : 'passmesh',
-    version: '0.0.0',
+    version,
     description: 'Fill logins from a passmesh vault.',
     // documentId messaging: 106. checkVisibility options: 121. action.openPopup: 127.
     minimum_chrome_version: '127',

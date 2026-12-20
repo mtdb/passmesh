@@ -31,6 +31,8 @@ make browser-pack
 Install dependencies with `cd browser && pnpm install --frozen-lockfile` first.
 The command builds and audits the extension, leaving the unpacked extension in
 `browser/dist/extension` and a ZIP at `browser/dist/passmesh-extension.zip`.
+The manifest version comes from the repository's `VERSION` file; release
+ZIPs are built by `make release` ([../docs/release.md](../docs/release.md)).
 In Chromium, open `chrome://extensions`, enable **Developer mode**, choose
 **Load unpacked**, and select `browser/dist/extension`. Alternatively, extract
 the ZIP and select the extracted directory. Rebuild and reload the extension

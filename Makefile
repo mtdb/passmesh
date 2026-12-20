@@ -2,6 +2,8 @@
 #   make build && sudo make install PREFIX=/usr/local
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
+# One version for every client.
+VERSION := $(shell cat VERSION)
 
 # Android: the SDK, and the emulator for manual tests.
 ANDROID_HOME ?= $(HOME)/Android/Sdk
@@ -9,12 +11,12 @@ AVD ?= passmesh-api33
 AVD_IMAGE ?= system-images;android-33;default;x86_64
 export ANDROID_HOME
 
-.PHONY: build test install setup-zsh android-avd android-emulator android-run browser-pack
+.PHONY: build test install setup-zsh android-avd android-emulator android-run browser-pack release
 
 # A static, reproducible binary and its completion files.
 build:
 	mkdir -p dist/completions
-	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o dist/passmesh ./cmd/passmesh
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w -buildid= -X main.version=$(VERSION)' -o dist/passmesh ./cmd/passmesh
 	dist/passmesh completion bash >dist/completions/passmesh
 	dist/passmesh completion zsh >dist/completions/_passmesh
 	dist/passmesh completion fish >dist/completions/passmesh.fish
@@ -29,6 +31,11 @@ browser-pack:
 	python3 browser/scripts/package.py
 	@echo 'Unpacked extension: browser/dist/extension'
 	@echo 'ZIP archive: browser/dist/passmesh-extension.zip'
+
+# The release files for VERSION, from a clean checkout tagged v$(VERSION).
+# See docs/release.md.
+release:
+	./scripts/release.sh
 
 # Does not build, so that "sudo make install" never runs the compiler as root.
 install:

@@ -31,6 +31,9 @@ const (
 	exitConflict
 )
 
+// version is set by "make build" from the VERSION file.
+var version = "dev"
+
 var (
 	errUsage  = errors.New("wrong usage")
 	errFailed = errors.New("not finished")

@@ -39,12 +39,12 @@ Record each result in the plan's evidence table when it is done, and remove it f
 
 ## Milestone 5: release
 
-The steps are described in [Milestone 5 release](android-implementation-plan.md#milestone-5-release).
+The steps are described in [Milestone 5 release](android-implementation-plan.md#milestone-5-release), and the commands in [Releases](release.md).
 
 - [ ] Build the release from a clean checkout, including the AAR from source, and confirm that no debug sample or test key is packaged.
 - [ ] Smoke-test the minified APK on a physical arm64 device and the x86_64 emulator.
 - [ ] Repeat the live GitHub transport check on the release candidate.
 - [ ] Create the release signing key, keep it and its password outside the checkout and back it up offline.
 - [ ] Complete and record the security review.
-- [ ] Tag the release, sign the APK, verify it with `apksigner`, and test a clean installation and an upgrade from the previous release.
+- [ ] Tag the release, build and sign it with `make release`, and test a clean installation and an upgrade from the previous release.
 - [ ] Publish the APK and its checksum in the GitHub release, with the signer certificate fingerprint, version and supported ABIs in the release notes.

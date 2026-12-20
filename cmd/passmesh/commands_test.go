@@ -142,6 +142,9 @@ func TestArguments(t *testing.T) {
 	m.fails(exitError, "nothing") // an entry, but there is no vault
 	contains(t, "help", m.ok("help"), "Master only")
 	contains(t, "command help", m.ok("insert", "--help"), "--group <name>")
+	if got := m.ok("--version"); got != "passmesh dev\n" {
+		t.Errorf("--version printed %q", got)
+	}
 }
 
 func TestSKTimeout(t *testing.T) {

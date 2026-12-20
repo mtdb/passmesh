@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// One version for every client, from the repository's VERSION file. The
+// version code must grow with each release: MAJOR * 10000 + MINOR * 100 + PATCH.
+val passmeshVersion: String = rootDir.parentFile.resolve("VERSION").readText().trim()
+val passmeshVersionCode: Int =
+    Regex("""(\d+)\.(\d{1,2})\.(\d{1,2})""").matchEntire(passmeshVersion)?.destructured?.let {
+        (major, minor, patch) ->
+        major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+    } ?: error("VERSION must be MAJOR.MINOR.PATCH, with MINOR and PATCH below 100")
+
 android {
     namespace = "io.github.mtdb.passmesh"
     compileSdk {
@@ -14,8 +23,8 @@ android {
         applicationId = "io.github.mtdb.passmesh"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = passmeshVersionCode
+        versionName = passmeshVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

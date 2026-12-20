@@ -38,6 +38,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
+| `--version` | Print the version, which `make build` takes from the `VERSION` file ([Releases](release.md)) | no |
 
 ### Reader setup
 
@@ -242,7 +243,7 @@ M1, M2 and M3 are done. These items remain:
 
 | Milestone | Open |
 | --- | --- |
-| M4 | Release archives with SHA-256 checksums, published as GitHub releases. `make build` already builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
+| M4 | The first GitHub release. `make release` builds the archives and checksums ([Releases](release.md)); `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
 
 ### Tests

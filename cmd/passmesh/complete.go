@@ -287,7 +287,7 @@ func (c *completion) firstWords(role vault.Role, typed []string) []string {
 // commandNames returns the possible next words of a command name.
 func (c *completion) commandNames(role vault.Role, typed []string) []string {
 	if len(typed) == 0 && strings.HasPrefix(c.word, "-") {
-		return []string{"--no-prompt", "--help"}
+		return []string{"--no-prompt", "--help", "--version"}
 	}
 	var names []string
 	if len(typed) == 0 {

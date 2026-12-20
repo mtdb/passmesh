@@ -305,6 +305,10 @@ func (a *app) dispatch(args []string) error {
 		a.printHelp()
 		return nil
 	}
+	if args[0] == "--version" {
+		fmt.Fprintln(a.out, "passmesh", version)
+		return nil
+	}
 	c, rest, err := resolveCommand(args)
 	if err != nil {
 		return err
@@ -391,5 +395,6 @@ func (a *app) printHelp() {
 			}
 		}
 	}
-	fmt.Fprintln(a.out, "\nRun \"passmesh <command> --help\" for the options of a command.")
+	fmt.Fprintln(a.out, "\nRun \"passmesh <command> --help\" for the options of a command,")
+	fmt.Fprintln(a.out, "and \"passmesh --version\" for the version.")
 }
