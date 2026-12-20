@@ -49,8 +49,20 @@ case with a new reader that has no saved state:
 
 Use a dedicated private repository containing only the generated `repository/`
 files, a disposable read-only deploy key and a fine-grained token with Contents
-read access to that repository. Do not upload `keys/` or `sample.json`. Keep the
-sample and credential files locally, outside the checkout. Run:
+read access to that repository. Do not upload `keys/` or `sample.json`. For a
+persistent local setup, keep the generated sample and credentials in the
+Git-ignored `.local/github-test/` directory, with directory permissions `700`
+and private key and token permissions `600`. This directory contains secrets:
+do not force-add it to Git or share it. The expected files are `deploy_key`,
+`github-token`, `host_key` (a verified public SSH host key in known-hosts
+format), and `sample/`. The remote must contain this same sample's `repository/`
+files. Once configured, run all three checks with:
+
+```sh
+scripts/check-github-live.sh OWNER/REPOSITORY
+```
+
+To run the checks individually:
 
 ```sh
 scripts/check-lazy-fetch.sh git@github.com:OWNER/REPOSITORY.git /path/to/deploy-key
@@ -67,7 +79,7 @@ transport. These checks contact GitHub and are not part of the normal gate.
 The Android go-git transport can be checked separately against the same kind
 of throwaway private repository. Provide the SSH URL, disposable deploy key,
 and an explicit public host-key file (for example, a reviewed GitHub host key
-copied into a temporary file). The test does not consult the user's SSH
+stored locally). The test does not consult the user's SSH
 configuration or known-hosts files:
 
 ```sh
@@ -78,5 +90,5 @@ PASSMESH_GITHUB_HOST_KEY_FILE=/path/to/pinned-host-key \
 go test ./internal/git/fetch -run '^TestGitHubLazyRead$' -count=1
 ```
 
-Keep both key files outside the repository. The test checks that the shallow
+Keep both key files out of Git. The test checks that the shallow
 filtered fetch omits blobs and reading one entry fetches only that blob.

@@ -2,6 +2,7 @@
 .idea/
 .vscode/
 .quality/
+.local/
 .repowise/*
 !.repowise/config.yaml
 !.repowise/policies.yaml
