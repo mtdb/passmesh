@@ -244,7 +244,6 @@ M1, M2 and M3 are done. These items remain:
 
 | Milestone | Open |
 | --- | --- |
-| M0 | Run `scripts/check-lazy-fetch.sh` against a private GitHub repository with a read-only deploy key |
 | M4 | `pass` import, which has no agreed command yet |
 | M4 | Packages for distributions. `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
@@ -325,4 +324,4 @@ Tried on 13 December 2026 with synthetic data, GopenPGP 3.5.2, GnuPG 2.4.9 and O
 
 The automated tests also cover the Secret Service with GNOME Keyring, SSH with restricted keys against a local `sshd`, and completion in bash, zsh and fish.
 
-Not yet checked: anything involving GitHub, KWallet and KeePassXC, and copying with a real clipboard.
+On 20 December 2026, `scripts/check-lazy-fetch.sh` passed against a private GitHub repository with synthetic data and a read-only deploy key: the partial clone left all six blobs undownloaded, and reading each of two entries fetched only that entry. This is a measurement, not a guarantee of future GitHub behavior. KWallet, KeePassXC and copying with a real clipboard remain unchecked here.

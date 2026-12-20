@@ -162,7 +162,7 @@ Milestone 1 compared the candidates and the choices were approved on 15 December
 | Need | Choice | Measured |
 | --- | --- | --- |
 | OpenPGP | GopenPGP v3, through the shared Go code and `gomobile` (part of the Go project) | On the Android 13 emulator, the sample vault's catalog and entry open with the CLI's profile, and the catalogs and entries signed by the device's own CK or SK, or by the master and the device, are rejected. The Go core adds about 5 MB to each ABI; a release APK is about 7 MB per ABI. |
-| Git over SSH | go-git v5 with `golang.org/x/crypto/ssh` | A shallow fetch with the `blob:none` filter downloads no file content; one file is then fetched by its object ID through go-git's upload-pack plumbing, because go-git cannot fetch withheld objects by itself. This needs a server that allows wanting reachable objects: GitHub advertises `allow-reachable-sha1-in-want` and `filter`. Over SSH with a deploy key it remains Core's open question. |
+| Git over SSH | go-git v5 with `golang.org/x/crypto/ssh` | A shallow fetch with the `blob:none` filter downloads no file content; one file is then fetched by its object ID through go-git's upload-pack plumbing, because go-git cannot fetch withheld objects by itself. This needs a server that allows wanting reachable objects. A live test on 20 December 2026 confirmed the fetch and a single-entry read against a private GitHub repository with a read-only deploy key. |
 | QR scanning | CameraX with ZXing's core library | Pure Java, so F-Droid builds it without native code. |
 | Kotlin formatting | ktfmt, run from its library by a Gradle task | |
 

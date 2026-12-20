@@ -44,3 +44,39 @@ case with a new reader that has no saved state:
 | `join` | Fail to join the changed repository |
 | `sync` | Join the genuine repository, then fail to sync to the changed one and keep the accepted version |
 | `entry` | Join the genuine repository, sync to the changed one, then fail to open the entry at `path` |
+
+## Optional live GitHub checks
+
+Use a dedicated private repository containing only the generated `repository/`
+files, a disposable read-only deploy key and a fine-grained token with Contents
+read access to that repository. Do not upload `keys/` or `sample.json`. Keep the
+sample and credential files locally, outside the checkout. Run:
+
+```sh
+scripts/check-lazy-fetch.sh git@github.com:OWNER/REPOSITORY.git /path/to/deploy-key
+cd browser
+node scripts/check-github-live.mjs OWNER/REPOSITORY /path/to/sample /path/to/token-file
+```
+
+The first check measures the CLI's Git partial clone and tests that the deploy
+key cannot write. The second uses the extension's GitHub transport to compare
+the pinned-commit vault, reader catalog and entries against the local sample.
+It does not exercise browser UI, cryptographic verification or Android's go-git
+transport. These checks contact GitHub and are not part of the normal gate.
+
+The Android go-git transport can be checked separately against the same kind
+of throwaway private repository. Provide the SSH URL, disposable deploy key,
+and an explicit public host-key file (for example, a reviewed GitHub host key
+copied into a temporary file). The test does not consult the user's SSH
+configuration or known-hosts files:
+
+```sh
+PASSMESH_GITHUB_LAZY_TEST=1 \
+PASSMESH_GITHUB_REPOSITORY=git@github.com:OWNER/REPOSITORY.git \
+PASSMESH_GITHUB_KEY_FILE=/path/to/deploy-key \
+PASSMESH_GITHUB_HOST_KEY_FILE=/path/to/pinned-host-key \
+go test ./internal/git/fetch -run '^TestGitHubLazyRead$' -count=1
+```
+
+Keep both key files outside the repository. The test checks that the shallow
+filtered fetch omits blobs and reading one entry fetches only that blob.

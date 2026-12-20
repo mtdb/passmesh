@@ -307,5 +307,4 @@ The user MUST confirm the latest generation shown by any reader. If the restored
 
 | Question | Needed for |
 | --- | --- |
-| Does GitHub serve lazy blob fetches reliably through a read-only deploy key? It works with Git over SSH on a local server. Measure it with `scripts/check-lazy-fetch.sh`. | Linux CLI |
 | Are entry names enough to match websites, or is an `origins` list needed in the policy and catalog? | Browser extension |
