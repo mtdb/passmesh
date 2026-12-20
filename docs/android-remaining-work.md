@@ -16,20 +16,6 @@ The instrumentation evidence for clip metadata, `FLAG_SECURE`, `allowBackup=fals
 - [ ] Test clipboard recovery after process death and force-stop.
 - [ ] Verify on a device that backup and device transfer copy no app data.
 
-### A11 — 1,000 entries
-
-The API 33 emulator measurements are recorded in the plan. The named physical-device measurement below remains.
-
-- [ ] On a named mid-range physical device and a release-like build, measure from a verified local catalog to usable rows, and from a keystroke to updated results for entry and field queries. Include Compose rendering, the Go wrapper and cache badges, and record the device, OS, build, run count and timings against the 100 ms budget.
-
-### A12 — Compatibility and access
-
-The API 33 AOSP image has no Play Services, the release dependency graph and merged manifest are clear, and the instrumentation suite passes. The manual reviews and the end-to-end run below remain.
-
-- [ ] Review screen-reader operation with TalkBack on a setup without Play Services: forms, folder and entry rows, download indicators, dialogs, search, and busy and error announcements.
-- [ ] Review large system text and the light and dark themes.
-- [ ] Run enrollment, reading, sync, status and cache clearing end to end on the API 33 image without Play Services.
-
 ### Keystore on Android 13 and 14
 
 - [ ] Verify recovery when the CK wrapping key is temporarily inaccessible, and the re-enrollment path when it is gone, for example after the screen lock is removed. See "CK on Android 13 and 14" in the plan.
