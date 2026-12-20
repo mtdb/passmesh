@@ -116,7 +116,7 @@ It creates the sample vault with the Go tests first (`testdata/README.md`). The 
 - run the JVM unit tests with `passmesh.testdata` and `passmesh.sample`, failing if either is missing;
 - keep the boundaries of section 2, checked by a Go test of `mobile`'s imports and a JUnit test of the Kotlin imports.
 
-Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone.
+Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone. The A8 delayed SSH read runs through `scripts/check-android-delay.sh` against a local sshd.
 
 For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
 

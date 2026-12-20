@@ -32,8 +32,8 @@ the Gradle property `passmesh.sample`.
 | Path | Content |
 | --- | --- |
 | `repository/` | The files of one commit |
-| `keys/` | CK and SK of the master and of one reader. The passphrase is `passmesh-test`. |
-| `sample.json` | The master fingerprint, the reader's ID, the entries that the reader must find, and the rejected cases |
+| `keys/` | CK and SK of the master and of one reader, and the reader's SSH key (`reader-ssh` private, `reader-ssh.pub` its authorized-key line). The passphrase is `passmesh-test`. |
+| `sample.json` | The master fingerprint, the reader's ID, the entries that the reader must find (including an `otp` field), and the rejected cases |
 | `rejected/<case>/` | Files that replace those of `repository/` in one case that the reader must reject |
 
 Each rejected case in `sample.json` has a `reason` and a `stage`. Start each
@@ -92,3 +92,15 @@ go test ./internal/git/fetch -run '^TestGitHubLazyRead$' -count=1
 
 Keep both key files out of Git. The test checks that the shallow
 filtered fetch omits blobs and reading one entry fetches only that blob.
+
+## Android delayed SSH read
+
+`scripts/check-android-delay.sh [DELAY_MILLIS]` runs the A8
+`DelayedSshReadTest` on a booted emulator or device. It starts a throwaway
+local sshd that serves the sample vault's repository with the reader's SSH key
+and delays every SSH command, then forwards the device's loopback port to it
+with `adb reverse`. A real entry fetch therefore blocks the Go reader while the
+test ends the session, and the test proves that `HomeState` discards the late
+reveal, copy, stored text and one-time code and does not adopt SK. It needs
+`sshd`, `git`, `ssh-keygen` and `python3`, and keeps the sample vault, host key
+and sshd configuration in a temporary directory.

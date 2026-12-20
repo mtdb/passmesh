@@ -2,13 +2,14 @@
 
 **Status:** 20 December 2026. This is the open work for the first Android release. The implementation of Milestone 4 is in place; what remains are the device checks for tests A8–A12 and the release steps of Milestone 5. The tests are defined in [Android app](android.md#tests), the evidence already recorded and the method are in the [implementation plan](android-implementation-plan.md).
 
+The remaining A8–A12 items below need a physical device, an interactive biometric prompt, a screen-lock or TalkBack review, or backup and device-transfer hardware, so they are postponed until that hardware and those manual checks are available. The A8 delayed SSH read is done and recorded in the plan.
+
 Record each result in the plan's evidence table when it is done, and remove it from this list. F-Droid distribution is not part of the first release.
 
 ## Milestone 4: device checks
 
 ### A8 — SK retention
 
-- [ ] Replace the simulated delayed read with a real delayed SSH read, and prove through `HomeState` that a session that ends during the read cannot reveal, copy, resume an OTP or reuse SK.
 - [ ] On a device, verify that SK is cleared on screen-off and device lock, after a process restart, and when the timeout expires while the app is in the background.
 
 ### A9 — Biometric unlock

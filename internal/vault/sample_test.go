@@ -1,7 +1,10 @@
 package vault
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json/v2"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"maps"
@@ -10,6 +13,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
@@ -114,6 +119,12 @@ func writeSample(t *testing.T, sampleDir string) {
 	v := newTestVault(t)
 	v.insert("dev/github", "work")
 	v.insert("home/wifi", "home")
+	v.change(func(e *Edit) error {
+		return e.SetFields("dev/github", []format.Field{
+			{Name: "password", Value: "value of dev/github"},
+			{Name: "otp", Value: "JBSWY3DPEHPK3PXP"},
+		})
+	})
 	r := v.enroll("sample reader", "work")
 	write := func(name string, data []byte) {
 		path := filepath.Join(sampleDir, name)
@@ -126,6 +137,7 @@ func writeSample(t *testing.T, sampleDir string) {
 	for name, key := range map[string]*crypto.PrivateKey{"master-sk": v.sk, "master-ck": v.ck, "reader-sk": r.sk, "reader-ck": r.ck} {
 		write("keys/"+name+".asc", must[[]byte](t)(key.Lock([]byte(samplePassphrase))))
 	}
+	writeReaderSSHKey(t, write)
 	view := must[*Vault](t)(r.Sync(v.remote, r.ck))
 	info := sampleInfo{MasterFingerprint: v.sk.Fingerprint(), ReaderID: r.Identity.DeviceID, Rejected: map[string]rejectedCase{}}
 	for _, e := range view.Catalog.Entries {
@@ -140,6 +152,21 @@ func writeSample(t *testing.T, sampleDir string) {
 		info.Rejected[name] = c.rejectedCase
 	}
 	write("sample.json", append(must[[]byte](t)(json.Marshal(info, json.Deterministic(true))), '\n'))
+}
+
+// writeReaderSSHKey adds the sample reader's throwaway SSH key, in the format
+// the Android app keeps in ssh_key, and its public line for a test server's
+// authorized_keys.
+func writeReaderSSHKey(t *testing.T, write func(string, []byte)) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	check(t, err)
+	block, err := ssh.MarshalPrivateKey(private, "")
+	check(t, err)
+	write("keys/reader-ssh", pem.EncodeToMemory(block))
+	sshPublic, err := ssh.NewPublicKey(public)
+	check(t, err)
+	write("keys/reader-ssh.pub", []byte(format.SSHKeyLine(sshPublic)+"\n"))
 }
 
 // readTree returns the files below dir by their slash-separated path.
