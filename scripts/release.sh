@@ -66,7 +66,7 @@ apk=$out/passmesh-android-$version.apk
 "$apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --out "$apk" \
   android/app/build/outputs/apk/release/app-release-unsigned.apk
 rm -f -- "$apk.idsig"
-"$apksigner" verify --print-certs "$apk" | grep -E '^Signer #1 certificate (DN|SHA-256)' >&2
+"$apksigner" verify --print-certs "$apk" | grep -E 'certificate (DN|SHA-256 digest):' >&2
 
 (cd -- "$out" && sha256sum -- * >SHA256SUMS)
 echo >&2
