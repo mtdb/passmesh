@@ -1,20 +1,12 @@
 # Android remaining work
 
-**Status:** 20 December 2026. This is the open work for the first Android release. The implementation of Milestone 4 is in place; what remains are the device checks for tests A8–A12 and the release steps of Milestone 5. The tests are defined in [Android app](android.md#tests), the evidence already recorded and the method are in the [implementation plan](android-implementation-plan.md).
+**Status:** 20 December 2026. This is the open work for the first Android release. The implementation of Milestone 4 is in place; what remains are the device checks for tests A10–A12 and the release steps of Milestone 5. The tests are defined in [Android app](android.md#tests), the evidence already recorded and the method are in the [implementation plan](android-implementation-plan.md).
 
-The remaining A8–A12 items below need a physical device, an interactive biometric prompt, a screen-lock or TalkBack review, or backup and device-transfer hardware, so they are postponed until that hardware and those manual checks are available. The A8 delayed SSH read is done and recorded in the plan. On 20 December 2026 the full instrumentation suite on the API 33 AOSP x86_64 emulator (build `TE1A.220922.034/10940250`) passed 13 tests with 5 skipped; the skips are the checks this list still tracks: interactive biometric enrollment invalidation, the per-use biometric store check, the two interactive biometric prompt tests, and the delayed SSH read when it runs without its server argument.
+The remaining A10–A12 items below need a physical device, a screen-lock or TalkBack review, or backup and device-transfer hardware, so they are postponed until that hardware and those manual checks are available. The A8 delayed SSH read and the A9 biometric checks are done and recorded in the plan. On 20 December 2026 the full instrumentation suite on the API 33 AOSP x86_64 emulator (build `TE1A.220922.034/10940250`), run with the interactive biometric arguments, passed 14 of 15 tests; the only skip is the delayed SSH read when it runs without its server argument.
 
 Record each result in the plan's evidence table when it is done, and remove it from this list. F-Droid distribution is not part of the first release.
 
 ## Milestone 4: device checks
-
-### A9 — Biometric unlock
-
-Emulator evidence for per-use Class 3 authorization, enrollment-invalidation metadata and rejection of unauthenticated cipher use is recorded in the plan. The interactive and device proofs below remain.
-
-- [ ] With biometric unlock enabled, enroll a new fingerprint and verify that the existing encrypted copy is invalidated and deleted, and that the passphrase unlocks. The interactive `BiometricEnrollmentInvalidationTest` covers this; run it with the instrumentation argument `passmesh.biometric.invalidation=true` and record the result.
-- [ ] Enable biometric unlock again, then disable it, and verify that both Keystore entries are removed.
-- [ ] Prove that a PIN alone cannot authorize the biometric SK decryption.
 
 ### A10 — Local protection
 

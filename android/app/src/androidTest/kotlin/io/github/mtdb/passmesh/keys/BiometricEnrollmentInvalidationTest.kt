@@ -76,17 +76,17 @@ class BiometricEnrollmentInvalidationTest {
             assertTrue("Encrypted synthetic key was not saved", copySaved.get())
             assertTrue(store.hasCopy())
 
+            // The tester adds a fingerprint from the security settings. ACTION_BIOMETRIC_ENROLL
+            // cannot do it: Settings closes it at once when a biometric is already enrolled.
+            // Settings gets its own task, so later tests can still bring up MainActivity.
             activity.runOnUiThread {
                 activity.startActivity(
-                    Intent(Settings.ACTION_BIOMETRIC_ENROLL)
-                        .putExtra(
-                            Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
-                            BiometricManager.Authenticators.BIOMETRIC_STRONG,
-                        )
+                    Intent(Settings.ACTION_SECURITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
 
-            val invalidationDeadline = android.os.SystemClock.uptimeMillis() + 120_000
+            val invalidationDeadline = android.os.SystemClock.uptimeMillis() + 180_000
             var invalidationObserved = false
             while (
                 !invalidationObserved &&
