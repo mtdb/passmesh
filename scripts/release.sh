@@ -60,7 +60,8 @@ make browser-pack >/dev/null
 cp browser/dist/passmesh-extension.zip "$out/passmesh-extension-$version.zip"
 
 echo "== Android $version" >&2
-android/gradlew --project-dir android --quiet assembleRelease
+# Gradle must not read stdin, which may hold the keystore password.
+android/gradlew --project-dir android --quiet assembleRelease </dev/null
 apk=$out/passmesh-android-$version.apk
 "$apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --out "$apk" \
   android/app/build/outputs/apk/release/app-release-unsigned.apk
