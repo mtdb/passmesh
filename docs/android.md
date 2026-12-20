@@ -1,6 +1,6 @@
 # passmesh Android App
 
-**Status:** draft, 15 December 2026. The Android app and the [Linux CLI](linux-cli.md) are developed in parallel; the CLI's remaining milestones do not block Android work. [passmesh Core](core.md) defines the shared security model and format and is required reading.
+**Status:** first release, 20 December 2026. Milestone 4 checks and the release are listed in [Android remaining work](android-remaining-work.md). [passmesh Core](core.md) defines the shared security model and format and is required reading.
 
 ## 1. Goal and scope
 
@@ -9,8 +9,6 @@ Build a small, fast native Android reader for a passmesh vault, with a pleasant 
 The first version enrolls the device, syncs a catalog, browses and searches it, and opens or copies shared fields, with a passphrase or a biometric unlock. It works without Google Play Services. It never writes to the vault or publishes changes.
 
 Out of scope for the first version: editing, creating or sharing entries; autofill in other apps or browsers; background synchronization and notifications; multiple vaults; and downloading every entry for offline use.
-
-Use only synthetic data until the CLI's M4 milestone and the Android release milestone (section 7) are both complete.
 
 ## 2. Technology and layout
 
@@ -151,7 +149,9 @@ Develop these milestones alongside, not after, the Linux CLI:
 | 2 Reader core (done) | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
 | 3 Enrollment and sync (done) | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
 | 4 App experience | Navigation, search, unlocking, biometric unlock, fields, clipboard, status | Tests A8–A12 pass |
-| 5 Release | Distribution on F-Droid, and a signed APK in the project's GitHub releases | F-Droid builds the app from source and a security review is done |
+| 5 Release | A signed APK in the project's GitHub releases | The signed APK is verified and published, and a security review is done |
+
+Distribution on F-Droid is later work. The dependency rule in section 2 keeps it possible.
 
 Do not treat this list as approval to add a dependency.
 

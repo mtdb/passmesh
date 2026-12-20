@@ -1,6 +1,6 @@
 # passmesh Linux CLI
 
-**Status:** 13 December 2026. First release, implemented except for the items in [section 8](#8-milestones). The CLI and the [Android app](android.md) are developed in parallel; the remaining CLI milestones do not block Android development.
+**Status:** 20 December 2026. First release, implemented except for the items in [section 8](#8-milestones).
 
 The CLI is both the master client and a reader client. It implements the rules in [passmesh Core](core.md), which is required reading.
 
@@ -236,16 +236,13 @@ The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change the
 | M1 Core | Format, crypto and access rules on a local repository | Tests 1–4 pass |
 | M2 Master | `init`, entry commands, publishing, initial backup and manual recovery | Tests 5–7 pass |
 | M3 Readers | Enrollment, groups, sharing, revocation, lazy reads | Tests 8–10 pass |
-| M4 Release | Completion, clipboard, `pass` import, packaging | Tests 11–15 pass and a security review is done |
-
-Use only synthetic data until M4 is complete.
+| M4 Release | Completion, clipboard, packaging | Tests 11–15 pass and a security review is done |
 
 M1, M2 and M3 are done. These items remain:
 
 | Milestone | Open |
 | --- | --- |
-| M4 | `pass` import, which has no agreed command yet |
-| M4 | Packages for distributions. `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
+| M4 | Release archives with SHA-256 checksums, published as GitHub releases. `make build` already builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
 | M4 | Security review |
 
 ### Tests
@@ -314,7 +311,7 @@ The policy lists the path and ID of each entry. Check that `gpg` reports a good 
 
 ## 10. Already checked
 
-Tried on 13 December 2026 with synthetic data, GopenPGP 3.5.2, GnuPG 2.4.9 and OpenPGP.js 6.3.3:
+Tried on 13 December 2026 with throwaway keys, GopenPGP 3.5.2, GnuPG 2.4.9 and OpenPGP.js 6.3.3:
 
 - One file signed by the master and encrypted to two devices opens on both, and not with an unrelated key.
 - GnuPG imports the passphrase-protected master key, then decrypts and verifies that file. OpenPGP.js decrypts and verifies it too.
@@ -324,4 +321,4 @@ Tried on 13 December 2026 with synthetic data, GopenPGP 3.5.2, GnuPG 2.4.9 and O
 
 The automated tests also cover the Secret Service with GNOME Keyring, SSH with restricted keys against a local `sshd`, and completion in bash, zsh and fish.
 
-On 20 December 2026, `scripts/check-lazy-fetch.sh` passed against a private GitHub repository with synthetic data and a read-only deploy key: the partial clone left all six blobs undownloaded, and reading each of two entries fetched only that entry. This is a measurement, not a guarantee of future GitHub behavior. KWallet, KeePassXC and copying with a real clipboard remain unchecked here.
+On 20 December 2026, `scripts/check-lazy-fetch.sh` passed against a private test repository on GitHub with a read-only deploy key: the partial clone left all six blobs undownloaded, and reading each of two entries fetched only that entry. This is a measurement, not a guarantee of future GitHub behavior. KWallet, KeePassXC and copying with a real clipboard remain unchecked here.

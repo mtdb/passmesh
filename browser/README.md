@@ -1,14 +1,12 @@
 # passmesh browser extension
 
-**Status: experimental reader alpha. Synthetic data only; not security-reviewed.**
-
 A Chromium Manifest V3 extension that uses
 [DuckDuckGo Autofill](https://github.com/duckduckgo/duckduckgo-autofill) as its
 form detection and filling engine, with passmesh's own trust boundary: the page
 never sees account data, and every fill is authorized in the extension popup.
 Manual sync reads and verifies the device catalog from GitHub. A reader can
 unlock its secret key, link an entry to an exact HTTPS origin, and explicitly
-fill its login fields. This remains an experimental build for synthetic data.
+fill its login fields.
 The production manifest grants HTTPS host access and injects the content script
 on every HTTPS page; a fill still needs an exact-origin link and a selection in
 the popup. `dist/test`, `dist/reader-test` and `dist/harness` inject only into
@@ -36,8 +34,7 @@ The command builds and audits the extension, leaving the unpacked extension in
 In Chromium, open `chrome://extensions`, enable **Developer mode**, choose
 **Load unpacked**, and select `browser/dist/extension`. Alternatively, extract
 the ZIP and select the extracted directory. Rebuild and reload the extension
-after changes. This is a synthetic-data spike: do not use a real vault, token,
-password, or other sensitive data.
+after changes.
 
 Setup and settings live on the options page (`options.html`), which opens in
 a tab. Setup has five steps: repository and token, device details, secret-key

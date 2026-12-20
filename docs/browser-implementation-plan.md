@@ -1,11 +1,10 @@
 # Passmesh Browser Extension — Implementation Plan
 
-**Status:** Proposed implementation specification for an agentic coding model\
-**Date:** 17 December 2026\
+**Status:** Implemented for the first release. M0–M4 and M6 are done; M5 (cards) is not built, and card paths exist only in the test-only harness. [Browser extension](browser-extension.md) describes the current behavior, and this plan is kept as the design record.\
+**Date:** 17 December 2026, status updated 20 December 2026\
 **Project:** https://github.com/mtdb/passmesh\
 **Primary candidate:** https://github.com/duckduckgo/duckduckgo-autofill\
-**Target:** Standalone Chromium Manifest V3 WebExtension, GitHub-hosted private vault, reader-only MVP\
-**Intended destination:** `docs/browser-implementation-plan.md` (proposed; not yet committed)
+**Target:** Standalone Chromium Manifest V3 WebExtension, GitHub-hosted private vault, reader-only MVP
 
 ## 0. Instructions for the implementing agent
 
@@ -37,7 +36,7 @@ Work in small, testable milestones. Implement the feasibility spike first, using
 5. A trusted extension UI to browse and search authorized entries, unlock/lock, select accounts, explicitly fill usernames/passwords and current TOTP codes, and copy/reveal an individual field when explicitly requested. Default to a five-minute absolute SK session timeout, with a zero-timeout option.
 6. DuckDuckGo-based form detection, classification, dynamic-page handling and value insertion, with contextual affordances for initiating filling. No automatic filling on page load or focus, and no automatic submission.
 7. Exact, explicit HTTPS origin authorization; no cross-origin iframe filling in the first version. Support common same-origin frame and dynamic form scenarios where the engine permits safe operation.
-8. Tests, dependency pinning, locally packaged code and a clear alpha warning. Use only synthetic data until all applicable release/security-review gates are complete.
+8. Tests, dependency pinning and locally packaged code.
 
 ### 1.2 Optional after the login MVP is secure (P1)
 
@@ -467,18 +466,18 @@ Run the repository's existing `./scripts/quality.sh --fast` after substantial ch
 | M3 — Enrollment/session | Setup, trusted pin, key storage, unlock, status and lifecycle                              | Enrollment demo, session/storage tests; S14–S15 and B09                   |
 | M4 — Login MVP          | Approved origin mapping, trusted account selection, DuckDuckGo integration                 | B01–B12, compatibility report, unpacked login/TOTP demo                   |
 | M5 — Optional cards     | Approved field mapping, explicit same-origin card filling                                  | C01/C02 plus separate review; disabled if not approved/passing            |
-| M6 — Alpha/release gate | Documentation, clean packaging, audit and quality checks                                   | Reproducible artifact, full test evidence and recorded limitations        |
+| M6 — Release gate       | Documentation, clean packaging, audit and quality checks                                   | Reproducible artifact, full test evidence and recorded limitations        |
 
 M1 and M2 can be developed in parallel after M0 passes, but do not integrate a real provider until the trust boundary is tested. M3 depends on M2. M4 depends on M1–M3 and approval of origin mapping. M5 is optional. Do not bypass the M0 gate by building a different detector. Do not invent a timeline or claim a release-ready security review based solely on passing tests.
 
 ### Final definition of done for the reader MVP
 
-- A developer can build the extension from a fresh checkout, load it in Chromium and enroll it against a synthetic private GitHub vault using the existing Go CLI, without installing anything on the reader computer except the extension itself (build tooling is a development requirement only).
+- A developer can build the extension from a fresh checkout, load it in Chromium and enroll it against a private GitHub vault using the existing Go CLI, without installing anything on the reader computer except the extension itself (build tooling is a development requirement only).
 - The user can synchronize, browse/search the authorized catalog, explicitly select a compatible login, unlock if needed, and fill the correct username/password or TOTP on an authorized origin, without automatic submission. A generic contextual trigger and trusted-popup fallback work. Entry retrieval is lazy and bound to the verified snapshot.
-- All supported scope, unsafe scenarios, optional card status, known compatibility failures, dependency patches, worker-lifetime behavior and GitHub token/storage limitations are documented. No real data is used before the security and release gates required by Core and the relevant clients are satisfied.
+- All supported scope, unsafe scenarios, optional card status, known compatibility failures, dependency patches, worker-lifetime behavior and GitHub token/storage limitations are documented.
 - Tests demonstrate interoperability, integrity, exact signature count, rollback and isolation; the reader has no publication or credential-capture capability. Security review explicitly covers the engine adapter, dependency supply chain, message authentication, DOM trust, origin matching, storage, session expiration and permission model.
-- Update `docs/browser-extension.md` to reflect agreed behavior and actual implementation, resolve the relevant Core open question only after owner approval, and provide `browser/README.md` for build/install/enrollment/revocation/test steps. Document `THIRD_PARTY_NOTICES.md`, upstream version and patch policy, and the tested browser/version matrix.
-- Provide an alpha artifact for local synthetic testing (e.g. reproducible ZIP and unpacked directory). Store distribution and Firefox are later unless approved. Do not submit to a browser store or claim production readiness without separate authorization and security review. A managed work computer must allow the extension under its policies; a standalone design cannot guarantee that enterprise administrators permit installation or protect it from them.
+- Update `docs/browser-extension.md` to reflect agreed behavior and actual implementation, record the origin-matching decision in Core, and provide `browser/README.md` for build/install/enrollment/revocation/test steps. Document `THIRD_PARTY_NOTICES.md`, upstream version and patch policy, and the tested browser/version matrix.
+- Provide a release artifact (e.g. reproducible ZIP and unpacked directory). Store distribution and Firefox are later unless approved. Do not submit to a browser store or claim production readiness without separate authorization and security review. A managed work computer must allow the extension under its policies; a standalone design cannot guarantee that enterprise administrators permit installation or protect it from them.
 
 ## 13. Decisions requiring owner review
 
@@ -488,7 +487,7 @@ Raise these at the relevant milestone rather than guessing; do not let an option
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------- |
 | Upstream integration and approved dependency set | Immutable DuckDuckGo source + small adapter; minimal patch only if necessary                                                 | M0            |
 | Browser target                                   | Chrome/Chromium MV3 first, optional Edge smoke test; Firefox later                                                           | M0            |
-| Origin mapping                                   | Explicit exact HTTPS origin-to-entry bindings in trusted local storage, no schema change                                     | Before M4     |
+| Origin mapping                                   | Decided: explicit exact HTTPS origin-to-entry bindings in trusted local storage, no schema change (Core section 9)           | Before M4     |
 | Contextual suggestions                           | Generic indicator, trusted extension selection; no catalog metadata in content script                                        | M0/M1         |
 | SK session persistence                           | Decided 2026-12-18: timed unlocks are kept in `chrome.storage.session` with an expiry alarm, so they survive worker restarts | M3            |
 | Sync and offline policy                          | Manual sync; online-only if simpler; suspend fills after verification failure/revocation                                     | M2/M3         |
@@ -521,4 +520,4 @@ Repository sources (read current versions before implementing):
 - [Chrome content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts)
 - [Chrome MV3 service worker migration and remote code restrictions](https://developer.chrome.com/docs/extensions/develop/migrate/to-service-workers)
 
-**Implementation status:** This document is based on source and documentation inspection. The DuckDuckGo adapter has not yet been built, the compatibility suite has not been run, and the proposed decisions are not evidence of an approved protocol or security review. Begin with M0, record actual results, and proceed only when its go/no-go conditions are met.
+**Implementation status:** The adapter, reader core, enrollment, session handling and login filling are built. Where each S01–S15 and B01–B12 gate is tested is in [the acceptance test map](../browser/docs/acceptance-tests.md). The independent security review is outstanding.

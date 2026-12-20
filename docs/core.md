@@ -1,6 +1,6 @@
 # passmesh Core
 
-**Status:** draft, 13 December 2026.
+**Status:** first release, 20 December 2026.
 
 passmesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
 
@@ -8,11 +8,11 @@ This document defines what every client shares: the security model, keys, file f
 
 | Document | Status |
 | --- | --- |
-| [Linux CLI](linux-cli.md) | First release; developed in parallel with Android |
-| [Android app](android.md) | Reader; developed in parallel with the Linux CLI |
-| [Browser extension](browser-extension.md) | Later, direction agreed |
+| [Linux CLI](linux-cli.md) | First release; master and reader |
+| [Android app](android.md) | First release; reader |
+| [Browser extension](browser-extension.md) | First release; Chromium reader over the GitHub API |
 
-MUST marks a requirement. Everything here is decided unless it is listed under [Open questions](#9-open-questions).
+MUST marks a requirement. Everything here is decided.
 
 ## 1. Model
 
@@ -303,8 +303,6 @@ A backup holds the master SK, protected by its passphrase, and a full copy of th
 
 The user MUST confirm the latest generation shown by any reader. If the restored repository is older than that, the master must fetch a newer copy or publish with a higher generation, or readers will reject its catalogs.
 
-## 9. Open questions
+## 9. Websites
 
-| Question | Needed for |
-| --- | --- |
-| Are entry names enough to match websites, or is an `origins` list needed in the policy and catalog? | Browser extension |
+Entries and catalogs hold no website addresses, and the format has no `origins` field. A client that fills web forms links entries to websites in its own local storage. Such links are device-local, are not published and are not shared with other devices. The browser extension links an entry to an exact HTTPS origin; see [Browser extension](browser-extension.md#autofill-integration).

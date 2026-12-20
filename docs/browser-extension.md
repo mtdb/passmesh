@@ -1,19 +1,19 @@
 # passmesh Browser Extension
 
-**Status:** experimental Chromium reader under development; synthetic data only. The [Linux CLI](linux-cli.md) and [Android app](android.md) are developed in parallel.
+**Status:** first release, 20 December 2026. A Chromium reader; what remains is listed under [Remaining work](#remaining-work).
 
-The client uses DuckDuckGo Autofill for form detection and insertion, with a Passmesh-owned reader and trusted popup. See [the adapter design](../browser/docs/duckduckgo-adapter.md) and [implementation plan](browser-implementation-plan.md). The reader is not yet security-reviewed or release-ready.
+The client uses DuckDuckGo Autofill for form detection and insertion, with a passmesh-owned reader and trusted popup. See [the adapter design](../browser/docs/duckduckgo-adapter.md) and [implementation plan](browser-implementation-plan.md).
 
 ## Goal
 
-Adapt an existing extension so it browses entry names and fills logins from a passmesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
+A browser extension that browses entry names and fills logins from a passmesh vault, with nothing else to install. The extension is its own reader device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
 
 ## First version: GitHub over HTTPS
 
 Browser extensions cannot open SSH connections, so the first version reads the repository through the GitHub API. It supports GitHub only.
 
 ```text
-Adapted extension  ->  HTTPS  ->  GitHub API
+Extension  ->  HTTPS  ->  GitHub API
  search, fill, keys, decryption
 ```
 
@@ -66,7 +66,7 @@ Chrome stops an idle service worker after about 30 seconds. So that a timed unlo
 
 ## Autofill integration
 
-The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and can create an exact-origin binding using only the origin derived from the pending browser document, never a page-supplied origin. The popup and options page also manage exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout and survive worker restarts, as described under "Keys in the browser". Only encrypted catalog bytes are persisted; restoring them always repeats decryption, signature, fingerprint, format and rollback checks. A worker that Chrome restarts restores the cached catalog before it answers a fill request. A failed network sync is not reported as a successful sync. Extension storage is limited to 10 MB; if the encrypted catalog cache does not fit, the sync fails with a storage error and keeps the previous rollback state and cache.
+Links between entries and websites are kept only in this browser profile, as [Core section 9](core.md#9-websites) describes; the vault holds no website addresses. The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and can create an exact-origin binding using only the origin derived from the pending browser document, never a page-supplied origin. The popup and options page also manage exact-origin bindings. The reader has no vault publishing or page-password capture capability. Unlocks use the selected absolute timeout and survive worker restarts, as described under "Keys in the browser". Only encrypted catalog bytes are persisted; restoring them always repeats decryption, signature, fingerprint, format and rollback checks. A worker that Chrome restarts restores the cached catalog before it answers a fill request. A failed network sync is not reported as a successful sync. Extension storage is limited to 10 MB; if the encrypted catalog cache does not fit, the sync fails with a storage error and keeps the previous rollback state and cache.
 
 The manifest requests `activeTab`, `alarms` (to end a stored unlock at its deadline), `favicon`, and `storage`, plus host access to `https://api.github.com` and every HTTPS site.
 
@@ -85,5 +85,13 @@ A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key
 
 ## Remaining work
 
-The popup supports path search, explicit per-field reveal and copy, and inline
-unlock. The options page supports selectable secret-key timeouts including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, and failure/recovery cases, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md). The GitHub transport was tested against a private synthetic vault on 20 December 2026; this does not cover the full extension flow. Independent security review, full live GitHub verification and Edge smoke testing are still outstanding. Clipboard clearing is not planned for the first version. Firefox and additional Git hosts are later work.
+The popup supports path search, explicit per-field reveal and copy, and inline unlock. The options page supports selectable secret-key timeouts, including one-time use for fills and reveals, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, and failure and recovery cases, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md).
+
+On 20 December 2026, `scripts/check-github-live.sh` read the catalog and every entry from a private test repository on GitHub at one pinned commit, and the extension's enrollment, sync and fill flow was tested by hand against GitHub.
+
+Open for the first release:
+
+- Independent security review.
+- A smoke test on Microsoft Edge. Chromium is the tested browser.
+
+Clipboard clearing is not planned for the first version. Firefox and additional Git hosts are later work.

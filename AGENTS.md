@@ -1,6 +1,6 @@
 # Agent instructions
 
-passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Read `docs/core.md` and the document for the client you are changing before you start. Develop the Linux CLI and Android app in parallel, following each client document and its milestones.
+passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Read `docs/core.md` and the document for the client you are changing before you start. Develop the Linux CLI, Android app and browser extension in parallel, following each client document and its milestones.
 
 ## Working rules
 
