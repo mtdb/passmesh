@@ -114,7 +114,7 @@ func TestDeployKeyAccessInstructions(t *testing.T) {
 // and the deploy-key step asks for a key with write access.
 func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
 	server := newSSHServer(t)
-	master, _, _ := newSSHVault(t, server)
+	master, url, fingerprint := newSSHVault(t, server)
 	phone := t.TempDir()
 	enrollment := must[*mobile.Enrollment](t)(mobile.EnrollWithAccess(phone, "Writer Pixel", "work", "write", []byte("p")))
 	request := must[*format.Request](t)(format.ParseRequest(
@@ -126,6 +126,8 @@ func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
 	}
 	device := must[*mobile.Device](t)(mobile.Load(phone))
 	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(lastLine(master.stderr)))
+	equal(t, "URL", code.URL, url)
+	equal(t, "master", code.Master, fingerprint)
 	if err := device.Join(code, enrollment.CK); err != nil {
 		t.Fatal(err)
 	}
@@ -134,15 +136,17 @@ func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
 	}
 }
 
-// Answering no to the write question publishes nothing.
+// Answering no to the write question publishes nothing and hands out no
+// master fingerprint.
 func TestDeviceAddDeclinedWriteAccessChangesNothing(t *testing.T) {
-	server := newSSHServer(t)
-	master, _, _ := newSSHVault(t, server)
+	remote, master, fingerprint := newVault(t)
+	before := gitRun(t, "ls-remote", remote, "main")
 	enrollment := must[*mobile.Enrollment](t)(mobile.EnrollWithAccess(t.TempDir(), "Writer Pixel", "work", "write", []byte("p")))
-	if _, code := master.runWith("", []string{"y", "n"}, "device", "add", enrollment.Request); code != exitError {
-		t.Fatalf("exit %d, want %d\n%s", code, exitError, master.stderr)
+	out, code := master.runWith("", []string{"y", "n"}, "device", "add", enrollment.Request)
+	if code != exitError || strings.Contains(out, fingerprint) {
+		t.Fatalf("exit %d, want %d; stdout %q\n%s", code, exitError, out, master.stderr)
 	}
-	if out := master.ok("device", "ls"); strings.Contains(out, "Writer Pixel") {
-		t.Fatalf("declined device was added:\n%s", out)
+	if after := gitRun(t, "ls-remote", remote, "main"); after != before {
+		t.Fatalf("main moved from %q to %q", before, after)
 	}
 }

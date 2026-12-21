@@ -93,11 +93,9 @@ async function pin(message: Message, epoch: number): Promise<unknown> {
 }
 
 async function propose(message: Message, op: Proposal['op']): Promise<unknown> {
-  const catalog = syncedCatalog();
-  const enrollment = await readPendingEnrollment();
-  if (catalog?.access !== 'write' || !enrollment) return { ok: false };
-  if (message.passphrase !== undefined && message.passphrase !== null && !isPassphrase(message.passphrase))
-    return { ok: false };
+  const writer = await writerContext(message);
+  if (writer === null) return { ok: false };
+  const { catalog, enrollment } = writer;
   const entry = proposalEntryFor(catalog, message, op);
   if (entry === null) return { ok: false };
   if (!(await canAddProposal(catalog.proposals_through))) return { ok: false, reason: 'too-many-pending' };
@@ -105,6 +103,18 @@ async function propose(message: Message, op: Proposal['op']): Promise<unknown> {
   const proposal = makeProposal(enrollment.deviceId, entry, op, seq, message);
   if (proposal === null) return { ok: false };
   return sendProposal(proposal, op, entry.id, message.passphrase);
+}
+
+/** The verified catalog and enrollment of a writer, or null if this device may not propose now. */
+async function writerContext(
+  message: Message,
+): Promise<{ catalog: Catalog; enrollment: NonNullable<Awaited<ReturnType<typeof readPendingEnrollment>>> } | null> {
+  const catalog = syncedCatalog();
+  const enrollment = await readPendingEnrollment();
+  if (catalog?.access !== 'write' || !enrollment) return null;
+  const passphrase = message.passphrase;
+  if (passphrase !== undefined && passphrase !== null && !isPassphrase(passphrase)) return null;
+  return { catalog, enrollment };
 }
 
 type ProposalEntry = { id: string; path: string; baseSha?: string };

@@ -73,33 +73,47 @@ func (d *Device) propose(op, entryID, path string, names, values []string, key *
 		return "", failf(CodeInvalid, "CK is not valid")
 	}
 	defer ck.Wipe()
-	if err := d.ensureSigningKey(key); err != nil {
+	proposal, err := d.prepareProposal(op, entryID, path, names, values, key, ck)
+	if err != nil {
 		return "", err
 	}
-	if err := d.checkPendingLimit(ck); err != nil {
+	if err := d.submitProposal(proposal, key, ck); err != nil {
 		return "", err
+	}
+	return proposal.ID, nil
+}
+
+// prepareProposal checks that the device may propose, builds the proposal and
+// reserves its sequence.
+func (d *Device) prepareProposal(op, entryID, path string, names, values []string, key *SecretKey, ck *crypto.PrivateKey) (format.Proposal, error) {
+	if err := d.ensureSigningKey(key); err != nil {
+		return format.Proposal{}, err
+	}
+	if err := d.checkPendingLimit(ck); err != nil {
+		return format.Proposal{}, err
 	}
 	id := format.NewID()
 	entry, base, err := d.proposalEntry(op, entryID, path, names, values, id)
 	if err != nil {
-		return "", err
+		return format.Proposal{}, err
 	}
 	seq, err := d.nextProposalSequence()
 	if err != nil {
-		return "", err
+		return format.Proposal{}, err
 	}
-	proposal := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: id, DeviceID: d.state.DeviceID, Seq: seq, Op: op, Entry: entry, BaseSHA256: base}
-	cipher, err := d.sealProposal(proposal, key)
+	return format.Proposal{Schema: format.Schema, Kind: "proposal", ID: id, DeviceID: d.state.DeviceID, Seq: seq, Op: op, Entry: entry, BaseSHA256: base}, nil
+}
+
+// submitProposal seals and pushes a proposal, then records it as pending.
+func (d *Device) submitProposal(p format.Proposal, key *SecretKey, ck *crypto.PrivateKey) error {
+	cipher, err := d.sealProposal(p, key)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := d.pushProposal(id, cipher); err != nil {
-		return "", err
+	if err := d.pushProposal(p.ID, cipher); err != nil {
+		return err
 	}
-	if err := d.addPending(pendingItem{ID: id, Op: op, EntryID: entry.ID, Path: entry.Path, Seq: seq, BaseSHA256: base}, ck, key.key); err != nil {
-		return "", err
-	}
-	return id, nil
+	return d.addPending(pendingItem{ID: p.ID, Op: p.Op, EntryID: p.Entry.ID, Path: p.Entry.Path, Seq: p.Seq, BaseSHA256: p.BaseSHA256}, ck, key.key)
 }
 
 func (d *Device) checkProposalAccess(key *SecretKey) error {

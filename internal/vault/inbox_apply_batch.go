@@ -130,9 +130,7 @@ func (m *Master) applyCreateProposal(e *Edit, device *format.Device, p format.Pr
 
 func applyExistingProposal(e *Edit, device *format.Device, p format.Proposal, out *ProposalSummary) (string, error) {
 	entry := e.next.FindEntry(p.Entry.Path)
-	// An entry already changed in this edit still has its old hash until it is
-	// sealed, so a later proposal based on that hash is a conflict.
-	if entry == nil || entry.ID != p.Entry.ID || entry.SHA256 != p.BaseSHA256 || e.changedContent(entry.ID) {
+	if proposalConflicts(e, entry, p) {
 		out.Reason = "conflict"
 		return "conflict", nil
 	}
@@ -140,16 +138,27 @@ func applyExistingProposal(e *Edit, device *format.Device, p format.Proposal, ou
 		out.Reason = "entry is not readable by device"
 		return "rejected", nil
 	}
+	return applyExistingChange(e, entry, p, out), nil
+}
+
+// proposalConflicts reports whether p was based on another version of entry.
+// An entry already changed in this edit still has its old hash until it is
+// sealed, so a later proposal based on that hash is a conflict too.
+func proposalConflicts(e *Edit, entry *format.PolicyEntry, p format.Proposal) bool {
+	return entry == nil || entry.ID != p.Entry.ID || entry.SHA256 != p.BaseSHA256 || e.changedContent(entry.ID)
+}
+
+func applyExistingChange(e *Edit, entry *format.PolicyEntry, p format.Proposal, out *ProposalSummary) string {
 	if p.Op == "update" {
 		if err := e.SetProposalEntry(p.Entry, false, nil); err != nil {
 			out.Reason = "invalid entry"
-			return "rejected", nil
+			return "rejected"
 		}
-		return "applied", nil
+		return "applied"
 	}
 	if err := e.Remove(entry.Path); err != nil {
 		out.Reason = "delete failed"
-		return "rejected", nil
+		return "rejected"
 	}
-	return "applied", nil
+	return "applied"
 }

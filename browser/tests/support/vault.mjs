@@ -1,7 +1,7 @@
 // A synthetic Go-generated vault served through the fixture GitHub API, for
 // end-to-end tests of the real reader. Every key and value is throwaway.
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +14,14 @@ export const SAMPLE_PASSPHRASE = 'passmesh-test';
 export async function createSampleVault({ writer = false } = {}) {
   const work = await mkdtemp(join(tmpdir(), 'passmesh-vault-'));
   const sampleDir = join(work, 'sample');
-  await mkdir(join(work, 'gocache'));
+  // Go's normal build cache, which the Go checks have already warmed: a fresh
+  // cache per test compiled the vault package each time and could outlast a
+  // test's timeout. -count=1 still runs the test every time.
   const generated = spawnSync(
     'go',
     [
       'test',
+      '-count=1',
       './internal/vault',
       '-run',
       'TestSampleVault',
@@ -27,7 +30,7 @@ export async function createSampleVault({ writer = false } = {}) {
       sampleDir,
       ...(writer ? ['-writer'] : []),
     ],
-    { cwd: root, encoding: 'utf8', env: { ...process.env, GOCACHE: join(work, 'gocache') } },
+    { cwd: root, encoding: 'utf8' },
   );
   if (generated.status !== 0) {
     await rm(work, { recursive: true, force: true });
@@ -125,7 +128,6 @@ function writerFixturePaths(vault) {
     sampleDir: join(vault.work, 'sample'),
     proposalPath: join(vault.work, 'browser-proposal.pgp'),
     writerPath: join(vault.work, 'browser-writer.asc'),
-    goCache: join(vault.work, 'go-cache'),
   };
 }
 
@@ -182,7 +184,6 @@ async function applyWriterProposal(publicKey, options, state, paths) {
     return { status: 422, body: { message: 'proposal missing' } };
   }
   try {
-    await mkdir(paths.goCache, { recursive: true });
     await writeFile(paths.proposalPath, state.proposalBytes);
     await writeFile(paths.writerPath, publicKey);
   } catch (error) {
@@ -198,12 +199,14 @@ async function applyWriterProposal(publicKey, options, state, paths) {
 }
 
 function runGoApply(paths, state, options) {
-  return spawnSync('go', ['test', './internal/vault', '-run', 'TestApplyBrowserProposalSample'], {
+  // Go's warm build cache keeps the apply within the extension's 20-second
+  // GitHub request timeout; -count=1 makes the apply run every time, because
+  // the test cache does not track the repository it changes.
+  return spawnSync('go', ['test', '-count=1', './internal/vault', '-run', 'TestApplyBrowserProposalSample'], {
     cwd: root,
     encoding: 'utf8',
     env: {
       ...process.env,
-      GOCACHE: paths.goCache,
       ...(options.forceConflict ? { PASSMESH_BROWSER_FORCE_CONFLICT: '1' } : {}),
       PASSMESH_BROWSER_SAMPLE_DIR: paths.sampleDir,
       PASSMESH_BROWSER_PROPOSAL_FILE: paths.proposalPath,
