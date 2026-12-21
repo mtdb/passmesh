@@ -104,7 +104,7 @@ async function acceptReset(options, label = 'Start over') {
 async function enrollAgain(popup) {
   await expect(popup.getByText('Connect your vault')).toBeVisible();
   await popup.getByLabel('GitHub repository').fill('synthetic/new-vault');
-  await popup.getByLabel('Fine-grained GitHub token').fill('synthetic-new-token');
+  await popup.getByLabel('Fine-grained access token').fill('synthetic-new-token');
   await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Device name').fill('new-device');
   await popup.getByRole('button', { name: 'Continue' }).click();

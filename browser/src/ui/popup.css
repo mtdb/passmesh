@@ -607,11 +607,56 @@ body.popup .tab-panel > .link {
   color: var(--muted);
   font-weight: 400;
 }
+.entry-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.site-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+body.popup .site-actions > button,
+body.popup .site-actions > .inline-form {
+  width: 100%;
+}
 .detail-title {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   margin: 16px 0 20px;
+}
+.detail-menu {
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 2;
+}
+.detail-menu-toggle {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 24px;
+  line-height: 1;
+}
+.detail-menu-items {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  display: grid;
+  min-width: 150px;
+  padding: 6px;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+}
+.detail-menu-items[hidden] {
+  display: none;
 }
 body.popup .detail-title .heading-sm {
   margin: 0 0 2px;

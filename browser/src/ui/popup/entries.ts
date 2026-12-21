@@ -15,14 +15,17 @@ export function renderEntriesTab(panel: HTMLElement, catalog: CatalogView | null
   panel.replaceChildren();
   if (!canRenderCatalog(panel, catalog)) return;
   if (catalog === null) return;
-  addCreateButton(panel, catalog);
   const search = element('input');
   search.type = 'search';
   search.placeholder = 'Search entries';
   search.setAttribute('aria-label', 'Search entries by name');
   const list = makeEntryList(panel, catalog);
+  if (catalog.access === 'write') {
+    const toolbar = element('div', 'entry-toolbar');
+    toolbar.append(search, createEntryButton(panel, catalog));
+    panel.append(toolbar, list);
+  } else panel.append(search, list);
   search.addEventListener('input', () => filterEntryList(search, list));
-  panel.append(search, list);
   void showPendingState(panel, catalog, list);
   void showEntryIcons(panel, list);
   search.focus();
@@ -40,11 +43,10 @@ function canRenderCatalog(panel: HTMLElement, catalog: CatalogView | null): bool
   return true;
 }
 
-function addCreateButton(panel: HTMLElement, catalog: CatalogView): void {
-  if (catalog.access !== 'write') return;
-  const create = createButton('New entry', 'primary');
+function createEntryButton(panel: HTMLElement, catalog: CatalogView): HTMLButtonElement {
+  const create = createButton('+ New entry', 'primary');
   create.addEventListener('click', () => renderCreateEditor(panel, catalog));
-  panel.append(create);
+  return create;
 }
 
 function makeEntryList(panel: HTMLElement, catalog: CatalogView): HTMLUListElement {
@@ -327,8 +329,9 @@ function renderEntryDetail(panel: HTMLElement, catalog: CatalogView, entry: Cata
   const { title, updateIcon } = detailTitle(entry, status);
   const action = createButton('', 'primary detail-unlock');
   mountDetailAction(panel, fields, action, unlockHost);
-  const details = [back, title, fields, action, unlockHost, status, iconSettings(entry, catalog, updateIcon)];
-  if (catalog.access === 'write') addWriteActions(details, panel, catalog, entry, unlockHost, status);
+  const iconControl = iconSettings(entry, catalog, updateIcon);
+  const details = [back, title, fields, action, unlockHost, status, iconControl];
+  if (catalog.access === 'write') addWriteActions(details, panel, catalog, entry, unlockHost, status, iconControl);
   panel.replaceChildren(...details);
 }
 
@@ -370,9 +373,43 @@ function addWriteActions(
   entry: CatalogEntryView,
   unlockHost: HTMLElement,
   status: HTMLParagraphElement,
+  iconControl: HTMLElement,
 ): void {
-  details.push(makeEditButton(panel, catalog, entry, details, status));
-  details.push(makeDeleteButton(entry, unlockHost, status));
+  const menu = element('div', 'detail-menu');
+  const toggle = createButton('⋯', 'secondary detail-menu-toggle');
+  toggle.setAttribute('aria-label', 'Entry actions');
+  toggle.setAttribute('aria-expanded', 'false');
+  const items = element('div', 'detail-menu-items');
+  items.hidden = true;
+  const close = (): void => {
+    items.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+  };
+  const edit = makeEditButton(panel, catalog, entry, details, status);
+  edit.addEventListener('click', close);
+  const changeIcon = createButton('Change icon', 'secondary');
+  changeIcon.addEventListener('click', () => {
+    close();
+    iconControl.scrollIntoView({ block: 'nearest' });
+    const summary = iconControl.querySelector('summary');
+    if (iconControl instanceof HTMLDetailsElement) iconControl.open = true;
+    summary?.focus();
+  });
+  const remove = makeDeleteButton(entry, unlockHost, status);
+  remove.addEventListener('click', close);
+  items.append(edit, changeIcon, remove);
+  toggle.addEventListener('click', () => {
+    items.hidden = !items.hidden;
+    toggle.setAttribute('aria-expanded', String(!items.hidden));
+  });
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !items.hidden) {
+      close();
+      toggle.focus();
+    }
+  });
+  menu.append(toggle, items);
+  details.splice(2, 0, menu);
 }
 
 function makeEditButton(

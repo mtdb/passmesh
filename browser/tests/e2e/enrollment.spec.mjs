@@ -16,11 +16,11 @@ async function openSetup(context, extensionId) {
 
 async function fillConnectionDraft(options) {
   await options.getByLabel('GitHub repository').fill(REPOSITORY);
-  await expect(options.getByRole('link', { name: 'Create a fine-grained token ↗' })).toHaveAttribute(
+  await expect(options.getByRole('link', { name: 'Create a GitHub token ↗' })).toHaveAttribute(
     'href',
     'https://github.com/settings/personal-access-tokens/new',
   );
-  await options.getByLabel('Fine-grained GitHub token').fill(TOKEN);
+  await options.getByLabel('Fine-grained access token').fill(TOKEN);
   await expect
     .poll(() => options.evaluate(() => chrome.storage.session.get('passmesh.enrollment.repositoryDraft')))
     .toEqual({ 'passmesh.enrollment.repositoryDraft': REPOSITORY });
@@ -29,12 +29,12 @@ async function fillConnectionDraft(options) {
 async function reopenWithDraft(context, extensionId) {
   const options = await openOptions(context, extensionId);
   await expect(options.getByLabel('GitHub repository')).toHaveValue(REPOSITORY);
-  await expect(options.getByLabel('Fine-grained GitHub token')).toHaveValue('');
+  await expect(options.getByLabel('Fine-grained access token')).toHaveValue('');
   return options;
 }
 
 async function submitEnrollmentForm(options) {
-  await options.getByLabel('Fine-grained GitHub token').fill(TOKEN);
+  await options.getByLabel('Fine-grained access token').fill(TOKEN);
   await options.getByRole('button', { name: 'Continue' }).click();
   await expect(options.getByText('Name this browser')).toBeVisible();
   await options.getByRole('button', { name: 'Back' }).click();

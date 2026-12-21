@@ -77,7 +77,7 @@ test('writer creates and links a site entry, Go master applies it, sync enables 
     await expect(home.locator('.catalog-status')).toContainText('Catalog verified', { timeout: 20_000 });
     const catalogView = await home.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:catalog' }));
     expect(catalogView).toMatchObject({ ok: true, access: 'write' });
-    await home.getByRole('button', { name: 'Create entry for this site' }).click();
+    await home.getByRole('button', { name: '+ Create entry' }).click();
     const path = `test/browser-${randomUUID().slice(0, 8)}`;
     await home.getByLabel('Entry path').fill(path);
     await home.getByLabel('Field value').fill('synthetic-browser-password');
@@ -188,6 +188,7 @@ test('a concurrent master edit produces the not-applied notice from the conflict
     await home.reload();
     await home.getByRole('tab', { name: 'All entries' }).click();
     await home.getByRole('button', { name: vault.entryPath, exact: true }).click();
+    await home.getByRole('button', { name: 'Entry actions' }).click();
     await home.getByRole('button', { name: 'Edit entry' }).click();
     await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
     await home.getByRole('button', { name: 'Unlock and edit' }).click();
@@ -220,6 +221,7 @@ test('one-time mode asks inline for the passphrase before deleting', async ({ co
     await popup.getByRole('button', { name: 'Sync verified catalog' }).waitFor();
     await popup.getByRole('tab', { name: 'All entries' }).click();
     await popup.getByRole('button', { name: vault.entryPath, exact: true }).click();
+    await popup.getByRole('button', { name: 'Entry actions' }).click();
     popup.once('dialog', (dialog) => dialog.accept());
     await popup.getByRole('button', { name: 'Delete entry' }).click();
     await popup.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);

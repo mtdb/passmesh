@@ -14,6 +14,7 @@ type SiteContext = {
   faviconPage: string | null;
   images: EntryIcons;
   status: HTMLParagraphElement;
+  createEntry?: () => void;
 };
 
 export async function renderSiteTab(
@@ -72,7 +73,15 @@ async function renderLinkedSite(input: {
   createEntry?: () => void;
 }): Promise<void> {
   const { panel, catalog, origin, faviconPage, mappings, site, hostname, tile, notice, createEntry } = input;
-  const context: SiteContext = { panel, catalog, origin, faviconPage, images: {}, status: statusLine() };
+  const context: SiteContext = {
+    panel,
+    catalog,
+    origin,
+    faviconPage,
+    images: {},
+    status: statusLine(),
+    ...(createEntry === undefined ? {} : { createEntry }),
+  };
   context.status.textContent = notice;
   const linked = mappings.filter((row) => row.origin === origin);
   const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
@@ -85,13 +94,25 @@ async function renderLinkedSite(input: {
   const only = linked.length === 1 ? linked[0] : undefined;
   const saved = only ? context.images[only.entryId] : undefined;
   if (saved) tile.replaceWith(siteIcon(hostname, faviconPage, saved));
-  panel.append(site, linkedHeading, linkedList(context, linked), linkForm(context, linked), context.status);
-  if (catalog.access === 'write' && createEntry) {
-    const create = createButton('Create entry for this site', 'primary');
-    create.addEventListener('click', createEntry);
-    panel.prepend(create);
-  }
+  panel.append(site, linkedHeading, linkedList(context, linked));
+  panel.append(siteActions(context, linked));
+  panel.append(context.status);
   panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
+}
+
+function siteActions(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
+  const picker = linkForm(context, linked);
+  if (context.catalog.access !== 'write') return picker;
+  const actions = element('div', 'site-actions');
+  if (context.createEntry) {
+    const create = createButton('+ Create entry', 'primary');
+    create.addEventListener('click', context.createEntry);
+    actions.append(create);
+  }
+  const toggle = picker.firstElementChild;
+  if (toggle instanceof HTMLButtonElement) toggle.textContent = 'Link existing entry';
+  actions.append(picker);
+  return actions;
 }
 
 function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
@@ -148,7 +169,14 @@ async function changeLink(
   button.disabled = true;
   if (await sendOk({ type, origin: context.origin, entryId })) {
     const notice = type === 'passmesh:set-origin-mapping' ? await saveSiteIcon(context, entryId) : '';
-    await renderSiteTab(context.panel, context.catalog, context.origin, context.faviconPage, notice);
+    await renderSiteTab(
+      context.panel,
+      context.catalog,
+      context.origin,
+      context.faviconPage,
+      notice,
+      context.createEntry,
+    );
     return;
   }
   button.disabled = false;
