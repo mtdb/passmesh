@@ -130,7 +130,9 @@ func (m *Master) applyCreateProposal(e *Edit, device *format.Device, p format.Pr
 
 func applyExistingProposal(e *Edit, device *format.Device, p format.Proposal, out *ProposalSummary) (string, error) {
 	entry := e.next.FindEntry(p.Entry.Path)
-	if entry == nil || entry.ID != p.Entry.ID || entry.SHA256 != p.BaseSHA256 {
+	// An entry already changed in this edit still has its old hash until it is
+	// sealed, so a later proposal based on that hash is a conflict.
+	if entry == nil || entry.ID != p.Entry.ID || entry.SHA256 != p.BaseSHA256 || e.changedContent(entry.ID) {
 		out.Reason = "conflict"
 		return "conflict", nil
 	}

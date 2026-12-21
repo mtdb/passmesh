@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -98,11 +99,10 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, refs, cleanup, err := openWriterRepo(remote.URL)
+	repo, refs, err := openWriterRepo(remote.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
 	parent, err := fetchInboxTip(context.Background(), repo, refs, auth, branch)
 	if err != nil {
 		t.Fatal(err)
@@ -111,11 +111,10 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRepo, otherRefs, otherCleanup, err := openWriterRepo(remote.URL)
+	otherRepo, otherRefs, err := openWriterRepo(remote.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer otherCleanup()
 	otherParent, err := fetchInboxTip(context.Background(), otherRepo, otherRefs, auth, branch)
 	if err != nil {
 		t.Fatal(err)
@@ -138,5 +137,22 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != other.String() {
 		t.Fatalf("remote branch = %s after rejected push, want %s", got, other.String())
+	}
+}
+
+// Android has no writable default temporary directory, so a push must not need
+// one. TMPDIR points at a missing directory here, like /data/local/tmp for an app.
+func TestPushNeedsNoTemporaryDirectory(t *testing.T) {
+	server := sshtest.New(t)
+	key := sshtest.NewKey(t)
+	server.Authorize(key.PublicKey())
+	remote := Remote{URL: server.Repository("writer", nil), Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	device, proposal := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	if err := Push(context.Background(), remote, device, proposal, []byte("ciphertext")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Push(context.Background(), remote, device, "00000000-0000-4000-8000-000000000003", []byte("ciphertext")); err != nil {
+		t.Fatal(err)
 	}
 }

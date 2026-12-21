@@ -30,7 +30,7 @@ func (m *Master) Inbox() ([]ProposalSummary, error) {
 
 func (m *Master) inboxBranchSummaries(policy *format.Policy, deviceID, tip string) ([]ProposalSummary, error) {
 	device := policy.DeviceByID(deviceID)
-	batch, issues, _, err := m.verifyInboxBranch(deviceID, tip, device)
+	batch, issues, err := m.verifyInboxBranch(deviceID, tip, device)
 	if err != nil {
 		return nil, err
 	}

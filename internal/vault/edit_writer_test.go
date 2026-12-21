@@ -34,19 +34,33 @@ func TestApplyInboxRejectsBranchWithNonProposalFile(t *testing.T) {
 	cipher := must[[]byte](t)(crypto.Seal(plain, w.sk, []*crypto.PublicKey{pub}))
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, map[string][]byte{"proposals/" + p.ID + ".pgp": cipher, "unexpected.txt": []byte("synthetic")})
 	preview := must[[]ProposalSummary](t)(v.master.Inbox())
-	if len(preview) != 1 || preview[0].Reason != "unexpected file on inbox branch" {
-		t.Fatalf("preview: %#v", preview)
-	}
+	assertRejectedForUnexpectedFile(t, preview)
 	result := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
-	if len(result) != 1 || result[0].Reason != "unexpected file on inbox branch" {
-		t.Fatalf("result: %#v", result)
+	assertRejectedForUnexpectedFile(t, result)
+	policy := must[*format.Policy](t)(v.master.Policy())
+	if policy.FindEntry("work/should-not-appear") != nil {
+		t.Fatal("proposal from invalid branch was applied")
+	}
+	// The proposal gets an outcome, so the device's pending item resolves, and
+	// the branch is deleted, so it cannot block the inbox.
+	d := policy.DeviceByID(w.Identity.DeviceID)
+	if d.ProposalsThrough != 1 || len(d.ProposalOutcomes) != 1 || d.ProposalOutcomes[0].Status != "rejected" {
+		t.Fatalf("device outcomes = %d %#v", d.ProposalsThrough, d.ProposalOutcomes)
 	}
 	check(t, v.master.repo.FetchInboxes())
-	tips := must[map[string]string](t)(v.master.repo.InboxTips())
-	if tips[w.Identity.DeviceID] == "" {
-		t.Fatal("invalid inbox branch was deleted before its pending proposals could be resolved")
+	if tips := must[map[string]string](t)(v.master.repo.InboxTips()); len(tips) != 0 {
+		t.Fatalf("invalid inbox branch kept: %v", tips)
 	}
-	if must[*format.Policy](t)(v.master.Policy()).FindEntry("work/should-not-appear") != nil {
-		t.Fatal("proposal from invalid branch was applied")
+}
+
+func assertRejectedForUnexpectedFile(t *testing.T, items []ProposalSummary) {
+	t.Helper()
+	if len(items) != 2 {
+		t.Fatalf("items: %#v", items)
+	}
+	for _, item := range items {
+		if item.Reason != unexpectedFileReason {
+			t.Fatalf("items: %#v", items)
+		}
 	}
 }

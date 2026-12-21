@@ -15,6 +15,7 @@ import type { PassmeshCredentialProvider } from './passmesh-provider.js';
 import type { PendingProposal } from './proposal-state.js';
 import {
   addPendingProposal,
+  canAddProposal,
   linkPendingCreate as linkPendingProposalOrigin,
   pendingProposals,
   proposalResolution,
@@ -99,6 +100,7 @@ async function propose(message: Message, op: Proposal['op']): Promise<unknown> {
     return { ok: false };
   const entry = proposalEntryFor(catalog, message, op);
   if (entry === null) return { ok: false };
+  if (!(await canAddProposal(catalog.proposals_through))) return { ok: false, reason: 'too-many-pending' };
   const seq = await reserveProposalSequence();
   const proposal = makeProposal(enrollment.deviceId, entry, op, seq, message);
   if (proposal === null) return { ok: false };

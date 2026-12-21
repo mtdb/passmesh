@@ -61,7 +61,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `share <path> --group <name>` | Share an entry, or all existing entries under a folder ending in `/` |
 | `unshare <path> --group <name>` | Remove a group from an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
-| `device add <request> --group <name> --access read\|write` | Approve a device; access defaults to read. |
+| `device add <request> --group <name> --access read\|write` | Approve a device. Without `--access`, a request for write access asks for approval and grants it on yes; otherwise access is read. |
 | `device set-access <device> read\|write` | Change whether a device may submit proposals. |
 | `inbox`, `inbox apply [-f]` | Review pending proposals, then apply valid changes in one publish. |
 | `device code` | Show the join code for the Android app again |

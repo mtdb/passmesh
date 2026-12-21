@@ -18,16 +18,14 @@ func (a *app) deviceAdd(c *call) error {
 	if err != nil {
 		return err
 	}
-	if request.Access == "write" {
-		a.note("This request asks for write access: the device can propose adding, changing, and deleting entries it can read.")
-		if err := a.require("Approve write access for this device?", c.has("force")); err != nil {
-			return err
-		}
+	access, err := a.grantedAccess(c, request)
+	if err != nil {
+		return err
 	}
 	var fingerprint, url string
 	err = a.master(func(m *vault.Master) error {
 		fingerprint, url = m.Identity.MasterFingerprint, m.URL()
-		return a.approve(c, m, request)
+		return a.approve(c, m, request, access)
 	})
 	if err != nil {
 		return err
@@ -89,24 +87,44 @@ func (a *app) confirmRequest(arg string, force bool) (*format.Request, error) {
 	return request, nil
 }
 
-// approve adds the device of request and publishes the change.
-func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
+// grantedAccess returns --access if given. Otherwise a request for write
+// access is granted only after the user approves it, and read is the default.
+func (a *app) grantedAccess(c *call, request *format.Request) (string, error) {
+	if access := c.value("access"); access != "" {
+		if access != "read" && access != "write" {
+			return "", errors.New("access must be read or write")
+		}
+		return access, nil
+	}
+	if request.Access != "write" {
+		return "read", nil
+	}
+	a.note("This request asks for write access: the device can propose adding, changing, and deleting entries it can read.")
+	a.note("To approve it as read-only instead, answer no and run device add again with --access read.")
+	if err := a.require("Approve write access for this device?", c.has("force")); err != nil {
+		return "", err
+	}
+	return "write", nil
+}
+
+// approve adds the device of request with access and publishes the change.
+func (a *app) approve(c *call, m *vault.Master, request *format.Request, access string) error {
 	edit, err := m.Begin()
 	if err != nil {
 		return err
 	}
-	if err := a.addRequestedDevice(c, edit, request); err != nil {
+	if err := a.addRequestedDevice(c, edit, request, access); err != nil {
 		return err
 	}
 	if request.SSHKey != "" {
-		if err := a.confirmDeployKey(request.SSHKey, m.URL(), c.value("access"), c.has("force")); err != nil {
+		if err := a.confirmDeployKey(request.SSHKey, m.URL(), access, c.has("force")); err != nil {
 			return err
 		}
 	}
 	return a.publish(edit, unless(c.has("force"), askAccess))
 }
 
-func (a *app) addRequestedDevice(c *call, edit *vault.Edit, request *format.Request) error {
+func (a *app) addRequestedDevice(c *call, edit *vault.Edit, request *format.Request, access string) error {
 	groups, err := a.deviceGroups(c, edit, request)
 	if err != nil {
 		return err
@@ -114,18 +132,7 @@ func (a *app) addRequestedDevice(c *call, edit *vault.Edit, request *format.Requ
 	if err := edit.AddDevice(request, groups); err != nil {
 		return err
 	}
-	return setRequestedAccess(c, edit, request.Name)
-}
-
-func setRequestedAccess(c *call, edit *vault.Edit, device string) error {
-	access := c.value("access")
-	if access == "" {
-		return nil
-	}
-	if access != "read" && access != "write" {
-		return errors.New("access must be read or write")
-	}
-	return edit.SetAccess(device, access)
+	return edit.SetAccess(request.Name, access)
 }
 
 // deviceGroups returns the groups of --group, or asks for them.

@@ -248,6 +248,92 @@ async function buildProposalState(dir, values) {
   return import(`${pathToFileURL(outfile).href}?test=${Date.now()}`);
 }
 
+test('pending proposal state serializes concurrent changes and caps waiting proposals', async () => {
+  const savedChrome = globalThis.chrome;
+  const values = new Map();
+  // Storage that yields between every read and write, so unserialized
+  // read-modify-write cycles would interleave.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => {
+          await tick();
+          return { [key]: values.get(key) };
+        },
+        set: async (items) => {
+          await tick();
+          for (const [key, value] of Object.entries(items)) values.set(key, value);
+        },
+        remove: async (key) => values.delete(key),
+        setAccessLevel: async () => {},
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
+  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
+  try {
+    const state = await buildProposalState(dir, values);
+    const seqs = await Promise.all([1, 2, 3, 4, 5].map(() => state.reserveProposalSequence()));
+    assert.deepEqual(
+      [...seqs].sort((a, b) => a - b),
+      [1, 2, 3, 4, 5],
+    );
+    const pending = (seq) => ({
+      proposalId: randomUUID(),
+      op: 'create',
+      entryId: randomUUID(),
+      path: 'synthetic/entry',
+      seq,
+    });
+    const first = pending(1);
+    await state.addPendingProposal(first);
+    const added = [pending(2), pending(3), pending(4)];
+    const [resolved] = await Promise.all([
+      state.resolvePendingProposals(1),
+      ...added.map((item) => state.addPendingProposal(item)),
+    ]);
+    assert.deepEqual(resolved, [first]);
+    const kept = (await state.pendingProposals()).map((item) => item.seq).sort((a, b) => a - b);
+    assert.deepEqual(kept, [2, 3, 4]);
+    assert.equal(await state.canAddProposal(0), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    if (savedChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = savedChrome;
+  }
+});
+
+test('pending proposal state refuses a proposal beyond the master limit', async () => {
+  const savedChrome = globalThis.chrome;
+  const values = new Map();
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: values.get(key) }),
+        set: async (items) => {
+          for (const [key, value] of Object.entries(items)) values.set(key, value);
+        },
+        remove: async (key) => values.delete(key),
+        setAccessLevel: async () => {},
+      },
+      session: { setAccessLevel: async () => {} },
+    },
+  };
+  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
+  try {
+    const state = await buildProposalState(dir, values);
+    for (let seq = 1; seq <= state.MAX_WAITING_PROPOSALS; seq++)
+      await state.addPendingProposal({ proposalId: randomUUID(), op: 'create', entryId: randomUUID(), path: 'p', seq });
+    assert.equal(await state.canAddProposal(0), false);
+    assert.equal(await state.canAddProposal(1), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    if (savedChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = savedChrome;
+  }
+});
+
 async function assertProposalState(state, values) {
   assert.equal(await state.reserveProposalSequence(), 1);
   assert.equal(await state.reserveProposalSequence(), 2);

@@ -73,6 +73,12 @@ func (d *Device) propose(op, entryID, path string, names, values []string, key *
 		return "", failf(CodeInvalid, "CK is not valid")
 	}
 	defer ck.Wipe()
+	if err := d.ensureSigningKey(key); err != nil {
+		return "", err
+	}
+	if err := d.checkPendingLimit(ck); err != nil {
+		return "", err
+	}
 	id := format.NewID()
 	entry, base, err := d.proposalEntry(op, entryID, path, names, values, id)
 	if err != nil {
@@ -105,6 +111,44 @@ func (d *Device) checkProposalAccess(key *SecretKey) error {
 	}
 	if key == nil || key.key == nil {
 		return failf(CodePassphrase, "SK is locked")
+	}
+	return nil
+}
+
+// ensureSigningKey records the public SK that verifies local pending state.
+// Devices enrolled before writer support have none, so it is taken from the
+// unlocked SK before the first pending record is written.
+func (d *Device) ensureSigningKey(key *SecretKey) error {
+	if d.state.SKPublic != "" {
+		return nil
+	}
+	public, err := armorPublic(key.key)
+	if err != nil {
+		return failf(CodeInvalid, "device signing key is invalid")
+	}
+	d.state.SKPublic = public
+	return d.save()
+}
+
+// maxWaitingProposals is the number of proposals the master accepts on one
+// inbox branch.
+const maxWaitingProposals = 100
+
+// checkPendingLimit refuses a proposal while the master has not processed
+// maxWaitingProposals earlier ones, because it would reject the whole branch.
+func (d *Device) checkPendingLimit(ck *crypto.PrivateKey) error {
+	items, err := d.readPending(ck)
+	if err != nil {
+		return err
+	}
+	waiting := 0
+	for _, item := range items {
+		if item.Seq > d.vault.catalog.ProposalsThrough {
+			waiting++
+		}
+	}
+	if waiting >= maxWaitingProposals {
+		return failf(CodeInvalid, "too many changes are waiting for the master")
 	}
 	return nil
 }
@@ -152,9 +196,11 @@ func (d *Device) sealProposal(proposal format.Proposal, key *SecretKey) ([]byte,
 	if err := proposal.Check(); err != nil {
 		return nil, fail(CodeInvalid, err)
 	}
-	plain, err := json.Marshal(proposal, json.Deterministic(true))
+	// The master opens proposals up to the entry size limit, so a larger one
+	// must never be pushed.
+	plain, err := format.Encode(proposal, format.MaxEntrySize)
 	if err != nil {
-		return nil, failf(CodeInvalid, "cannot encode proposal")
+		return nil, failf(CodeInvalid, "the entry is too large")
 	}
 	return crypto.Seal(plain, key.key, []*crypto.PublicKey{d.vault.master})
 }

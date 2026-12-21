@@ -108,8 +108,8 @@ private fun EditEntryDialog(
         clearEditFields(fields)
         onDismiss()
     }
-    LaunchedEffect(lockEpoch) { clearDraft() }
-    LaunchedEffect(pending) { if (pending) clearDraft() }
+    OnChange(lockEpoch) { clearDraft() }
+    OnChange(pending) { if (it) clearDraft() }
     AlertDialog(
         onDismissRequest = ::clearDraft,
         title = { Text(stringResource(R.string.edit_entry)) },

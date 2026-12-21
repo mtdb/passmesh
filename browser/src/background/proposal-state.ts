@@ -26,8 +26,34 @@ export function proposalResolution(
   return outcome.status === 'applied' ? 'applied' : 'not-applied';
 }
 
+let stateQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one read-modify-write of proposal state at a time. Two proposals saved
+ * together would otherwise reserve the same sequence, and a sync resolving the
+ * list could overwrite a record added meanwhile.
+ */
+function withProposalState<Result>(operation: () => Promise<Result>): Promise<Result> {
+  const run = stateQueue.then(operation);
+  stateQueue = run.catch(() => undefined);
+  return run;
+}
+
+/** The number of proposals the master accepts on one inbox branch. */
+export const MAX_WAITING_PROPOSALS = 100;
+
+/** True while fewer than MAX_WAITING_PROPOSALS proposals await the master. */
+export async function canAddProposal(through: number): Promise<boolean> {
+  const waiting = (await pendingProposals()).filter((item) => item.seq > through);
+  return waiting.length < MAX_WAITING_PROPOSALS;
+}
+
 /** Reserve and persist the next sequence before any network operation starts. */
-export async function reserveProposalSequence(): Promise<number> {
+export function reserveProposalSequence(): Promise<number> {
+  return withProposalState(reserveSequence);
+}
+
+async function reserveSequence(): Promise<number> {
   const stored = (await chrome.storage.local.get(LOCAL_KEYS.proposalSequence))[LOCAL_KEYS.proposalSequence];
   const next = stored === undefined ? 1 : Number(stored);
   if (!Number.isSafeInteger(next) || next < 1 || next >= Number.MAX_SAFE_INTEGER)
@@ -57,19 +83,23 @@ export async function pendingProposals(): Promise<PendingProposal[]> {
 
 export async function addPendingProposal(proposal: PendingProposal): Promise<void> {
   if (!isPendingProposal(proposal)) throw new Error('invalid pending proposal');
-  const current = await pendingProposals();
-  await writeEncrypted([...current.filter((item) => item.proposalId !== proposal.proposalId), proposal]);
+  await withProposalState(async () => {
+    const current = await pendingProposals();
+    await writeEncrypted([...current.filter((item) => item.proposalId !== proposal.proposalId), proposal]);
+  });
 }
 
 /** Record an exact site origin on an encrypted pending create until it is published. */
 export async function linkPendingCreate(entryId: string, origin: string): Promise<boolean> {
   if (!isHttpsOrigin(origin)) return false;
-  const current = await pendingProposals();
-  const index = current.findIndex((item) => isMatchingCreate(item, entryId));
-  if (index < 0) return false;
-  const updated = current.map((item, itemIndex) => (itemIndex === index ? { ...item, linkedOrigin: origin } : item));
-  await writeEncrypted(updated);
-  return true;
+  return withProposalState(async () => {
+    const current = await pendingProposals();
+    const index = current.findIndex((item) => isMatchingCreate(item, entryId));
+    if (index < 0) return false;
+    const updated = current.map((item, itemIndex) => (itemIndex === index ? { ...item, linkedOrigin: origin } : item));
+    await writeEncrypted(updated);
+    return true;
+  });
 }
 
 function isMatchingCreate(item: PendingProposal, entryId: string): boolean {
@@ -78,10 +108,12 @@ function isMatchingCreate(item: PendingProposal, entryId: string): boolean {
 
 export async function resolvePendingProposals(through: number): Promise<PendingProposal[]> {
   if (!Number.isSafeInteger(through) || through < 0) throw new Error('invalid proposal sequence');
-  const current = await pendingProposals();
-  const resolved = current.filter((item) => item.seq <= through);
-  await writeEncrypted(current.filter((item) => item.seq > through));
-  return resolved;
+  return withProposalState(async () => {
+    const current = await pendingProposals();
+    const resolved = current.filter((item) => item.seq <= through);
+    await writeEncrypted(current.filter((item) => item.seq > through));
+    return resolved;
+  });
 }
 
 export async function setProposalNotice(notice: ProposalNotice = 'not-applied'): Promise<void> {

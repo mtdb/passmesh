@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -45,11 +44,10 @@ func pushProposal(ctx context.Context, remote Remote, deviceID, proposalID strin
 	if err != nil {
 		return err
 	}
-	repo, refs, cleanup, err := openWriterRepo(remote.URL)
+	repo, refs, err := openWriterRepo(remote.URL)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 	parent, err := fetchInboxTip(ctx, repo, refs, auth, branch)
 	if err != nil {
 		return err
@@ -68,6 +66,3 @@ func pushInboxCommit(ctx context.Context, refs *git.Remote, auth *gogitssh.Publi
 	}
 	return nil
 }
-
-var osMkdirTemp = func() (string, error) { return os.MkdirTemp("", "passmesh-inbox-") }
-var osRemoveAll = os.RemoveAll

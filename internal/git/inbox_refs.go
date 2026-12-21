@@ -7,8 +7,9 @@ import (
 )
 
 // FetchInboxes fetches inbox branches into a separate private ref namespace.
+// It prunes local refs whose branch is gone, so processed branches disappear.
 func (r *Repo) FetchInboxes() error {
-	_, _, err := r.runRemote("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", remote,
+	_, _, err := r.runRemote("fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", remote,
 		"+refs/heads/inbox/*:refs/passmesh/inbox/*")
 	return err
 }
@@ -38,8 +39,11 @@ func (r *Repo) DeleteInbox(deviceID, tip string) error {
 	if !validInboxID(deviceID) || len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
 		return errors.New("invalid inbox reference")
 	}
-	_, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+deviceID+":"+tip,
-		remote, ":refs/heads/inbox/"+deviceID)
+	if _, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+deviceID+":"+tip,
+		remote, ":refs/heads/inbox/"+deviceID); err != nil {
+		return err
+	}
+	_, err := r.run(nil, "update-ref", "-d", "refs/passmesh/inbox/"+deviceID, tip)
 	return err
 }
 

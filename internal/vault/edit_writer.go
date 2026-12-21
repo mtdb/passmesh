@@ -53,6 +53,13 @@ func (e *Edit) replaceProposalContent(content format.Entry) error {
 	return nil
 }
 
+// changedContent reports whether this edit has replaced or created the
+// content of entry id.
+func (e *Edit) changedContent(id string) bool {
+	_, changed := e.contents[id]
+	return changed
+}
+
 // SetAccess changes whether an active device may submit proposals.
 func (e *Edit) SetAccess(device, access string) error {
 	d, err := e.findReader(device)

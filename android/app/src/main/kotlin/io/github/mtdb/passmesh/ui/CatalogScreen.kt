@@ -156,16 +156,14 @@ private fun CreateEntryDialog(
     var path by remember(folder) { mutableStateOf(initialCreatePath(folder)) }
     val fields = remember { mutableStateListOf(CreateField("password", SecretChars())) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var wasProposalSent by remember { mutableStateOf(proposalSent) }
     fun clearAndDismiss() {
         clearCreateFields(fields)
         onDismiss()
     }
-    LaunchedEffect(lockEpoch) { clearCreateFields(fields) }
-    LaunchedEffect(proposalSent) {
-        if (proposalSent && !wasProposalSent) clearAndDismiss()
-        wasProposalSent = proposalSent
-    }
+    // Locking clears the draft values, which closes the dialog: a form without fields cannot be
+    // saved.
+    OnChange(lockEpoch) { clearAndDismiss() }
+    OnChange(proposalSent) { if (it) clearAndDismiss() }
     AlertDialog(
         onDismissRequest = ::clearAndDismiss,
         title = { Text("New entry") },

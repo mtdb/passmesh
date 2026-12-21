@@ -1,5 +1,10 @@
 package vault
 
+import (
+	"maps"
+	"slices"
+)
+
 // ProposalSummary contains metadata safe for the master's terminal.
 type ProposalSummary struct {
 	DeviceID, ProposalID, Operation, Path string
@@ -20,7 +25,7 @@ func (m *Master) ApplyInbox(expected map[string]string) ([]ProposalSummary, erro
 	if err != nil {
 		return nil, err
 	}
-	outcomes, retain, err := m.applyInboxTips(e, tips)
+	outcomes, err := m.applyInboxTips(e, tips)
 	if err != nil {
 		return nil, err
 	}
@@ -29,48 +34,47 @@ func (m *Master) ApplyInbox(expected map[string]string) ([]ProposalSummary, erro
 			return nil, err
 		}
 	}
-	m.cleanupInboxBranches(outcomes, retain)
+	m.cleanupInboxBranches(tips)
 	return outcomes, nil
 }
 
-func (m *Master) applyInboxTips(e *Edit, tips map[string]string) ([]ProposalSummary, map[string]bool, error) {
+// applyInboxTips applies the branches in device ID order, so that the outcome
+// of proposals that touch the same entry does not depend on map order.
+func (m *Master) applyInboxTips(e *Edit, tips map[string]string) ([]ProposalSummary, error) {
 	var outcomes []ProposalSummary
-	retain := map[string]bool{}
-	for deviceID, tip := range tips {
-		applied, keep, err := m.applyInboxTip(e, deviceID, tip)
+	for _, deviceID := range slices.Sorted(maps.Keys(tips)) {
+		applied, err := m.applyInboxTip(e, deviceID, tips[deviceID])
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		outcomes = append(outcomes, applied...)
-		if keep {
-			retain[deviceID] = true
-		}
 	}
-	return outcomes, retain, nil
+	return outcomes, nil
 }
 
-func (m *Master) applyInboxTip(e *Edit, deviceID, tip string) ([]ProposalSummary, bool, error) {
+func (m *Master) applyInboxTip(e *Edit, deviceID, tip string) ([]ProposalSummary, error) {
 	device := e.next.DeviceByID(deviceID)
-	batch, issues, keep, err := m.verifyInboxBranch(deviceID, tip, device)
+	batch, issues, err := m.verifyInboxBranch(deviceID, tip, device)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if keep {
-		return issues, true, nil
+	if len(batch) == 0 {
+		return issues, nil
 	}
 	applied, through, err := m.applyProposalBatch(e, device, batch)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	device.ProposalsThrough = through
-	return append(issues, applied...), false, nil
+	return append(issues, applied...), nil
 }
 
-func (m *Master) cleanupInboxBranches(outcomes []ProposalSummary, retain map[string]bool) {
-	for _, out := range outcomes {
-		if out.Tip != "" && !retain[out.DeviceID] {
-			_ = m.repo.DeleteInbox(out.DeviceID, out.Tip)
-		}
+// cleanupInboxBranches deletes every processed branch at the tip that was
+// processed. Each proposal on it was applied or rejected. A branch that moved
+// meanwhile is kept and processed next time.
+func (m *Master) cleanupInboxBranches(tips map[string]string) {
+	for deviceID, tip := range tips {
+		_ = m.repo.DeleteInbox(deviceID, tip)
 	}
 }
 

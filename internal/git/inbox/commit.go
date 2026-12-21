@@ -1,12 +1,12 @@
 package inbox
 
 import (
+	"time"
+
+	"github.com/go-git/go-billy/v5/util"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"os"
-	"path/filepath"
-	"time"
 )
 
 func writeProposal(repo *git.Repository, branch string, parent plumbing.Hash, id string, data []byte) (plumbing.Hash, error) {
@@ -18,7 +18,7 @@ func writeProposal(repo *git.Repository, branch string, parent plumbing.Hash, id
 		return plumbing.ZeroHash, err
 	}
 	path := "proposals/" + id + ".pgp"
-	if err := writeProposalFile(worktree.Filesystem.Root(), path, data); err != nil {
+	if err := util.WriteFile(worktree.Filesystem, path, data, 0o600); err != nil {
 		return plumbing.ZeroHash, err
 	}
 	if _, err := worktree.Add(path); err != nil {
@@ -41,12 +41,4 @@ func prepareBranch(repo *git.Repository, worktree *git.Worktree, branch string, 
 		return nil
 	}
 	return worktree.Reset(&git.ResetOptions{Mode: git.HardReset, Commit: parent})
-}
-
-func writeProposalFile(root, path string, data []byte) error {
-	full := filepath.Join(root, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(full, data, 0o600)
 }

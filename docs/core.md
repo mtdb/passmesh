@@ -265,6 +265,8 @@ The saved generation MUST be kept outside the Git cache, so that clearing the ca
 
 Only the master publishes to `main`. Writer devices push only proposals to their own `inbox/<device-id>` branch. The master verifies and applies proposals as one publish action. Inbox branches contain only `proposals/*.pgp`, and after processing the master compare-and-delete pushes at the exact processed tip as the sole deletion exception to never force-push.
 
+The master processes each proposal file on its own. A file that cannot be read, decrypted or verified is rejected without blocking the others; because its sequence cannot be read, it records no outcome. If a branch holds another file, every proposal on it is rejected with a recorded outcome. A branch of a device that is not an active writer, an empty branch, or one with more than 100 files is rejected as a whole. Every processed branch is then deleted, so no branch can block the inbox. Proposals that touch an entry already changed earlier in the same publish are conflicts. Writers MUST NOT push while 100 of their proposals have no processed sequence, because the master rejects a larger branch.
+
 One master publish action produces one commit:
 
 1. Lock the local vault, fetch, and verify the current policy. Stop if the remote is not the commit the master last accepted or published.

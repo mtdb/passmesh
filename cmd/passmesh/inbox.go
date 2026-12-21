@@ -80,6 +80,8 @@ func inboxExpectedTips(items []vault.ProposalSummary) map[string]string {
 func (a *app) noteInboxResults(results []vault.ProposalSummary) {
 	for _, item := range results {
 		switch {
+		case item.Reason == "proposal already processed" && item.Path == "":
+			a.note("Already processed proposal %d of %s: %s", item.Seq, item.DeviceID, item.Status)
 		case item.Reason == "proposal already processed":
 			a.note("Already processed %s for %s: %s", item.Operation, item.Path, item.Status)
 		case item.Reason != "":

@@ -109,3 +109,40 @@ func TestDeployKeyAccessInstructions(t *testing.T) {
 		t.Fatalf("write instructions: %q", write)
 	}
 }
+
+// Answering yes to the write question grants write access without --access,
+// and the deploy-key step asks for a key with write access.
+func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
+	server := newSSHServer(t)
+	master, _, _ := newSSHVault(t, server)
+	phone := t.TempDir()
+	enrollment := must[*mobile.Enrollment](t)(mobile.EnrollWithAccess(phone, "Writer Pixel", "work", "write", []byte("p")))
+	request := must[*format.Request](t)(format.ParseRequest(
+		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
+	server.allow(request.SSHKey, "git-upload-pack*|git-receive-pack*")
+	master.okWith("", []string{"y", "y", "y", "", "y"}, "device", "add", enrollment.Request)
+	if !strings.Contains(master.stderr, "deploy key with write access") {
+		t.Fatalf("deploy-key instructions:\n%s", master.stderr)
+	}
+	device := must[*mobile.Device](t)(mobile.Load(phone))
+	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(lastLine(master.stderr)))
+	if err := device.Join(code, enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	if device.Access() != "write" {
+		t.Fatalf("access = %q, want write", device.Access())
+	}
+}
+
+// Answering no to the write question publishes nothing.
+func TestDeviceAddDeclinedWriteAccessChangesNothing(t *testing.T) {
+	server := newSSHServer(t)
+	master, _, _ := newSSHVault(t, server)
+	enrollment := must[*mobile.Enrollment](t)(mobile.EnrollWithAccess(t.TempDir(), "Writer Pixel", "work", "write", []byte("p")))
+	if _, code := master.runWith("", []string{"y", "n"}, "device", "add", enrollment.Request); code != exitError {
+		t.Fatalf("exit %d, want %d\n%s", code, exitError, master.stderr)
+	}
+	if out := master.ok("device", "ls"); strings.Contains(out, "Writer Pixel") {
+		t.Fatalf("declined device was added:\n%s", out)
+	}
+}

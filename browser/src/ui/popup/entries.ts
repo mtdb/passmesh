@@ -243,7 +243,11 @@ async function finishEditorSave(
   onCreated?: (entryId: string) => Promise<boolean>,
 ): Promise<void> {
   if (!isSuccessfulProposal(result)) {
-    showEditorSaveFailure(save, status, 'Could not send this change. Check write access and try again.');
+    showEditorSaveFailure(
+      save,
+      status,
+      proposalFailureText(result, 'Could not send this change. Check write access and try again.'),
+    );
     return;
   }
   const entryId = proposalEntryId(result);
@@ -251,6 +255,12 @@ async function finishEditorSave(
   status.textContent = onCreated && entryId !== null ? 'Saving the site link…' : 'Waiting for master.';
   save.hidden = true;
   await updateSiteLinkStatus(existing, entryId, onCreated, status);
+}
+
+function proposalFailureText(result: unknown, fallback: string): string {
+  return isRecord(result) && result.reason === 'too-many-pending'
+    ? 'Too many changes are waiting for the master. Apply them on the master, sync, and try again.'
+    : fallback;
 }
 
 function isSuccessfulProposal(result: unknown): result is Record<string, unknown> {
@@ -456,7 +466,11 @@ async function deleteEntry(
     status.textContent = 'Delete is waiting for the master.';
     remove.hidden = true;
   } else {
-    showEditorSaveFailure(remove, status, 'Could not send this delete. Check write access and try again.');
+    showEditorSaveFailure(
+      remove,
+      status,
+      proposalFailureText(result, 'Could not send this delete. Check write access and try again.'),
+    );
   }
 }
 

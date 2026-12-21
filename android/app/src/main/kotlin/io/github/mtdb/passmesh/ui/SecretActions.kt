@@ -69,11 +69,9 @@ internal fun performSecretAction(
         SecretAction.ShowStored -> SecretActionResult.StoredValue(device.storedText(entryPath, key))
         is SecretAction.Propose -> {
             try {
-                val fields = org.json.JSONArray(action.fieldsJson.toString(Charsets.UTF_8))
-                val names =
-                    (0 until fields.length()).map { fields.getJSONObject(it).getString("name") }
-                val values =
-                    (0 until fields.length()).map { fields.getJSONObject(it).getString("value") }
+                val fields = proposalFields(action)
+                val names = fields.map { it.first }
+                val values = fields.map { it.second }
                 val catalogKey = checkNotNull(ck)
                 when (action.operation) {
                     "create" -> device.proposeCreate(action.path, names, values, key, catalogKey)
@@ -86,24 +84,46 @@ internal fun performSecretAction(
                 action.forget()
             }
         }
-        is SecretAction.LoadForEdit -> {
-            val values =
-                action.entry.fields.map { name ->
+        is SecretAction.LoadForEdit ->
+            SecretActionResult.EditFields(
+                loadEditFields(action.entry.fields) { name ->
                     val field = device.field(action.entry.path, name, key)
                     try {
-                        val raw = field.storedBytes()
-                        try {
-                            name to raw
-                        } finally {
-                            raw.fill(0)
-                        }
+                        field.storedBytes()
                     } finally {
                         field.forget()
                     }
                 }
-            SecretActionResult.EditFields(values)
-        }
+            )
     }
+
+/** The field names and values of a proposal. A delete carries no fields, so it parses none. */
+internal fun proposalFields(action: SecretAction.Propose): List<Pair<String, String>> {
+    if (action.operation == "delete") return emptyList()
+    val fields = org.json.JSONArray(action.fieldsJson.toString(Charsets.UTF_8))
+    return (0 until fields.length()).map {
+        val field = fields.getJSONObject(it)
+        field.getString("name") to field.getString("value")
+    }
+}
+
+/**
+ * Reads each field's stored value for the editor. The returned arrays belong to the caller, which
+ * clears them; if a read fails, the values read so far are cleared here.
+ */
+internal fun loadEditFields(
+    names: List<String>,
+    read: (String) -> ByteArray,
+): List<Pair<String, ByteArray>> {
+    val values = mutableListOf<Pair<String, ByteArray>>()
+    try {
+        names.forEach { name -> values += name to read(name) }
+    } catch (failure: Throwable) {
+        values.forEach { it.second.fill(0) }
+        throw failure
+    }
+    return values
+}
 
 internal fun forgetActionResult(result: SecretActionResult) {
     when (result) {
