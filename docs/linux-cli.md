@@ -34,7 +34,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `fields <path>` | List an entry's field names | no |
 | `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored and `-c` copies to the clipboard. | yes |
 | `meta <path> <field>` | Print one field, such as `username`, or the current code for `otp`. `-c` copies it to the clipboard. | yes |
-| `sync` | Fetch and verify the latest catalog | no |
+| `sync` | Fetch and verify the latest catalog. On a master, also lists pending inbox proposals for review, then asks before applying them. In noninteractive mode it reports pending proposals without processing them. | no |
 | `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
@@ -63,7 +63,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `group add`, `group rm`, `group ls` | Manage groups |
 | `device add <request> --group <name> --access read\|write` | Approve a device. Without `--access`, a request for write access asks for approval and grants it on yes; otherwise access is read. |
 | `device set-access <device> read\|write` | Change whether a device may submit proposals. |
-| `inbox`, `inbox apply [-f]` | Review pending proposals, then apply valid changes in one publish. |
+| `sync --apply-inbox` | On the master, apply pending proposals in one publish without review or confirmation prompts. |
 | `device code` | Show the join code for the Android app again |
 | `device set-groups <device> [name]...` | Replace a device's groups. Without names, it has none. |
 | `device revoke`, `device ls` | Revoke or list devices |

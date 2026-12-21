@@ -215,7 +215,7 @@ func fieldIndex(names []string, name string) int {
 	return -1
 }
 
-func (a *app) sync(*call) error {
+func (a *app) sync(c *call) error {
 	release, err := a.lock()
 	if err != nil {
 		return err
@@ -224,6 +224,9 @@ func (a *app) sync(*call) error {
 	client, err := vault.Load(a.dirs.vault())
 	if err != nil {
 		return err
+	}
+	if c.has("apply-inbox") && client.Identity.Role != vault.RoleMaster {
+		return vault.ErrNotMaster
 	}
 	cfg, _, err := a.readConfig()
 	if err != nil {
@@ -234,13 +237,101 @@ func (a *app) sync(*call) error {
 		return err
 	}
 	client.SetNetwork(true, a.noPrompt)
+	return a.syncRole(client, cfg.URL, ck, c)
+}
+
+func (a *app) syncRole(client *vault.Client, url string, ck *crypto.PrivateKey, c *call) error {
 	if client.Identity.Role == vault.RoleReader {
-		return a.syncReader(client, cfg.URL, ck)
+		return a.syncReader(client, url, ck)
 	}
-	if err := a.syncMaster(client, cfg.URL, ck); err != nil {
+	if err := a.syncMaster(client, url, ck); err != nil {
 		return err
 	}
+	if !client.State.Local {
+		if err := a.syncMasterInbox(client, url, c); err != nil {
+			return err
+		}
+	}
 	return a.reportSynced(client, ck)
+}
+
+func (a *app) syncMasterInbox(client *vault.Client, url string, c *call) error {
+	client.SetNetwork(true, a.noPrompt)
+	proceed, err := a.confirmInboxReview(client, c)
+	if err != nil || !proceed {
+		return err
+	}
+	return a.processMasterInbox(client, url, c)
+}
+
+func (a *app) confirmInboxReview(client *vault.Client, c *call) (bool, error) {
+	if c.has("apply-inbox") {
+		return true, nil
+	}
+	count, err := client.PendingProposalCount()
+	if err != nil || count == 0 {
+		return false, err
+	}
+	interactive := !a.noPrompt
+	if t, ok := a.prompt.(terminal); ok {
+		tty, err := t.open()
+		if err != nil {
+			interactive = false
+		} else {
+			tty.Close()
+		}
+	}
+	if !interactive {
+		a.note("Pending proposals: %d. Run sync interactively or use --apply-inbox.", count)
+		return false, nil
+	}
+	return a.confirm(fmt.Sprintf("There are %d pending proposals. Review them?", count))
+}
+
+func (a *app) processMasterInbox(client *vault.Client, url string, c *call) error {
+	sk, err := a.sk(client)
+	if err != nil {
+		return err
+	}
+	defer sk.Wipe()
+	m, err := client.AsMaster(url, sk)
+	if err != nil {
+		return err
+	}
+	return a.processInbox(m, c)
+}
+
+func (a *app) processInbox(m *vault.Master, c *call) error {
+	items, err := m.Inbox()
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	a.noteInboxReview(items)
+	if !c.has("apply-inbox") {
+		yes, err := a.confirm("Apply valid proposals, publish changes and delete processed inbox branches?")
+		if err != nil || !yes {
+			return err
+		}
+	}
+	results, err := m.ApplyInbox(inboxExpectedTips(items))
+	if err != nil {
+		return err
+	}
+	a.noteInboxResults(results)
+	return nil
+}
+
+func (a *app) noteInboxReview(items []vault.ProposalSummary) {
+	for _, item := range items {
+		if item.Reason != "" {
+			a.note("%s: rejected (%s)", item.DeviceID, item.Reason)
+		} else {
+			a.noteInboxItem(item)
+		}
+	}
 }
 
 func (a *app) syncReader(client *vault.Client, url string, ck *crypto.PrivateKey) error {
@@ -280,12 +371,6 @@ func (a *app) reportSynced(client *vault.Client, ck *crypto.PrivateKey) error {
 		a.note("The vault has no remote, so there is nothing to fetch.")
 	}
 	a.note("Up to date at generation %d, with %d entries.", client.State.Accepted.PolicyGeneration, len(v.Catalog.Entries))
-	if client.Identity.Role == vault.RoleMaster {
-		client.SetNetwork(true, true)
-		if count, err := client.PendingProposalCount(); err == nil {
-			a.note("Pending proposals: %d.", count)
-		}
-	}
 	return nil
 }
 

@@ -13,7 +13,7 @@ func TestAndroidWriter(t *testing.T) {
 	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
 	defer key.Wipe()
 	proposalID := proposeAndroidEntry(t, device, key, ck)
-	master.ok("inbox", "apply", "--force")
+	master.ok("sync", "--apply-inbox")
 	if err := device.Sync(ck); err != nil {
 		t.Fatal(err)
 	}
