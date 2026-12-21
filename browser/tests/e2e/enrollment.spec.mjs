@@ -15,7 +15,7 @@ async function openSetup(context, extensionId) {
 }
 
 async function fillConnectionDraft(options) {
-  await options.getByLabel('GitHub repository (owner/repo or URL)').fill(REPOSITORY);
+  await options.getByLabel('GitHub repository').fill(REPOSITORY);
   await expect(options.getByRole('link', { name: 'Create a fine-grained token ↗' })).toHaveAttribute(
     'href',
     'https://github.com/settings/personal-access-tokens/new',
@@ -28,7 +28,7 @@ async function fillConnectionDraft(options) {
 
 async function reopenWithDraft(context, extensionId) {
   const options = await openOptions(context, extensionId);
-  await expect(options.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
+  await expect(options.getByLabel('GitHub repository')).toHaveValue(REPOSITORY);
   await expect(options.getByLabel('Fine-grained GitHub token')).toHaveValue('');
   return options;
 }
@@ -38,7 +38,7 @@ async function submitEnrollmentForm(options) {
   await options.getByRole('button', { name: 'Continue' }).click();
   await expect(options.getByText('Name this browser')).toBeVisible();
   await options.getByRole('button', { name: 'Back' }).click();
-  await expect(options.getByLabel('GitHub repository (owner/repo or URL)')).toHaveValue(REPOSITORY);
+  await expect(options.getByLabel('GitHub repository')).toHaveValue(REPOSITORY);
   await options.getByRole('button', { name: 'Continue' }).click();
   await options.getByLabel('Device name').fill('test-browser');
   await options.getByLabel('Requested group (optional)').fill('test-group');

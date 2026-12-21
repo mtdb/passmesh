@@ -62,21 +62,22 @@ export async function renderWizard(app: HTMLElement, onEnrolled: (notice: string
 }
 
 function connectionInputs(panel: HTMLDivElement): Pick<Wizard['inputs'], 'repository' | 'token'> {
-  const repository = labeledInput(panel, 'GitHub repository (owner/repo or URL)', 'text');
-  repository.placeholder = 'owner / repository';
-  const token = labeledInput(panel, 'Fine-grained GitHub token', 'password');
-  token.placeholder = 'GitHub token';
-  panel.append(
-    paragraph(
-      'Use a token limited to this repository. Read only needs Contents: read. Read and write needs Contents: read and write; GitHub cannot limit the token to one branch.',
-      'hint',
-    ),
+  const repository = labeledInput(panel, 'GitHub repository', 'text');
+  repository.placeholder = 'https://github.com/my-user/passmesh-vault.git';
+  const token = labeledInput(panel, 'Fine-grained access token', 'password');
+  token.placeholder = 'github_pat_...';
+  const permissionsHint = paragraph('', 'hint');
+  permissionsHint.append(
+    document.createTextNode('Select only your vault repository and grant the '),
+    element('strong', undefined, 'Contents'),
+    document.createTextNode(' permission (Read-only or Read and write).'),
   );
   const link = element('a', undefined, 'Create a fine-grained token ↗');
+  link.textContent = 'Create a GitHub token ↗';
   link.href = 'https://github.com/settings/personal-access-tokens/new';
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  panel.append(link);
+  panel.append(link, permissionsHint);
   return { repository, token };
 }
 
