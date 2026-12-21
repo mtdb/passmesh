@@ -101,92 +101,136 @@ export function vaultApi(vault, options = {}) {
 
 /** GitHub Data API fixture that runs the Go master inbox apply after a browser push. */
 export function writerVaultApi(vault, writerPublicKey, options = {}) {
-  let proposalBytes;
-  let proposalId;
-  let updated = false;
-  let applyFailure = null;
-  const requests = [];
-  const sampleDir = join(vault.work, 'sample');
-  const proposalPath = join(vault.work, 'browser-proposal.pgp');
-  const writerPath = join(vault.work, 'browser-writer.asc');
-  const goCache = join(vault.work, 'go-cache');
+  const state = { proposalBytes: null, proposalId: null, updated: false, applyFailure: null, requests: [] };
+  const paths = writerFixturePaths(vault);
   const responder = async (request, response) => {
     const url = new URL(request.url ?? '/', 'https://api.localhost');
     const path = url.pathname;
-    requests.push(`${request.method} ${path}`);
+    state.requests.push(`${request.method} ${path}`);
     options.onRequest?.(path);
-    const json = (body, status = 200) =>
-      response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     const body = await requestBody(request).catch((error) => {
-      applyFailure = `mock request body failed: ${String(error)}`;
+      state.applyFailure = `mock request body failed: ${String(error)}`;
       return {};
     });
-    if (path === `/repos/synthetic/vault/git/refs/heads/inbox/${vault.info.reader_id}` && request.method === 'GET')
-      return response.writeHead(404).end('not found');
-    if (path.endsWith('/git/blobs') && request.method === 'POST') {
-      proposalBytes = Buffer.from(body.content, 'base64');
-      return json({ sha: 'c'.repeat(40) });
-    }
-    if (path.endsWith('/git/trees') && request.method === 'POST') {
-      const file = body.tree?.find((item) => typeof item.path === 'string' && item.path.startsWith('proposals/'));
-      proposalId = file?.path?.slice('proposals/'.length, -'.pgp'.length);
-      return json({ sha: 'd'.repeat(40) });
-    }
-    if (path.endsWith('/git/commits') && request.method === 'POST') return json({ sha: 'e'.repeat(40) });
-    if (path.endsWith('/git/refs') && request.method === 'POST') {
-      applyFailure = `ref handler entered (${Boolean(proposalBytes)}, ${proposalId ?? 'no proposal id'})`;
-      if (!proposalBytes || !proposalId) {
-        applyFailure = `proposal capture incomplete (bytes=${proposalBytes?.byteLength ?? 0}, id=${proposalId ?? 'missing'})`;
-        return json({ message: 'proposal missing' }, 422);
-      }
-      let result;
-      try {
-        await mkdir(goCache, { recursive: true });
-        await writeFile(proposalPath, proposalBytes);
-        await writeFile(writerPath, writerPublicKey);
-        result = spawnSync('go', ['test', './internal/vault', '-run', 'TestApplyBrowserProposalSample'], {
-          cwd: root,
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            GOCACHE: goCache,
-            ...(options.forceConflict ? { PASSMESH_BROWSER_FORCE_CONFLICT: '1' } : {}),
-            PASSMESH_BROWSER_SAMPLE_DIR: sampleDir,
-            PASSMESH_BROWSER_PROPOSAL_FILE: proposalPath,
-            PASSMESH_BROWSER_WRITER_PUBLIC_FILE: writerPath,
-            PASSMESH_BROWSER_PROPOSAL_ID: proposalId,
-          },
-        });
-      } catch (error) {
-        applyFailure = `Go harness setup failed: ${String(error)}`;
-        return json({ message: 'master fixture unavailable' }, 500);
-      }
-      if (result.status !== 0) {
-        applyFailure = result.error?.message || result.stderr || result.stdout || `go test exited ${result.status}`;
-        return json({ message: 'master rejected browser fixture proposal' }, 422);
-      }
-      updated = true;
-      return json({ ref: body.ref, object: { sha: body.sha, type: 'commit' } }, 201);
-    }
-    if (path === '/repos/synthetic/vault/git/ref/heads/main')
-      return json({ object: { type: 'commit', sha: updated ? 'b'.repeat(40) : 'a'.repeat(40) } });
-    if (path === '/repos/synthetic/vault/contents/vault.json') return sendBytes(response, vault.vaultBytes);
-    if (path.startsWith('/repos/synthetic/vault/contents/')) {
-      const relative = path.slice('/repos/synthetic/vault/contents/'.length);
-      const from = updated ? join(sampleDir, 'updated-repository', relative) : join(sampleDir, 'repository', relative);
-      try {
-        return sendBytes(response, await readFile(from));
-      } catch {
-        return response.writeHead(404).end('not found');
-      }
-    }
-    if (path.endsWith('/git/refs')) applyFailure = `unhandled ref method ${request.method}`;
-    return response.writeHead(404).end('not found');
+    return dispatchWriterApi(request.method, path, body, response, vault, writerPublicKey, options, state, paths);
   };
-  Object.defineProperty(responder, 'applyFailure', { get: () => applyFailure });
-  Object.defineProperty(responder, 'applied', { get: () => updated });
-  Object.defineProperty(responder, 'requests', { get: () => [...requests] });
+  Object.defineProperty(responder, 'applyFailure', { get: () => state.applyFailure });
+  Object.defineProperty(responder, 'applied', { get: () => state.updated });
+  Object.defineProperty(responder, 'requests', { get: () => [...state.requests] });
   return responder;
+}
+
+function writerFixturePaths(vault) {
+  return {
+    sampleDir: join(vault.work, 'sample'),
+    proposalPath: join(vault.work, 'browser-proposal.pgp'),
+    writerPath: join(vault.work, 'browser-writer.asc'),
+    goCache: join(vault.work, 'go-cache'),
+  };
+}
+
+async function dispatchWriterApi(method, path, body, response, vault, publicKey, options, state, paths) {
+  const routes = [
+    () => handleInboxRead(method, path, vault, response),
+    () => handleWriterBlob(method, path, body, response, state),
+    () => handleWriterTree(method, path, body, response, state),
+    () => handleWriterCommit(method, path, response),
+    () => handleWriterPublish(method, path, body, response, publicKey, options, state, paths),
+    () => handleWriterRead(path, response, vault, state, paths),
+  ];
+  for (const route of routes) {
+    const result = await route();
+    if (result !== null) return result;
+  }
+  return response.writeHead(404).end('not found');
+}
+
+function handleInboxRead(method, path, vault, response) {
+  const expected = `/repos/synthetic/vault/git/refs/heads/inbox/${vault.info.reader_id}`;
+  return method === 'GET' && path === expected ? response.writeHead(404).end('not found') : null;
+}
+
+function handleWriterBlob(method, path, body, response, state) {
+  if (method !== 'POST' || !path.endsWith('/git/blobs')) return null;
+  state.proposalBytes = Buffer.from(body.content, 'base64');
+  return jsonResponse(response, { sha: 'c'.repeat(40) });
+}
+
+function handleWriterTree(method, path, body, response, state) {
+  if (method !== 'POST' || !path.endsWith('/git/trees')) return null;
+  const file = body.tree?.find((item) => typeof item.path === 'string' && item.path.startsWith('proposals/'));
+  state.proposalId = file?.path?.slice('proposals/'.length, -'.pgp'.length);
+  return jsonResponse(response, { sha: 'd'.repeat(40) });
+}
+
+function handleWriterCommit(method, path, response) {
+  if (method !== 'POST' || !path.endsWith('/git/commits')) return null;
+  return jsonResponse(response, { sha: 'e'.repeat(40) });
+}
+
+async function handleWriterPublish(method, path, body, response, publicKey, options, state, paths) {
+  if (method !== 'POST' || !path.endsWith('/git/refs')) return null;
+  const failure = await applyWriterProposal(publicKey, options, state, paths);
+  if (failure !== null) return jsonResponse(response, failure.body, failure.status);
+  state.updated = true;
+  return jsonResponse(response, { ref: body.ref, object: { sha: body.sha, type: 'commit' } }, 201);
+}
+
+async function applyWriterProposal(publicKey, options, state, paths) {
+  if (!state.proposalBytes || !state.proposalId) {
+    state.applyFailure = `proposal capture incomplete (bytes=${state.proposalBytes?.byteLength ?? 0}, id=${state.proposalId ?? 'missing'})`;
+    return { status: 422, body: { message: 'proposal missing' } };
+  }
+  try {
+    await mkdir(paths.goCache, { recursive: true });
+    await writeFile(paths.proposalPath, state.proposalBytes);
+    await writeFile(paths.writerPath, publicKey);
+  } catch (error) {
+    state.applyFailure = `Go harness setup failed: ${String(error)}`;
+    return { status: 500, body: { message: 'master fixture unavailable' } };
+  }
+  const result = runGoApply(paths, state, options);
+  if (result.status !== 0) {
+    state.applyFailure = result.error?.message || result.stderr || result.stdout || `go test exited ${result.status}`;
+    return { status: 422, body: { message: 'master rejected browser fixture proposal' } };
+  }
+  return null;
+}
+
+function runGoApply(paths, state, options) {
+  return spawnSync('go', ['test', './internal/vault', '-run', 'TestApplyBrowserProposalSample'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GOCACHE: paths.goCache,
+      ...(options.forceConflict ? { PASSMESH_BROWSER_FORCE_CONFLICT: '1' } : {}),
+      PASSMESH_BROWSER_SAMPLE_DIR: paths.sampleDir,
+      PASSMESH_BROWSER_PROPOSAL_FILE: paths.proposalPath,
+      PASSMESH_BROWSER_WRITER_PUBLIC_FILE: paths.writerPath,
+      PASSMESH_BROWSER_PROPOSAL_ID: state.proposalId,
+    },
+  });
+}
+
+async function handleWriterRead(path, response, vault, state, paths) {
+  if (path === '/repos/synthetic/vault/git/ref/heads/main') {
+    const sha = state.updated ? 'b'.repeat(40) : 'a'.repeat(40);
+    return jsonResponse(response, { object: { type: 'commit', sha } });
+  }
+  if (path === '/repos/synthetic/vault/contents/vault.json') return sendBytes(response, vault.vaultBytes);
+  if (!path.startsWith('/repos/synthetic/vault/contents/')) return null;
+  const relative = path.slice('/repos/synthetic/vault/contents/'.length);
+  const snapshot = state.updated ? 'updated-repository' : 'repository';
+  try {
+    return sendBytes(response, await readFile(join(paths.sampleDir, snapshot, relative)));
+  } catch {
+    return response.writeHead(404).end('not found');
+  }
+}
+
+function jsonResponse(response, body, status = 200) {
+  return response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 }
 
 async function requestBody(request) {

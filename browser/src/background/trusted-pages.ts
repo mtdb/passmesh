@@ -12,6 +12,7 @@ import { removeStaleEntryIcons, storeEntryIcon } from './entry-icons.js';
 import { isCurrent, isResetting, requestEpoch, runIfCurrent, runReset, runSerialized } from './lifecycle.js';
 import type { OriginMappingStore } from './origin-mappings.js';
 import type { PassmeshCredentialProvider } from './passmesh-provider.js';
+import type { PendingProposal } from './proposal-state.js';
 import {
   addPendingProposal,
   linkPendingCreate as linkPendingProposalOrigin,
@@ -96,43 +97,58 @@ async function propose(message: Message, op: Proposal['op']): Promise<unknown> {
   if (catalog?.access !== 'write' || !enrollment) return { ok: false };
   if (message.passphrase !== undefined && message.passphrase !== null && !isPassphrase(message.passphrase))
     return { ok: false };
-  const entryId = op === 'create' ? crypto.randomUUID() : message.entryId;
-  if (typeof entryId !== 'string' || (op !== 'create' && !isUuid(entryId))) return { ok: false };
-  const current = catalog.entries.find((entry) => entry.id === entryId);
-  if (op !== 'create' && !current) return { ok: false };
+  const entry = proposalEntryFor(catalog, message, op);
+  if (entry === null) return { ok: false };
   const seq = await reserveProposalSequence();
-  const raw: Record<string, unknown> = {
+  const proposal = makeProposal(enrollment.deviceId, entry, op, seq, message);
+  if (proposal === null) return { ok: false };
+  return sendProposal(proposal, op, entry.id, message.passphrase);
+}
+
+type ProposalEntry = { id: string; path: string; baseSha?: string };
+
+function proposalEntryFor(catalog: Catalog, message: Message, op: Proposal['op']): ProposalEntry | null {
+  if (op === 'create') return { id: crypto.randomUUID(), path: typeof message.path === 'string' ? message.path : '' };
+  if (!isUuid(message.entryId)) return null;
+  const current = catalog.entries.find((entry) => entry.id === message.entryId);
+  return current ? { id: current.id, path: current.path, baseSha: current.sha256 } : null;
+}
+
+function makeProposal(
+  deviceId: string,
+  entry: ProposalEntry,
+  op: Proposal['op'],
+  seq: number,
+  message: Message,
+): Proposal | null {
+  const raw = {
     schema: 1,
     kind: 'proposal',
     id: crypto.randomUUID(),
-    device_id: enrollment.deviceId,
+    device_id: deviceId,
     seq,
     op,
-    entry: {
-      id: entryId,
-      path: op === 'create' ? message.path : current?.path,
-      ...(op === 'delete' ? {} : { fields: message.fields }),
-    },
-    ...(op === 'create' ? {} : { base_sha256: current?.sha256 }),
+    entry: { id: entry.id, path: entry.path, ...(op === 'delete' ? {} : { fields: message.fields }) },
+    ...(entry.baseSha === undefined ? {} : { base_sha256: entry.baseSha }),
   };
-  let proposal: Proposal;
   try {
-    proposal = parseProposal(new TextEncoder().encode(JSON.stringify(raw)));
+    return parseProposal(new TextEncoder().encode(JSON.stringify(raw)));
   } catch {
-    return { ok: false };
+    return null;
   }
-  const pushed = await pushProposal(proposal, typeof message.passphrase === 'string' ? message.passphrase : null).catch(
-    () => false,
-  );
+}
+
+async function sendProposal(
+  proposal: Proposal,
+  op: Proposal['op'],
+  entryId: string,
+  passphrase: unknown,
+): Promise<unknown> {
+  const pushed = await pushProposal(proposal, typeof passphrase === 'string' ? passphrase : null).catch(() => false);
   if (!pushed) return { ok: false, reason: 'proposal-push-failed' };
-  await addPendingProposal({
-    proposalId: proposal.id,
-    op,
-    entryId,
-    path: proposal.entry.path,
-    seq,
-  });
-  return { ok: true, proposalId: proposal.id, entryId, path: proposal.entry.path, seq };
+  const pending = { proposalId: proposal.id, op, entryId, path: proposal.entry.path, seq: proposal.seq };
+  await addPendingProposal(pending);
+  return { ok: true, ...pending };
 }
 
 async function unlock(message: Message): Promise<unknown> {
@@ -263,24 +279,24 @@ export class TrustedPages {
     if (!isCurrent(epoch)) return { ok: false, status: 'error' };
     await this.refreshProvider(epoch);
     const catalog = syncedCatalog();
-    if (catalog) {
-      const resolved = await resolvePendingProposals(catalog.proposals_through);
-      let linkedCreate = false;
-      let notice: 'not-applied' | 'unknown' | null = null;
-      for (const item of resolved) {
-        const byId = catalog.entries.find((entry) => entry.id === item.entryId);
-        const resolution = proposalResolution(item.seq, catalog.proposals_through, catalog.proposal_outcomes);
-        if (resolution === 'unknown') notice = 'unknown';
-        else if (resolution === 'not-applied' && notice === null) notice = 'not-applied';
-        if (item.op === 'create' && resolution === 'applied' && item.linkedOrigin && byId?.path === item.path) {
-          await this.mappings.set(item.linkedOrigin, item.entryId, item.path);
-          linkedCreate = true;
-        }
-      }
-      if (notice !== null) await setProposalNotice(notice);
-      if (linkedCreate) await this.refreshProvider(epoch);
-    }
+    if (catalog) await this.resolveProposals(catalog, epoch);
     return result;
+  }
+
+  private async resolveProposals(catalog: Catalog, epoch: number): Promise<void> {
+    const resolved = await resolvePendingProposals(catalog.proposals_through);
+    const linked = resolved.filter((item) => item.op === 'create' && this.appliedCreateMatches(item, catalog));
+    const notice = proposalNotice(resolved, catalog);
+    for (const item of linked) {
+      if (item.linkedOrigin) await this.mappings.set(item.linkedOrigin, item.entryId, item.path);
+    }
+    if (notice !== null) await setProposalNotice(notice);
+    if (linked.length > 0) await this.refreshProvider(epoch);
+  }
+
+  private appliedCreateMatches(item: PendingProposal, catalog: Catalog): boolean {
+    const applied = proposalResolution(item.seq, catalog.proposals_through, catalog.proposal_outcomes) === 'applied';
+    return applied && catalog.entries.some((entry) => entry.id === item.entryId && entry.path === item.path);
   }
 
   async catalog(epoch: number): Promise<unknown> {
@@ -353,7 +369,18 @@ export class TrustedPages {
 export function trustedPageHandler(
   pages: TrustedPages,
 ): (message: unknown, sender: chrome.runtime.MessageSender) => Promise<unknown> {
-  const routes: Readonly<Record<string, Route>> = {
+  const routes = createRoutes(pages);
+  return async (message, sender) => {
+    const command = routeFor(routes, message, sender);
+    if (command === null) return undefined;
+    const epoch = requestEpoch();
+    if (command.message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
+    return command.route.handle(command.message, epoch);
+  };
+}
+
+function createRoutes(pages: TrustedPages): Readonly<Record<string, Route>> {
+  return {
     'passmesh:reset': { keys: [], handle: () => pages.reset() },
     'passmesh:enrollment-state': { keys: [], handle: () => enrollmentState() },
     'passmesh:enroll': { keys: ENROLLMENT_KEYS, handle: (message, epoch) => enroll(message, epoch) },
@@ -420,11 +447,14 @@ export function trustedPageHandler(
       handle: (message) => propose(message, 'delete'),
     },
   };
-  return async (message, sender) => {
-    const command = routeFor(routes, message, sender);
-    if (command === null) return undefined;
-    const epoch = requestEpoch();
-    if (command.message.type !== 'passmesh:reset' && isResetting()) return { ok: false, reason: 'reset-in-progress' };
-    return command.route.handle(command.message, epoch);
-  };
+}
+
+function proposalNotice(resolved: PendingProposal[], catalog: Catalog): 'not-applied' | 'unknown' | null {
+  let notice: 'not-applied' | 'unknown' | null = null;
+  for (const item of resolved) {
+    const result = proposalResolution(item.seq, catalog.proposals_through, catalog.proposal_outcomes);
+    if (result === 'unknown') return 'unknown';
+    if (result === 'not-applied') notice = 'not-applied';
+  }
+  return notice;
 }

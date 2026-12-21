@@ -63,20 +63,17 @@ export async function addPendingProposal(proposal: PendingProposal): Promise<voi
 
 /** Record an exact site origin on an encrypted pending create until it is published. */
 export async function linkPendingCreate(entryId: string, origin: string): Promise<boolean> {
-  let url: URL;
-  try {
-    url = new URL(origin);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== 'https:' || url.origin !== origin || url.pathname !== '/' || url.search || url.hash)
-    return false;
+  if (!isHttpsOrigin(origin)) return false;
   const current = await pendingProposals();
-  const index = current.findIndex((item) => item.op === 'create' && item.entryId === entryId);
+  const index = current.findIndex((item) => isMatchingCreate(item, entryId));
   if (index < 0) return false;
   const updated = current.map((item, itemIndex) => (itemIndex === index ? { ...item, linkedOrigin: origin } : item));
   await writeEncrypted(updated);
   return true;
+}
+
+function isMatchingCreate(item: PendingProposal, entryId: string): boolean {
+  return item.op === 'create' && item.entryId === entryId;
 }
 
 export async function resolvePendingProposals(through: number): Promise<PendingProposal[]> {
@@ -117,17 +114,33 @@ async function writeEncrypted(proposals: PendingProposal[]): Promise<void> {
 function isPendingProposal(value: unknown): value is PendingProposal {
   if (typeof value !== 'object' || value === null) return false;
   const item = value as Record<string, unknown>;
+  return hasPendingIdentity(item) && hasPendingDetails(item);
+}
+
+function hasPendingIdentity(item: Record<string, unknown>): boolean {
   return (
     typeof item.proposalId === 'string' &&
     /^[0-9a-f-]{36}$/.test(item.proposalId) &&
-    (item.op === 'create' || item.op === 'update' || item.op === 'delete') &&
     typeof item.entryId === 'string' &&
-    /^[0-9a-f-]{36}$/.test(item.entryId) &&
-    typeof item.path === 'string' &&
-    (item.linkedOrigin === undefined || isHttpsOrigin(item.linkedOrigin)) &&
-    Number.isSafeInteger(item.seq) &&
-    (item.seq as number) > 0
+    /^[0-9a-f-]{36}$/.test(item.entryId)
   );
+}
+
+function hasPendingDetails(item: Record<string, unknown>): boolean {
+  return (
+    validPendingOperation(item.op) &&
+    typeof item.path === 'string' &&
+    validPendingSequence(item.seq) &&
+    (item.linkedOrigin === undefined || isHttpsOrigin(item.linkedOrigin))
+  );
+}
+
+function validPendingOperation(value: unknown): value is PendingProposal['op'] {
+  return value === 'create' || value === 'update' || value === 'delete';
+}
+
+function validPendingSequence(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
 function isHttpsOrigin(value: unknown): value is string {

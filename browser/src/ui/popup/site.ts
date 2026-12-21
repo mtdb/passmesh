@@ -25,23 +25,53 @@ export async function renderSiteTab(
   createEntry?: () => void,
 ): Promise<void> {
   panel.replaceChildren();
-  if (origin === null) {
-    panel.append(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
-    return;
-  }
+  if (origin === null) return showNoActiveSite(panel);
   const site = element('section', 'site-card');
   const hostname = new URL(origin).hostname;
   const tile = siteIcon(hostname, faviconPage);
   site.append(tile, paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
-  if (catalog === null) {
-    panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
-    return;
-  }
+  if (catalog === null) return showUnsyncedSite(panel, site);
   const mappings = await loadMappings(catalog);
-  if (mappings === null) {
-    panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
-    return;
-  }
+  if (mappings === null) return showMappingFailure(panel);
+  await renderLinkedSite({
+    panel,
+    catalog,
+    origin,
+    faviconPage,
+    mappings,
+    site,
+    hostname,
+    tile,
+    notice,
+    ...(createEntry === undefined ? {} : { createEntry }),
+  });
+}
+
+function showNoActiveSite(panel: HTMLElement): void {
+  panel.append(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
+}
+
+function showUnsyncedSite(panel: HTMLElement, site: HTMLElement): void {
+  panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
+}
+
+function showMappingFailure(panel: HTMLElement): void {
+  panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
+}
+
+async function renderLinkedSite(input: {
+  panel: HTMLElement;
+  catalog: CatalogView;
+  origin: string;
+  faviconPage: string | null;
+  mappings: OriginMappingView[];
+  site: HTMLElement;
+  hostname: string;
+  tile: HTMLElement;
+  notice: string;
+  createEntry?: () => void;
+}): Promise<void> {
+  const { panel, catalog, origin, faviconPage, mappings, site, hostname, tile, notice, createEntry } = input;
   const context: SiteContext = { panel, catalog, origin, faviconPage, images: {}, status: statusLine() };
   context.status.textContent = notice;
   const linked = mappings.filter((row) => row.origin === origin);

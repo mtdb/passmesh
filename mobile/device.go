@@ -91,6 +91,9 @@ func Enroll(dir, name, group string, passphrase []byte) (*Enrollment, error) {
 func EnrollWithAccess(dir, name, group, access string, passphrase []byte) (*Enrollment, error) {
 	name = format.NormalizePath(name)
 	group = format.NormalizePath(group)
+	if err := checkEnrollAccess(access); err != nil {
+		return nil, err
+	}
 	if err := checkEnroll(dir, name, passphrase); err != nil {
 		return nil, err
 	}
@@ -100,19 +103,29 @@ func EnrollWithAccess(dir, name, group, access string, passphrase []byte) (*Enro
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	ck, err := crypto.Generate()
+	ck, sk, err := generateEnrollmentKeys()
 	if err != nil {
 		return nil, err
 	}
 	defer ck.Wipe()
+	defer sk.Wipe()
+	return buildEnrollment(dir, name, group, access, passphrase, ck, sk)
+}
+
+func generateEnrollmentKeys() (*crypto.PrivateKey, *crypto.PrivateKey, error) {
+	ck, err := crypto.Generate()
+	if err != nil {
+		return nil, nil, err
+	}
 	sk, err := crypto.Generate()
 	if err != nil {
-		return nil, err
+		ck.Wipe()
+		return nil, nil, err
 	}
-	defer sk.Wipe()
-	if access != "read" && access != "write" {
-		return nil, failf(CodeInvalid, "access level is invalid")
-	}
+	return ck, sk, nil
+}
+
+func buildEnrollment(dir, name, group, access string, passphrase []byte, ck, sk *crypto.PrivateKey) (*Enrollment, error) {
 	request, err := newRequest(dir, format.NewID(), name, group, access, ck, sk, passphrase)
 	if err != nil {
 		return nil, err
@@ -122,6 +135,13 @@ func EnrollWithAccess(dir, name, group, access string, passphrase []byte) (*Enro
 		return nil, err
 	}
 	return &Enrollment{Request: format.ToText(format.RequestPrefix, request), RequestCode: format.RequestCode(request), CK: ckData}, nil
+}
+
+func checkEnrollAccess(access string) error {
+	if access == "read" || access == "write" {
+		return nil
+	}
+	return failf(CodeInvalid, "access level is invalid")
 }
 
 func checkEnroll(dir, name string, passphrase []byte) error {

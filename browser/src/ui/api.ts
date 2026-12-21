@@ -183,26 +183,35 @@ export function syncFailureMessage(reason: unknown): string {
 }
 
 export function parseCatalogView(value: unknown): CatalogView | null {
-  if (
-    !isRecord(value) ||
-    (value.access !== 'read' && value.access !== 'write') ||
-    !Number.isSafeInteger(value.proposalsThrough)
-  )
-    return null;
+  if (!hasCatalogViewHeader(value)) return null;
   const candidates = responseRows(value, 'entries');
   if (candidates === null) return null;
-  const entries: CatalogEntryView[] = [];
-  const ids = new Set<string>();
-  for (const candidate of candidates) {
-    const entry = parseCatalogEntry(candidate);
-    if (entry === null || ids.has(entry.id)) return null;
-    ids.add(entry.id);
-    entries.push(entry);
-  }
+  const entries = parseCatalogViewEntries(candidates);
+  if (entries === null) return null;
   return Object.assign(entries, {
     access: value.access as 'read' | 'write',
     proposalsThrough: value.proposalsThrough as number,
   });
+}
+
+function hasCatalogViewHeader(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    (value.access === 'read' || value.access === 'write') &&
+    Number.isSafeInteger(value.proposalsThrough)
+  );
+}
+
+function parseCatalogViewEntries(candidates: unknown[]): CatalogEntryView[] | null {
+  const entries: CatalogEntryView[] = [];
+  const ids = new Set<string>();
+  for (const candidate of candidates) {
+    const entry = parseCatalogEntry(candidate);
+    if (!entry || ids.has(entry.id)) return null;
+    ids.add(entry.id);
+    entries.push(entry);
+  }
+  return entries;
 }
 
 function parseCatalogEntry(candidate: unknown): CatalogEntryView | null {

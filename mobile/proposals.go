@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"passmesh/internal/format"
 	"passmesh/internal/git/inbox"
 	"path/filepath"
+	"strings"
 )
 
 // Access returns the access level in the last accepted master-signed catalog.
@@ -63,14 +65,8 @@ func (d *Device) Propose(op, entryID, path string, fieldsJSON []byte, key *Secre
 func (d *Device) propose(op, entryID, path string, names, values []string, key *SecretKey, ckData []byte) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.vault == nil {
-		return "", failf(CodeOffline, "the vault is not open")
-	}
-	if d.vault.catalog.Access != "write" {
-		return "", failf(CodeInvalid, "this device does not have write access")
-	}
-	if key == nil || key.key == nil {
-		return "", failf(CodePassphrase, "SK is locked")
+	if err := d.checkProposalAccess(key); err != nil {
+		return "", err
 	}
 	ck, err := crypto.UnmarshalPrivate(ckData)
 	if err != nil {
@@ -78,64 +74,99 @@ func (d *Device) propose(op, entryID, path string, names, values []string, key *
 	}
 	defer ck.Wipe()
 	id := format.NewID()
-	base := ""
-	entry := format.ProposalEntry{ID: id, Path: path}
-	if op != "create" {
-		var found *format.CatalogEntry
-		for i := range d.vault.catalog.Entries {
-			if d.vault.catalog.Entries[i].ID == entryID {
-				found = &d.vault.catalog.Entries[i]
-				break
-			}
-		}
-		if found == nil {
-			return "", failf(CodeNotFound, "the entry is not in the catalog")
-		}
-		entry.ID, entry.Path, base = found.ID, found.Path, found.SHA256
+	entry, base, err := d.proposalEntry(op, entryID, path, names, values, id)
+	if err != nil {
+		return "", err
 	}
-	if op != "delete" {
-		if len(names) != len(values) {
-			return "", failf(CodeInvalid, "field names and values do not match")
-		}
-		for i := range names {
-			entry.Fields = append(entry.Fields, format.Field{Name: names[i], Value: values[i]})
-		}
-	}
-	seq := d.state.NextSeq + 1
-	if seq < 1 {
-		seq = 1
-	}
-	d.state.NextSeq = seq
-	if err := d.save(); err != nil {
+	seq, err := d.nextProposalSequence()
+	if err != nil {
 		return "", err
 	}
 	proposal := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: id, DeviceID: d.state.DeviceID, Seq: seq, Op: op, Entry: entry, BaseSHA256: base}
-	if err := proposal.Check(); err != nil {
-		return "", fail(CodeInvalid, err)
-	}
-	plain, err := json.Marshal(proposal, json.Deterministic(true))
-	if err != nil {
-		return "", failf(CodeInvalid, "cannot encode proposal")
-	}
-	master := d.vault.master
-	cipher, err := crypto.Seal(plain, key.key, []*crypto.PublicKey{master})
+	cipher, err := d.sealProposal(proposal, key)
 	if err != nil {
 		return "", err
 	}
-	remote, err := d.remote(d.state)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
-	defer cancel()
-	err = inbox.Push(ctx, inbox.Remote{URL: remote.URL, Key: remote.Key, HostKeys: remote.HostKeys}, d.state.DeviceID, id, cipher)
-	if err != nil {
+	if err := d.pushProposal(id, cipher); err != nil {
 		return "", err
 	}
 	if err := d.addPending(pendingItem{ID: id, Op: op, EntryID: entry.ID, Path: entry.Path, Seq: seq, BaseSHA256: base}, ck, key.key); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+func (d *Device) checkProposalAccess(key *SecretKey) error {
+	if d.vault == nil {
+		return failf(CodeOffline, "the vault is not open")
+	}
+	if d.vault.catalog.Access != "write" {
+		return failf(CodeInvalid, "this device does not have write access")
+	}
+	if key == nil || key.key == nil {
+		return failf(CodePassphrase, "SK is locked")
+	}
+	return nil
+}
+
+func (d *Device) proposalEntry(op, entryID, path string, names, values []string, id string) (format.ProposalEntry, string, error) {
+	entry := format.ProposalEntry{ID: id, Path: path}
+	base := ""
+	if op != "create" {
+		found := d.catalogEntry(entryID)
+		if found == nil {
+			return format.ProposalEntry{}, "", failf(CodeNotFound, "the entry is not in the catalog")
+		}
+		entry.ID, entry.Path, base = found.ID, found.Path, found.SHA256
+	}
+	if op != "delete" {
+		if len(names) != len(values) {
+			return format.ProposalEntry{}, "", failf(CodeInvalid, "field names and values do not match")
+		}
+		for i := range names {
+			entry.Fields = append(entry.Fields, format.Field{Name: names[i], Value: values[i]})
+		}
+	}
+	return entry, base, nil
+}
+
+func (d *Device) catalogEntry(id string) *format.CatalogEntry {
+	for i := range d.vault.catalog.Entries {
+		if d.vault.catalog.Entries[i].ID == id {
+			return &d.vault.catalog.Entries[i]
+		}
+	}
+	return nil
+}
+
+func (d *Device) nextProposalSequence() (int64, error) {
+	seq := d.state.NextSeq + 1
+	if seq < 1 {
+		seq = 1
+	}
+	d.state.NextSeq = seq
+	return seq, d.save()
+}
+
+func (d *Device) sealProposal(proposal format.Proposal, key *SecretKey) ([]byte, error) {
+	if err := proposal.Check(); err != nil {
+		return nil, fail(CodeInvalid, err)
+	}
+	plain, err := json.Marshal(proposal, json.Deterministic(true))
+	if err != nil {
+		return nil, failf(CodeInvalid, "cannot encode proposal")
+	}
+	return crypto.Seal(plain, key.key, []*crypto.PublicKey{d.vault.master})
+}
+
+func (d *Device) pushProposal(id string, cipher []byte) error {
+	remote, err := d.remote(d.state)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	return inbox.Push(ctx, inbox.Remote{URL: remote.URL, Key: remote.Key, HostKeys: remote.HostKeys}, d.state.DeviceID, id, cipher)
 }
 
 type pendingItem struct {
@@ -206,32 +237,30 @@ func (d *Device) ResolvePending(idsJSON []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, id := range ids {
-		if !validPendingID(id) {
-			return failf(CodeInvalid, "pending identifier is invalid")
-		}
-		if err := os.Remove(filepath.Join(d.dir, pendingDir, id+".pgp")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := d.resolvePendingID(id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (d *Device) resolvePendingID(id string) error {
+	if !validPendingID(id) {
+		return failf(CodeInvalid, "pending identifier is invalid")
+	}
+	err := os.Remove(filepath.Join(d.dir, pendingDir, id+".pgp"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func validPendingID(id string) bool {
-	if len(id) != 36 {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
 		return false
 	}
-	for i, r := range id {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if r != '-' {
-				return false
-			}
-			continue
-		}
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
-			return false
-		}
-	}
-	return true
+	_, err := hex.DecodeString(strings.ReplaceAll(id, "-", ""))
+	return err == nil
 }
 
 func (d *Device) addPending(item pendingItem, ck, sk *crypto.PrivateKey) error {
@@ -272,22 +301,30 @@ func (d *Device) readPending(ck *crypto.PrivateKey) ([]pendingItem, error) {
 	}
 	items := make([]pendingItem, 0, len(files))
 	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".pgp" {
-			return nil, failf(CodeInvalid, "pending state is invalid")
-		}
-		data, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		item, err := readPendingFile(dir, file, ck, pub)
 		if err != nil {
 			return nil, err
 		}
-		plain, err := crypto.Open(data, ck, pub, format.MaxIndexSize)
-		if err != nil {
-			return nil, failf(CodeInvalid, "pending state is invalid")
-		}
-		var state pendingState
-		if err := json.Unmarshal(plain, &state); err != nil {
-			return nil, failf(CodeInvalid, "pending state is invalid")
-		}
-		items = append(items, state.Item)
+		items = append(items, item)
 	}
 	return items, nil
+}
+
+func readPendingFile(dir string, file os.DirEntry, ck *crypto.PrivateKey, pub *crypto.PublicKey) (pendingItem, error) {
+	if file.IsDir() || filepath.Ext(file.Name()) != ".pgp" {
+		return pendingItem{}, failf(CodeInvalid, "pending state is invalid")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, file.Name()))
+	if err != nil {
+		return pendingItem{}, err
+	}
+	plain, err := crypto.Open(data, ck, pub, format.MaxIndexSize)
+	if err != nil {
+		return pendingItem{}, failf(CodeInvalid, "pending state is invalid")
+	}
+	var state pendingState
+	if err := json.Unmarshal(plain, &state); err != nil {
+		return pendingItem{}, failf(CodeInvalid, "pending state is invalid")
+	}
+	return state.Item, nil
 }
