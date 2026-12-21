@@ -1,8 +1,9 @@
 # Plan: writer access — browser extension
 
-**Status:** draft plan, 20 December 2026. Not implemented. Depends on
-[writers-shared.md](writers-shared.md) S1 (format and testdata). End-to-end and
-interop tests need S3 and S4.
+**Status:** implemented on `feat/client-write-features`, 21 December 2026.
+Milestones B1–B3 are implemented and covered by unit and Chromium E2E tests.
+The manual check against a private GitHub test repository remains
+outstanding; see [writers-handoff.md](writers-handoff.md).
 
 ## 1. Scope
 

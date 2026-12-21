@@ -413,34 +413,20 @@ internal class HomeState(
 
     /** Runs [action] on the open entry with the unlocked key, or asks to unlock first. */
     fun request(action: SecretAction) {
-        if (
-            (action is SecretAction.Propose || action is SecretAction.LoadForEdit) &&
-                !writerCanPropose(accessLevel)
-        ) {
+        if (writerActionBlocked(action)) {
             action.forget()
             message = R.string.writer_access_required
             return
         }
-        val key = unlocked
-        if (key == null || !session.isValid()) {
-            if (key != null) lock()
-            unlockFlow.start(action, biometricEnabled)
-            return
-        }
-        if (action is SecretAction.Copy) {
-            revealed[action.field]?.let { value ->
-                message = null
-                showActionResult(copyValue(value))
-                return
-            }
-        }
+        val key = activeKey(action) ?: return
+        if (action is SecretAction.Copy && showRevealedCopy(action)) return
         val target =
             device
                 ?: run {
                     action.forget()
                     return
                 }
-        val path = (action as? SecretAction.Propose)?.path ?: navigation.selected?.path ?: ""
+        val path = proposalPath(action)
         val token = operationEpoch.capture()
         begin()
         runWork({ withCatalogKey { ck -> performSecretAction(target, path, key, action, ck) } }) {
@@ -461,6 +447,30 @@ internal class HomeState(
                 .onFailure(::showError)
         }
     }
+
+    private fun writerActionBlocked(action: SecretAction): Boolean =
+        (action is SecretAction.Propose || action is SecretAction.LoadForEdit) &&
+            !writerCanPropose(accessLevel)
+
+    private fun activeKey(action: SecretAction): UnlockedKey? {
+        val key = unlocked
+        if (key == null || !session.isValid()) {
+            if (key != null) lock()
+            unlockFlow.start(action, biometricEnabled)
+            return null
+        }
+        return key
+    }
+
+    private fun showRevealedCopy(action: SecretAction.Copy): Boolean {
+        val value = revealed[action.field] ?: return false
+        message = null
+        showActionResult(copyValue(value))
+        return true
+    }
+
+    private fun proposalPath(action: SecretAction): String =
+        (action as? SecretAction.Propose)?.path ?: navigation.selected?.path ?: ""
 
     fun cancelUnlock() = clearUnlock()
 

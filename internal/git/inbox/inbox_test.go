@@ -2,7 +2,9 @@ package inbox
 
 import (
 	"context"
+	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -49,5 +51,92 @@ func TestPushAddsProposalsOnOnlyOwnBranch(t *testing.T) {
 	cmd := exec.Command("git", "--git-dir="+server.Bare("writer"), "show-ref", "--verify", "refs/heads/main")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("main ref missing: %s: %v", out, err)
+	}
+}
+
+func TestPushRefusesAlternateRef(t *testing.T) {
+	server := sshtest.New(t)
+	key := sshtest.NewKey(t)
+	server.Authorize(key.PublicKey())
+	url := server.Repository("writer", map[string][]byte{"vault": []byte("data")})
+	remote := Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	proposal := "00000000-0000-4000-8000-000000000002"
+	for _, device := range []string{
+		"main",
+		"refs/heads/main",
+		"../main",
+		"00000000-0000-4000-8000-000000000001:refs/heads/main",
+	} {
+		if err := Push(context.Background(), remote, device, proposal, []byte("ciphertext")); err == nil {
+			t.Errorf("Push accepted alternate ref device ID %q", device)
+		}
+	}
+	for _, id := range []string{"../main", "00000000-0000-4000-8000-000000000002:refs/heads/main"} {
+		if err := Push(context.Background(), remote, "00000000-0000-4000-8000-000000000001", id, []byte("ciphertext")); err == nil {
+			t.Errorf("Push accepted alternate ref proposal ID %q", id)
+		}
+	}
+	cmd := exec.Command("git", "--git-dir="+server.Bare("writer"), "for-each-ref", "--format=%(refname)")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := strings.TrimSpace(string(out)); refs != "refs/heads/main" {
+		t.Fatalf("refs after rejected pushes = %q, want only main", refs)
+	}
+}
+
+func TestPushRejectsNonFastForward(t *testing.T) {
+	server := sshtest.New(t)
+	key := sshtest.NewKey(t)
+	server.Authorize(key.PublicKey())
+	url := server.Repository("writer", nil)
+	remote := Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	device := "00000000-0000-4000-8000-000000000001"
+	branch := inboxBranch(device)
+	auth, err := remoteAuth(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, refs, cleanup, err := openWriterRepo(remote.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	parent, err := fetchInboxTip(context.Background(), repo, refs, auth, branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := writeProposal(repo, branch, parent, "00000000-0000-4000-8000-000000000002", []byte("stale"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRepo, otherRefs, otherCleanup, err := openWriterRepo(remote.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherCleanup()
+	otherParent, err := fetchInboxTip(context.Background(), otherRepo, otherRefs, auth, branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := writeProposal(otherRepo, branch, otherParent, "00000000-0000-4000-8000-000000000003", []byte("newer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pushInboxCommit(context.Background(), otherRefs, auth, branch, other); err != nil {
+		t.Fatal(err)
+	}
+	err = pushInboxCommit(context.Background(), refs, auth, branch, stale)
+	if !errors.Is(err, ErrPush) {
+		t.Fatalf("non-fast-forward Push error = %v, want ErrPush", err)
+	}
+	cmd := exec.Command("git", "--git-dir="+server.Bare("writer"), "rev-parse", "--verify", branch)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != other.String() {
+		t.Fatalf("remote branch = %s after rejected push, want %s", got, other.String())
 	}
 }

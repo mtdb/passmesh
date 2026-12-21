@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.PendingProposal
 
 /**
  * The search bar, the path to the current folder and its contents, or the search results. Rows show
@@ -58,35 +60,11 @@ internal fun CatalogScreen(
     proposalSent: Boolean,
     lockEpoch: Long,
     pendingPaths: Set<String>,
-    pendingCreates: List<io.github.mtdb.passmesh.core.PendingProposal>,
+    pendingCreates: List<PendingProposal>,
 ) {
     var creating by remember { mutableStateOf(false) }
-    var path by remember(folder) { mutableStateOf(if (folder.isEmpty()) "" else "$folder/") }
-    val fields = remember { mutableStateListOf(CreateField("password", SecretChars())) }
-    var passwordVisible by remember { mutableStateOf(false) }
-    fun clearFields() {
-        fields.indices.forEach { index ->
-            fields[index].value.clear()
-            fields[index] = fields[index].copy(name = "")
-        }
-        fields.clear()
-    }
-    LaunchedEffect(lockEpoch) { clearFields() }
-    LaunchedEffect(proposalSent) {
-        if (proposalSent) {
-            creating = false
-            clearFields()
-        }
-    }
     val status: @Composable (String) -> Unit = { path ->
-        Column {
-            DownloadIndicator(downloaded[path]) { onCheckDownloaded(path) }
-            if (path in pendingPaths)
-                Text(
-                    stringResource(R.string.waiting_for_master),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-        }
+        CatalogRowStatus(path, downloaded, onCheckDownloaded, pendingPaths)
     }
     Column(Modifier.fillMaxSize()) {
         if (writeAccess) {
@@ -95,120 +73,216 @@ internal fun CatalogScreen(
             }
         }
         CatalogSearchBar(query, onQuery, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        if (query.isNotBlank()) {
-            // A linear scan of names, well under the 100 ms budget for 1,000 entries.
-            val matches = remember(index, query) { index.search(query) }
-            SearchResults(matches, onEntry, status)
-        } else if (folder.isEmpty() && index.allEntries.isEmpty()) {
-            EmptyCatalogGuide(accessGroup)
-        } else {
-            if (folder.isNotEmpty()) {
-                CatalogBreadcrumbs(folder, onFolder, Modifier.padding(horizontal = 4.dp))
-            }
-            CatalogRows(index, folder, onFolder, onEntry, status, pendingPaths)
-        }
-        pendingCreates
-            .filter { it.path.substringBeforeLast('/', "") == folder }
-            .forEach { proposal ->
-                Text(
-                    "${proposal.path} · ${stringResource(R.string.waiting_for_master)}",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+        CatalogBody(index, folder, query, accessGroup, onFolder, onEntry, status, pendingPaths)
+        PendingCreateRows(pendingCreates, folder)
     }
     if (creating) {
-        AlertDialog(
-            onDismissRequest = {
-                creating = false
-                path = ""
-                clearFields()
-            },
-            title = { Text("New entry") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        path,
-                        { path = it },
-                        label = { Text("Path") },
-                        singleLine = true,
-                    )
-                    fields.forEachIndexed { index, field ->
-                        OutlinedTextField(
-                            field.name,
-                            { fields[index] = field.copy(name = it) },
-                            label = { Text(stringResource(R.string.field_name)) },
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            field.value.display(),
-                            {
-                                field.value.replace(it)
-                                fields[index] = field.copy()
-                            },
-                            label = { Text(field.name) },
-                            keyboardOptions =
-                                KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    autoCorrectEnabled = false,
-                                ),
-                            visualTransformation =
-                                if (passwordVisible) VisualTransformation.None
-                                else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                TextButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Text(
-                                        if (passwordVisible) stringResource(R.string.hide)
-                                        else stringResource(R.string.show)
-                                    )
-                                }
-                            },
-                            singleLine = true,
-                        )
-                        if (fields.size > 1)
-                            TextButton(
-                                onClick = {
-                                    field.value.clear()
-                                    fields[index] = field.copy(name = "")
-                                    fields.removeAt(index)
-                                }
-                            ) {
-                                Text("−")
-                            }
-                    }
-                    TextButton(onClick = { fields.add(CreateField("", SecretChars())) }) {
-                        Text(stringResource(R.string.add_field))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled =
-                        path.isNotBlank() &&
-                            fields.isNotEmpty() &&
-                            fields.all { it.name.isNotBlank() },
-                    onClick = {
-                        onCreate(path, fields.map { it.name to it.value.copy() })
-                    },
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        creating = false
-                        clearFields()
-                    }
-                ) {
-                    Text("Cancel")
-                }
-            },
+        CreateEntryDialog(
+            folder = folder,
+            lockEpoch = lockEpoch,
+            proposalSent = proposalSent,
+            onDismiss = { creating = false },
+            onCreate = onCreate,
         )
     }
 }
 
+@Composable
+private fun CatalogRowStatus(
+    path: String,
+    downloaded: Map<String, Boolean>,
+    onCheckDownloaded: (String) -> Unit,
+    pendingPaths: Set<String>,
+) {
+    Column {
+        DownloadIndicator(downloaded[path]) { onCheckDownloaded(path) }
+        if (path in pendingPaths) {
+            Text(
+                stringResource(R.string.waiting_for_master),
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CatalogBody(
+    index: CatalogIndex,
+    folder: String,
+    query: String,
+    accessGroup: String,
+    onFolder: (String) -> Unit,
+    onEntry: (CatalogEntry) -> Unit,
+    status: @Composable (String) -> Unit,
+    pendingPaths: Set<String>,
+) {
+    if (query.isNotBlank()) {
+        // A linear scan of names, well under the 100 ms budget for 1,000 entries.
+        val matches = remember(index, query) { index.search(query) }
+        SearchResults(matches, onEntry, status)
+        return
+    }
+    if (folder.isEmpty() && index.allEntries.isEmpty()) {
+        EmptyCatalogGuide(accessGroup)
+        return
+    }
+    if (folder.isNotEmpty()) {
+        CatalogBreadcrumbs(folder, onFolder, Modifier.padding(horizontal = 4.dp))
+    }
+    CatalogRows(index, folder, onFolder, onEntry, status, pendingPaths)
+}
+
+@Composable
+private fun PendingCreateRows(pendingCreates: List<PendingProposal>, folder: String) {
+    pendingCreates
+        .filter { it.path.substringBeforeLast('/', "") == folder }
+        .forEach { proposal ->
+            Text(
+                "${proposal.path} · ${stringResource(R.string.waiting_for_master)}",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+}
+
+@Composable
+private fun CreateEntryDialog(
+    folder: String,
+    lockEpoch: Long,
+    proposalSent: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (String, List<Pair<String, CharArray>>) -> Unit,
+) {
+    var path by remember(folder) { mutableStateOf(initialCreatePath(folder)) }
+    val fields = remember { mutableStateListOf(CreateField("password", SecretChars())) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var wasProposalSent by remember { mutableStateOf(proposalSent) }
+    fun clearAndDismiss() {
+        clearCreateFields(fields)
+        onDismiss()
+    }
+    LaunchedEffect(lockEpoch) { clearCreateFields(fields) }
+    LaunchedEffect(proposalSent) {
+        if (proposalSent && !wasProposalSent) clearAndDismiss()
+        wasProposalSent = proposalSent
+    }
+    AlertDialog(
+        onDismissRequest = ::clearAndDismiss,
+        title = { Text("New entry") },
+        text = {
+            CreateEntryForm(
+                path,
+                { path = it },
+                fields,
+                passwordVisible,
+                {
+                    passwordVisible = !passwordVisible
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = createCanSave(path, fields),
+                onClick = { onCreate(path, fields.map { it.name to it.value.copy() }) },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = ::clearAndDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun CreateEntryForm(
+    path: String,
+    onPath: (String) -> Unit,
+    fields: SnapshotStateList<CreateField>,
+    passwordVisible: Boolean,
+    onTogglePassword: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            path,
+            onPath,
+            label = { Text("Path") },
+            singleLine = true,
+        )
+        fields.forEachIndexed { index, field ->
+            CreateFieldRows(fields, index, field, passwordVisible, onTogglePassword)
+        }
+        TextButton(onClick = { fields.add(CreateField("", SecretChars())) }) {
+            Text(stringResource(R.string.add_field))
+        }
+    }
+}
+
+@Composable
+private fun CreateFieldRows(
+    fields: SnapshotStateList<CreateField>,
+    index: Int,
+    field: CreateField,
+    passwordVisible: Boolean,
+    onTogglePassword: () -> Unit,
+) {
+    OutlinedTextField(
+        field.name,
+        { fields[index] = field.copy(name = it) },
+        label = { Text(stringResource(R.string.field_name)) },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        field.value.display(),
+        {
+            field.value.replace(it)
+            fields[index] = field.copy()
+        },
+        label = { Text(field.name) },
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+            ),
+        visualTransformation =
+            if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = onTogglePassword) {
+                Text(
+                    if (passwordVisible) stringResource(R.string.hide)
+                    else stringResource(R.string.show)
+                )
+            }
+        },
+        singleLine = true,
+    )
+    if (fields.size > 1) {
+        TextButton(
+            onClick = {
+                field.value.clear()
+                fields[index] = field.copy(name = "")
+                fields.removeAt(index)
+            }
+        ) {
+            Text("−")
+        }
+    }
+}
+
 private data class CreateField(val name: String, val value: SecretChars)
+
+private fun initialCreatePath(folder: String): String = if (folder.isEmpty()) "" else "$folder/"
+
+private fun createCanSave(path: String, fields: List<CreateField>): Boolean =
+    path.isNotBlank() && fields.isNotEmpty() && fields.all { it.name.isNotBlank() }
+
+private fun clearCreateFields(fields: SnapshotStateList<CreateField>) {
+    fields.indices.forEach { index ->
+        fields[index].value.clear()
+        fields[index] = fields[index].copy(name = "")
+    }
+    fields.clear()
+}
 
 @Composable
 private fun EmptyCatalogGuide(accessGroup: String) {

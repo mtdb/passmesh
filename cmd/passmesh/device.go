@@ -95,20 +95,8 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
 	if err != nil {
 		return err
 	}
-	groups, err := a.deviceGroups(c, edit, request)
-	if err != nil {
+	if err := a.addRequestedDevice(c, edit, request); err != nil {
 		return err
-	}
-	if err := edit.AddDevice(request, groups); err != nil {
-		return err
-	}
-	if access := c.value("access"); access != "" {
-		if access != "read" && access != "write" {
-			return errors.New("access must be read or write")
-		}
-		if err := edit.SetAccess(request.Name, access); err != nil {
-			return err
-		}
 	}
 	if request.SSHKey != "" {
 		if err := a.confirmDeployKey(request.SSHKey, m.URL(), c.value("access"), c.has("force")); err != nil {
@@ -116,6 +104,28 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request) error {
 		}
 	}
 	return a.publish(edit, unless(c.has("force"), askAccess))
+}
+
+func (a *app) addRequestedDevice(c *call, edit *vault.Edit, request *format.Request) error {
+	groups, err := a.deviceGroups(c, edit, request)
+	if err != nil {
+		return err
+	}
+	if err := edit.AddDevice(request, groups); err != nil {
+		return err
+	}
+	return setRequestedAccess(c, edit, request.Name)
+}
+
+func setRequestedAccess(c *call, edit *vault.Edit, device string) error {
+	access := c.value("access")
+	if access == "" {
+		return nil
+	}
+	if access != "read" && access != "write" {
+		return errors.New("access must be read or write")
+	}
+	return edit.SetAccess(device, access)
 }
 
 // deviceGroups returns the groups of --group, or asks for them.

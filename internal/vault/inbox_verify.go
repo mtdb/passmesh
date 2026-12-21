@@ -66,18 +66,15 @@ func (m *Master) readInboxProposal(deviceID, tip string, file git.File, writer *
 	item := ProposalSummary{DeviceID: deviceID, Tip: tip, ProposalID: strings.TrimSuffix(strings.TrimPrefix(file.Path, "proposals/"), ".pgp")}
 	cipher, err := m.repo.Read(tip, file.Path, format.MaxEntrySize+format.CipherOverhead)
 	if err != nil {
-		item.Reason = "proposal cannot be read"
-		return verifiedProposal{}, item, errors.New(item.Reason)
+		return proposalIssue(item, "proposal cannot be read")
 	}
 	plain, err := crypto.OpenProposal(cipher, m.sk, writer, format.MaxEntrySize)
 	if err != nil {
-		item.Reason = "proposal verification failed"
-		return verifiedProposal{}, item, errors.New(item.Reason)
+		return proposalIssue(item, "proposal verification failed")
 	}
-	var p format.Proposal
-	if format.Decode(plain, format.MaxEntrySize, &p) != nil || p.DeviceID != deviceID || p.ID != item.ProposalID || p.Seq < 1 || p.Seq > 1<<53-1 {
-		item.Reason = "invalid proposal"
-		return verifiedProposal{}, item, errors.New(item.Reason)
+	p, err := decodeInboxProposal(plain, deviceID, item.ProposalID)
+	if err != nil {
+		return proposalIssue(item, "invalid proposal")
 	}
 	item.Operation, item.Path, item.Seq = p.Op, p.Entry.Path, p.Seq
 	reason := ""
@@ -85,6 +82,23 @@ func (m *Master) readInboxProposal(deviceID, tip string, file git.File, writer *
 		reason = "invalid proposal"
 	}
 	return verifiedProposal{proposal: p, summary: item, reason: reason}, ProposalSummary{}, nil
+}
+
+func proposalIssue(item ProposalSummary, reason string) (verifiedProposal, ProposalSummary, error) {
+	item.Reason = reason
+	return verifiedProposal{}, item, errors.New(reason)
+}
+
+func decodeInboxProposal(plain []byte, deviceID, proposalID string) (format.Proposal, error) {
+	var p format.Proposal
+	if format.Decode(plain, format.MaxEntrySize, &p) != nil || !inboxProposalMatches(p, deviceID, proposalID) {
+		return format.Proposal{}, errors.New("invalid proposal")
+	}
+	return p, nil
+}
+
+func inboxProposalMatches(p format.Proposal, deviceID, proposalID string) bool {
+	return p.DeviceID == deviceID && p.ID == proposalID && p.Seq >= 1 && p.Seq <= 1<<53-1
 }
 
 func hasUnexpectedFile(files []git.File) bool {

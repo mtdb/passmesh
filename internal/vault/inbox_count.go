@@ -20,15 +20,29 @@ func (c *Client) PendingProposalCount() (int, error) {
 	}
 	count := 0
 	for _, tip := range tips {
-		files, err := c.repo.List(tip)
+		added, err := c.countTipProposals(tip)
 		if err != nil {
 			return 0, err
 		}
-		for _, file := range files {
-			if strings.HasPrefix(file.Path, "proposals/") && strings.HasSuffix(file.Path, ".pgp") {
-				count++
-			}
+		count += added
+	}
+	return count, nil
+}
+
+func (c *Client) countTipProposals(tip string) (int, error) {
+	files, err := c.repo.List(tip)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, file := range files {
+		if isProposalFile(file.Path) {
+			count++
 		}
 	}
 	return count, nil
+}
+
+func isProposalFile(path string) bool {
+	return strings.HasPrefix(path, "proposals/") && strings.HasSuffix(path, ".pgp")
 }

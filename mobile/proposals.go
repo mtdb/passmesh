@@ -213,19 +213,22 @@ func (d *Device) Pending(ckData []byte) ([]byte, error) {
 	}
 	out := make([]PendingProposal, 0, len(items))
 	for i := range items {
-		status := "pending"
-		if items[i].Seq <= through {
-			status = "unknown"
-			for _, outcome := range outcomes {
-				if outcome.Seq == items[i].Seq {
-					status = outcome.Status
-					break
-				}
-			}
-		}
-		out = append(out, PendingProposal{ID: items[i].ID, Op: items[i].Op, EntryID: items[i].EntryID, Path: items[i].Path, Seq: items[i].Seq, BaseSHA256: items[i].BaseSHA256, Status: status})
+		item := items[i]
+		out = append(out, PendingProposal{ID: item.ID, Op: item.Op, EntryID: item.EntryID, Path: item.Path, Seq: item.Seq, BaseSHA256: item.BaseSHA256, Status: pendingStatus(item, through, outcomes)})
 	}
 	return json.Marshal(out, json.Deterministic(true))
+}
+
+func pendingStatus(item pendingItem, through int64, outcomes []format.ProposalOutcome) string {
+	if item.Seq > through {
+		return "pending"
+	}
+	for _, outcome := range outcomes {
+		if outcome.Seq == item.Seq {
+			return outcome.Status
+		}
+	}
+	return "unknown"
 }
 
 // ResolvePending removes the encrypted local records named by proposal IDs after the UI has consumed their outcome.

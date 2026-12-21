@@ -18,10 +18,7 @@ func (a *app) inbox(*call) error {
 				a.note("%s: rejected (%s)", item.DeviceID, item.Reason)
 				continue
 			}
-			a.note("%s %s %s", item.Operation, item.Path, item.DeviceID)
-			if item.Operation == "create" {
-				a.note("Devices gaining access: %s", strings.Join(item.Recipients, ", "))
-			}
+			a.noteInboxItem(item)
 		}
 		if len(items) == 0 {
 			a.note("No pending proposals.")
@@ -36,24 +33,12 @@ func (a *app) inboxApply(c *call) error {
 		if err != nil {
 			return err
 		}
-		for _, item := range items {
-			if item.Reason == "" {
-				a.note("%s %s %s", item.Operation, item.Path, item.DeviceID)
-				if item.Operation == "create" {
-					a.note("Devices gaining access: %s", strings.Join(item.Recipients, ", "))
-				}
-			}
-		}
+		a.noteValidInboxItems(items)
 		if len(items) == 0 {
 			a.note("No pending proposals.")
 			return nil
 		}
-		expected := map[string]string{}
-		for _, item := range items {
-			if item.Tip != "" {
-				expected[item.DeviceID] = item.Tip
-			}
-		}
+		expected := inboxExpectedTips(items)
 		if err := a.require("Apply the valid proposals above?", c.has("force")); err != nil {
 			return err
 		}
@@ -61,18 +46,46 @@ func (a *app) inboxApply(c *call) error {
 		if err != nil {
 			return err
 		}
-		for _, item := range results {
-			if item.Reason == "proposal already processed" {
-				a.note("Already processed %s for %s: %s", item.Operation, item.Path, item.Status)
-				continue
-			}
-			if item.Reason != "" {
-				a.note("%s: rejected (%s)", item.DeviceID, item.Reason)
-			} else {
-				a.note("Processed %s for %s", item.Operation, item.Path)
-			}
-		}
+		a.noteInboxResults(results)
 		_, err = fmt.Fprintln(a.out)
 		return err
 	})
+}
+
+func (a *app) noteInboxItem(item vault.ProposalSummary) {
+	a.note("%s %s %s", item.Operation, item.Path, item.DeviceID)
+	if item.Operation == "create" {
+		a.note("Devices gaining access: %s", strings.Join(item.Recipients, ", "))
+	}
+}
+
+func (a *app) noteValidInboxItems(items []vault.ProposalSummary) {
+	for _, item := range items {
+		if item.Reason == "" {
+			a.noteInboxItem(item)
+		}
+	}
+}
+
+func inboxExpectedTips(items []vault.ProposalSummary) map[string]string {
+	expected := map[string]string{}
+	for _, item := range items {
+		if item.Tip != "" {
+			expected[item.DeviceID] = item.Tip
+		}
+	}
+	return expected
+}
+
+func (a *app) noteInboxResults(results []vault.ProposalSummary) {
+	for _, item := range results {
+		switch {
+		case item.Reason == "proposal already processed":
+			a.note("Already processed %s for %s: %s", item.Operation, item.Path, item.Status)
+		case item.Reason != "":
+			a.note("%s: rejected (%s)", item.DeviceID, item.Reason)
+		default:
+			a.note("Processed %s for %s", item.Operation, item.Path)
+		}
+	}
 }

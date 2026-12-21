@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -101,98 +102,22 @@ private fun EditEntryDialog(
     onDismiss: () -> Unit,
     onSave: (List<Pair<String, SecretChars>>) -> Unit,
 ) {
-    val fields =
-        remember(initial) {
-            mutableStateListOf(
-                *initial
-                    .map { (name, value) ->
-                        try {
-                            EditField(name, SecretChars(value.decodeToString().toCharArray()))
-                        } finally {
-                            value.fill(0)
-                        }
-                    }
-                    .toTypedArray()
-            )
-        }
+    val fields = rememberEditorFields(initial)
     var visible by remember { mutableStateOf(false) }
     fun clearDraft() {
-        fields.indices.forEach { index ->
-            fields[index].value.clear()
-            fields[index] = fields[index].copy(name = "")
-        }
-        fields.clear()
+        clearEditFields(fields)
         onDismiss()
     }
-    LaunchedEffect(lockEpoch) {
-        clearDraft()
-    }
+    LaunchedEffect(lockEpoch) { clearDraft() }
     LaunchedEffect(pending) { if (pending) clearDraft() }
     AlertDialog(
         onDismissRequest = ::clearDraft,
         title = { Text(stringResource(R.string.edit_entry)) },
-        text = {
-            LazyColumn {
-                item { Text(path, modifier = Modifier.padding(bottom = 8.dp)) }
-                items(fields.size) { index ->
-                    val field = fields[index]
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = field.name,
-                            onValueChange = { fields[index] = field.copy(name = it) },
-                            label = { Text(stringResource(R.string.field_name)) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        TextButton(onClick = { visible = !visible }) {
-                            Text(
-                                if (visible) stringResource(R.string.hide)
-                                else stringResource(R.string.show)
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                field.value.clear()
-                                fields[index] = field.copy(name = "")
-                                fields.removeAt(index)
-                            }
-                        ) {
-                            Text("−")
-                        }
-                    }
-                    OutlinedTextField(
-                        value = field.value.display(),
-                        onValueChange = {
-                            field.value.replace(it)
-                            fields[index] = field.copy()
-                        },
-                        label = { Text(field.name) },
-                        visualTransformation =
-                            if (visible) androidx.compose.ui.text.input.VisualTransformation.None
-                            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                autoCorrectEnabled = false,
-                            ),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                }
-                item {
-                    Button(onClick = { fields.add(EditField("", SecretChars())) }) {
-                        Text(stringResource(R.string.add_field))
-                    }
-                }
-            }
-        },
+        text = { EditEntryFields(path, fields, visible, { visible = !visible }) },
         confirmButton = {
             TextButton(
-                enabled = fields.isNotEmpty() && fields.all { it.name.isNotBlank() },
-                onClick = {
-                    onSave(fields.map { it.name to it.value })
-                },
+                enabled = editCanSave(fields),
+                onClick = { onSave(fields.map { it.name to it.value }) },
             ) {
                 Text(stringResource(R.string.save))
             }
@@ -203,7 +128,106 @@ private fun EditEntryDialog(
     )
 }
 
+@Composable
+private fun rememberEditorFields(
+    initial: List<Pair<String, ByteArray>>
+): SnapshotStateList<EditField> =
+    remember(initial) {
+        mutableStateListOf(
+            *initial
+                .map { (name, value) ->
+                    try {
+                        EditField(name, SecretChars(value.decodeToString().toCharArray()))
+                    } finally {
+                        value.fill(0)
+                    }
+                }
+                .toTypedArray()
+        )
+    }
+
+@Composable
+private fun EditEntryFields(
+    path: String,
+    fields: SnapshotStateList<EditField>,
+    visible: Boolean,
+    onToggleVisible: () -> Unit,
+) {
+    LazyColumn {
+        item { Text(path, modifier = Modifier.padding(bottom = 8.dp)) }
+        items(fields.size) { index ->
+            EditFieldEditor(fields, index, visible, onToggleVisible)
+        }
+        item {
+            Button(onClick = { fields.add(EditField("", SecretChars())) }) {
+                Text(stringResource(R.string.add_field))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditFieldEditor(
+    fields: SnapshotStateList<EditField>,
+    index: Int,
+    visible: Boolean,
+    onToggleVisible: () -> Unit,
+) {
+    val field = fields[index]
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = field.name,
+            onValueChange = { fields[index] = field.copy(name = it) },
+            label = { Text(stringResource(R.string.field_name)) },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        Spacer(Modifier.width(6.dp))
+        TextButton(onClick = onToggleVisible) {
+            Text(if (visible) stringResource(R.string.hide) else stringResource(R.string.show))
+        }
+        TextButton(
+            onClick = {
+                field.value.clear()
+                fields[index] = field.copy(name = "")
+                fields.removeAt(index)
+            }
+        ) {
+            Text("−")
+        }
+    }
+    OutlinedTextField(
+        value = field.value.display(),
+        onValueChange = {
+            field.value.replace(it)
+            fields[index] = field.copy()
+        },
+        label = { Text(field.name) },
+        visualTransformation =
+            if (visible) androidx.compose.ui.text.input.VisualTransformation.None
+            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+            ),
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+}
+
 private data class EditField(val name: String, val value: SecretChars)
+
+private fun clearEditFields(fields: SnapshotStateList<EditField>) {
+    fields.indices.forEach { index ->
+        fields[index].value.clear()
+        fields[index] = fields[index].copy(name = "")
+    }
+    fields.clear()
+}
+
+private fun editCanSave(fields: List<EditField>): Boolean =
+    fields.isNotEmpty() && fields.all { it.name.isNotBlank() }
 
 @Composable
 private fun ActionIcon(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit) {

@@ -1,8 +1,10 @@
 # Plan: writer devices — shared architecture
 
-**Status:** draft plan, 20 December 2026. Not implemented. The Android and
-browser plans ([writers-android.md](writers-android.md),
-[writers-browser.md](writers-browser.md)) depend on this one.
+**Status:** implemented on `feat/client-write-features`, 21 December 2026.
+Milestones S1–S4 are implemented and covered by Go and browser automated
+tests; see [writers-handoff.md](writers-handoff.md) for verification status.
+The Android and browser plans ([writers-android.md](writers-android.md),
+[writers-browser.md](writers-browser.md)) build on this plan.
 
 ## 1. Decisions taken
 

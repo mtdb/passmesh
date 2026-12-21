@@ -2,6 +2,7 @@ package git
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 )
 
@@ -42,20 +43,6 @@ func (r *Repo) DeleteInbox(deviceID, tip string) error {
 	return err
 }
 
-func validInboxID(id string) bool {
-	if len(id) != 36 {
-		return false
-	}
-	for i, c := range id {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return false
-			}
-			continue
-		}
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
+var inboxIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func validInboxID(id string) bool { return inboxIDPattern.MatchString(id) }

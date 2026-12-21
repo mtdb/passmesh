@@ -1,8 +1,10 @@
 # Plan: writer access — Android app
 
-**Status:** draft plan, 20 December 2026. Not implemented. Depends on
-[writers-shared.md](writers-shared.md) S1 (format) and S2 (`internal/git/inbox`).
-End-to-end tests need S3.
+**Status:** implemented on `feat/client-write-features`, 21 December 2026.
+Milestones W1–W3 are implemented and covered by Go and JVM unit tests.
+Instrumented writer UI checks, `WriterSecurityTest`, and TalkBack and
+large-text checks still require a device or emulator; see
+[writers-handoff.md](writers-handoff.md).
 
 ## 1. Scope
 

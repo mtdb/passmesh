@@ -8,6 +8,38 @@ import (
 )
 
 func (m *Master) applyProposalBatch(e *Edit, device *format.Device, batch []verifiedProposal) ([]ProposalSummary, int64, error) {
+	sortProposals(batch)
+	last := device.ProposalsThrough
+	var outcomes []ProposalSummary
+	for i := 0; i < len(batch); {
+		group, next := proposalGroup(batch, i)
+		i = next
+		seq := group[0].proposal.Seq
+		if len(group) > 1 {
+			outcomes = appendDuplicateOutcomes(outcomes, group)
+			if seq > last {
+				last = seq
+			}
+			device.ProposalOutcomes = appendOutcome(device.ProposalOutcomes, seq, "rejected")
+			continue
+		}
+		item := group[0]
+		if item.proposal.Seq <= last {
+			outcomes = append(outcomes, markReplay(item.summary, device.ProposalOutcomes))
+			continue
+		}
+		last = seq
+		out, status, err := m.applySequencedProposal(e, device, item)
+		if err != nil {
+			return nil, last, err
+		}
+		device.ProposalOutcomes = appendOutcome(device.ProposalOutcomes, seq, status)
+		outcomes = append(outcomes, out)
+	}
+	return outcomes, last, nil
+}
+
+func sortProposals(batch []verifiedProposal) {
 	slices.SortFunc(batch, func(a, b verifiedProposal) int {
 		if a.proposal.Seq < b.proposal.Seq {
 			return -1
@@ -17,41 +49,35 @@ func (m *Master) applyProposalBatch(e *Edit, device *format.Device, batch []veri
 		}
 		return strings.Compare(a.proposal.ID, b.proposal.ID)
 	})
-	last := device.ProposalsThrough
-	var outcomes []ProposalSummary
-	for i := 0; i < len(batch); {
-		item := batch[i]
-		if i+1 < len(batch) && batch[i+1].proposal.Seq == item.proposal.Seq {
-			for i < len(batch) && batch[i].proposal.Seq == item.proposal.Seq {
-				duplicate := batch[i].summary
-				duplicate.Reason = "duplicate sequence"
-				duplicate.Status = "rejected"
-				outcomes = append(outcomes, duplicate)
-				i++
-			}
-			if item.proposal.Seq > last {
-				last = item.proposal.Seq
-			}
-			device.ProposalOutcomes = appendOutcome(device.ProposalOutcomes, item.proposal.Seq, "rejected")
-			continue
-		}
-		i++
-		out := item.summary
-		p := item.proposal
-		if p.Seq <= last {
-			outcomes = append(outcomes, markReplay(out, device.ProposalOutcomes))
-			continue
-		}
-		last = p.Seq
-		status, err := m.applyOneProposal(e, device, p, item.reason, &out)
-		if err != nil {
-			return nil, last, err
-		}
-		out.Status = status
-		device.ProposalOutcomes = appendOutcome(device.ProposalOutcomes, p.Seq, status)
-		outcomes = append(outcomes, out)
+}
+
+func proposalGroup(batch []verifiedProposal, start int) ([]verifiedProposal, int) {
+	seq := batch[start].proposal.Seq
+	end := start + 1
+	for end < len(batch) && batch[end].proposal.Seq == seq {
+		end++
 	}
-	return outcomes, last, nil
+	return batch[start:end], end
+}
+
+func appendDuplicateOutcomes(outcomes []ProposalSummary, group []verifiedProposal) []ProposalSummary {
+	for _, item := range group {
+		duplicate := item.summary
+		duplicate.Reason = "duplicate sequence"
+		duplicate.Status = "rejected"
+		outcomes = append(outcomes, duplicate)
+	}
+	return outcomes
+}
+
+func (m *Master) applySequencedProposal(e *Edit, device *format.Device, item verifiedProposal) (ProposalSummary, string, error) {
+	out := item.summary
+	status, err := m.applyOneProposal(e, device, item.proposal, item.reason, &out)
+	if err != nil {
+		return ProposalSummary{}, status, err
+	}
+	out.Status = status
+	return out, status, nil
 }
 
 func markReplay(out ProposalSummary, history []format.ProposalOutcome) ProposalSummary {
