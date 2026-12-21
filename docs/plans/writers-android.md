@@ -25,6 +25,7 @@ New bound API, all in `mobile`, using `internal/format`, `internal/crypto` and
 | Function | Behavior |
 | --- | --- |
 | `Access()` | `read` or `write` from the last accepted catalog. Write UI is shown only for `write`. |
+| `Propose(op, entryID, path, text, sk)` | The bound entry point: parses `text` with the CLI's parser for a create or update, then calls one of the three below. |
 | `ProposeCreate(path, fields, sk)` | Validate, choose a new entry ID, sign with SK, encrypt to the pinned master, and push. Returns the proposal ID. |
 | `ProposeUpdate(entryID, fields, sk)` | Use the catalog's `sha256` as `base_sha256`. Requires the entry to be in the current catalog. |
 | `ProposeDelete(entryID, sk)` | The same, with no fields |
@@ -66,20 +67,26 @@ New bound API, all in `mobile`, using `internal/format`, `internal/crypto` and
 
 - **Catalog screen:** a *New entry* floating action button in the current
   folder, shown only for `write`. The path is prefilled with the open folder.
-- **Entry editor** (new screen, reached from *New entry* and from the entry
-  overflow menu as *Edit*):
-  - path (editable only when creating), and a list of fields with name and
-    value; add or remove fields. `password` comes first by default.
-  - value inputs are password-type, with no suggestions or personalized learning
-    (`KeyboardOptions(keyboardType = Password, autoCorrect = false)`, and an
-    incognito IME hint), with a visibility toggle.
-  - editing needs SK to load the current values (the existing unlock flow).
-  - *Save* runs validation locally (the same rules through the Go core), then
-    unlocks SK (passphrase or biometric) and pushes. The button shows progress.
-    If it fails, the form stays filled, the error is actionable (deploy key
-    lacks write access, network, host key), and nothing is persisted.
-  - values are held in `CharArray` or `ByteArray` and cleared on leave, lock or
-    background, like revealed values today.
+- **Entry editor** (a full-screen dialog, reached from *New entry* and from the
+  entry overflow menu as *Edit*):
+  - path (editable only when creating), and the entry as one text in the CLI's
+    `edit` format: the password on the first line, then one `name: value` per
+    line, with a collapsible format summary. Values show in clear text.
+  - the text field is password-type, with no suggestions or personalized
+    learning (`KeyboardOptions(keyboardType = Password, autoCorrect = false)`,
+    and `IME_FLAG_NO_PERSONALIZED_LEARNING` through `InterceptPlatformTextInput`).
+  - as the user types, `ReadEntryText` in the Go core parses the text with the
+    CLI's parser and the editor lists the field names, or the first line that
+    does not parse. `ValidPath` checks a new path.
+  - editing needs SK to load the current text (the existing unlock flow).
+  - *Save* is enabled only for text that parses, then unlocks SK (passphrase or
+    biometric) and pushes. `Propose` takes the text and parses it again. The
+    editor shows progress. If it fails, the form stays filled, the error is
+    actionable (deploy key lacks write access, network, host key), and nothing
+    is persisted.
+  - Compose text fields hold the text as `String`, which cannot be erased; the
+    editor drops its text on leave, lock or background, and the bytes sent to
+    the Go core are cleared after use.
 - **Delete:** entry overflow → *Delete*, then a confirmation that names the
   entry. Other devices lose it once the master applies it. Requires SK.
 - **Pending state:** entries and folders show a *Waiting for master* chip, with

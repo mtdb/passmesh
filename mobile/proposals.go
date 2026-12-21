@@ -37,14 +37,18 @@ func (d *Device) proposeDelete(entryID string, key *SecretKey, ckData []byte) (s
 	return d.propose("delete", entryID, "", nil, nil, key, ckData)
 }
 
-// Propose accepts fields as JSON bytes to keep the gomobile binding surface to
-// supported scalar and byte-array types. The JSON contains only field names and values.
-func (d *Device) Propose(op, entryID, path string, fieldsJSON []byte, key *SecretKey, ckData []byte) (string, error) {
+// Propose pushes a proposal. A create or update carries the entry as text, as
+// the CLI's "edit" shows it, so that values never pass through a field list
+// in Kotlin; a delete carries none. A new entry's path is normalized as the
+// CLI normalizes typed paths.
+func (d *Device) Propose(op, entryID, path string, text []byte, key *SecretKey, ckData []byte) (string, error) {
 	var fields []format.Field
-	if op != "delete" {
-		if err := json.Unmarshal(fieldsJSON, &fields); err != nil {
-			return "", failf(CodeInvalid, "fields are invalid")
+	if op == "create" || op == "update" {
+		parsed, err := format.ParseStoredText(string(text))
+		if err != nil {
+			return "", fail(CodeInvalid, err)
 		}
+		fields = parsed
 	}
 	names, values := make([]string, len(fields)), make([]string, len(fields))
 	for i, field := range fields {
@@ -52,7 +56,7 @@ func (d *Device) Propose(op, entryID, path string, fieldsJSON []byte, key *Secre
 	}
 	switch op {
 	case "create":
-		return d.proposeCreate(path, names, values, key, ckData)
+		return d.proposeCreate(format.NormalizePath(path), names, values, key, ckData)
 	case "update":
 		return d.proposeUpdate(entryID, names, values, key, ckData)
 	case "delete":

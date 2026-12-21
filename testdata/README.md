@@ -22,6 +22,9 @@ codes include those of RFC 6238, Appendix B.
 command (`docs/linux-cli.md`): texts that read back unchanged, texts with the
 fields they give, texts that must be rejected, and fields that cannot be shown
 as text.
+The Go parser (`internal/format`), the Android app's Go core (`mobile`) and the
+browser extension's port (`browser/src/shared/stored-text.ts`) all test against
+them.
 
 ## Sample vault
 

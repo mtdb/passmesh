@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -51,11 +50,8 @@ func enrollAndroidWriter(t *testing.T) (*mobile.Device, *machine, []byte, string
 
 func proposeAndroidEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey, ck []byte) string {
 	t.Helper()
-	fields, err := json.Marshal([]format.Field{{Name: "password", Value: "synthetic from Android"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proposalID, err := device.Propose("create", "", "work/from-android", fields, key, ck)
+	text := []byte("synthetic from Android\nusername: synthetic@example.test\n")
+	proposalID, err := device.Propose("create", "", "work/from-android", text, key, ck)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +71,8 @@ func assertAndroidWriterEntry(t *testing.T, device *mobile.Device, key *mobile.S
 		t.Fatal("master-applied Android proposal missing from catalog")
 	}
 	secret := must[*mobile.Secret](t)(device.OpenEntry("work/from-android", key))
-	if secret.FieldCount() != 1 || string(secret.FieldValue(0)) != "synthetic from Android" {
+	if secret.FieldCount() != 2 || string(secret.FieldValue(0)) != "synthetic from Android" ||
+		secret.FieldName(1) != "username" || string(secret.FieldValue(1)) != "synthetic@example.test" {
 		t.Fatalf("Android proposal content = %#v", secret)
 	}
 	secret.Forget()

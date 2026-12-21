@@ -6,7 +6,6 @@ import io.github.mtdb.passmesh.go.mobile.JoinCode
 import io.github.mtdb.passmesh.go.mobile.Mobile
 import io.github.mtdb.passmesh.go.mobile.SecretKey
 import org.json.JSONArray
-import org.json.JSONObject
 
 /** The names of one entry, copied from a verified catalog. It never holds field values. */
 data class CatalogEntry(
@@ -24,6 +23,22 @@ data class PendingProposal(
     val seq: Long,
     val status: String = "pending",
 )
+
+/** Why an entry's text cannot be read; see [EntryTextCheck]. */
+enum class TextProblem {
+    /** The text has no password and no field. */
+    EMPTY,
+    /** A line is not in the form `name: value`. */
+    FORM,
+    /** A line repeats a field name. */
+    REPEATED,
+}
+
+/**
+ * An entry's text checked as the CLI's `edit` reads it: the field names, or the [problem] and its
+ * [line], counted from 1. It holds no values.
+ */
+data class EntryTextCheck(val fields: List<String>, val problem: TextProblem?, val line: Int)
 
 /** The current code of an otp field and how long it stays valid. */
 data class OneTimeCode(val code: String, val secondsLeft: Long)
@@ -109,6 +124,38 @@ object Reader {
         UnlockedKey(Mobile.secretKeyFromBytes(bytes))
     }
 
+    /** Checks an entry's text with the CLI's parser, so the app and the CLI agree on it. */
+    fun checkEntryText(text: String): EntryTextCheck {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val native =
+            try {
+                Mobile.readEntryText(bytes)
+            } finally {
+                bytes.fill(0)
+            }
+        try {
+            val count = native.fieldCount()
+            require(count in 0..Int.MAX_VALUE.toLong())
+            val problem =
+                when (native.problem) {
+                    "" -> null
+                    Mobile.TextEmpty -> TextProblem.EMPTY
+                    Mobile.TextRepeated -> TextProblem.REPEATED
+                    else -> TextProblem.FORM
+                }
+            return EntryTextCheck(
+                (0 until count.toInt()).map { native.fieldName(it.toLong()) },
+                problem,
+                native.line.toInt(),
+            )
+        } finally {
+            native.forget()
+        }
+    }
+
+    /** Whether [path], as typed, can name a new entry. */
+    fun validPath(path: String): Boolean = Mobile.validPath(path)
+
     fun readJoinCode(text: String): JoinCandidate = coreCall {
         candidate(Mobile.readJoinCode(text))
     }
@@ -155,40 +202,20 @@ class ReaderDevice internal constructor(private val native: Device) {
         native.resolvePending(JSONArray(ids).toString().toByteArray(Charsets.UTF_8))
     }
 
-    fun proposeCreate(
-        path: String,
-        names: List<String>,
-        values: List<String>,
-        key: UnlockedKey,
-        ck: ByteArray,
-    ): String = coreCall {
-        native.propose("create", "", path, fieldsJson(names, values), key.native, ck)
-    }
+    /** [text] is the entry as the CLI's `edit` shows it; the caller clears it. */
+    fun proposeCreate(path: String, text: ByteArray, key: UnlockedKey, ck: ByteArray): String =
+        coreCall {
+            native.propose("create", "", path, text, key.native, ck)
+        }
 
-    fun proposeUpdate(
-        entryId: String,
-        names: List<String>,
-        values: List<String>,
-        key: UnlockedKey,
-        ck: ByteArray,
-    ): String = coreCall {
-        native.propose("update", entryId, "", fieldsJson(names, values), key.native, ck)
-    }
+    /** [text] is the entry as the CLI's `edit` shows it; the caller clears it. */
+    fun proposeUpdate(entryId: String, text: ByteArray, key: UnlockedKey, ck: ByteArray): String =
+        coreCall {
+            native.propose("update", entryId, "", text, key.native, ck)
+        }
 
     fun proposeDelete(entryId: String, key: UnlockedKey, ck: ByteArray): String = coreCall {
         native.propose("delete", entryId, "", ByteArray(0), key.native, ck)
-    }
-
-    private fun fieldsJson(names: List<String>, values: List<String>): ByteArray {
-        require(names.size == values.size)
-        return JSONArray()
-            .apply {
-                names.indices.forEach { index ->
-                    put(JSONObject().put("name", names[index]).put("value", values[index]))
-                }
-            }
-            .toString()
-            .toByteArray(Charsets.UTF_8)
     }
 
     fun request(): String = coreCall { native.request() }

@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
+import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.ReaderDevice
 import io.github.mtdb.passmesh.core.UnlockedKey
 import io.github.mtdb.passmesh.core.VerifiedField
@@ -12,17 +13,18 @@ internal sealed interface SecretAction {
 
     data object ShowStored : SecretAction
 
+    /** [text] is the entry as the CLI's `edit` shows it, and empty for a delete. */
     data class Propose(
         val operation: String,
         val entryId: String,
         val path: String,
-        val fieldsJson: ByteArray,
+        val text: ByteArray,
     ) : SecretAction
 
-    data class LoadForEdit(val entry: io.github.mtdb.passmesh.core.CatalogEntry) : SecretAction
+    data class LoadForEdit(val entry: CatalogEntry) : SecretAction
 
     fun forget() {
-        if (this is Propose) fieldsJson.fill(0)
+        if (this is Propose) text.fill(0)
     }
 }
 
@@ -35,7 +37,8 @@ internal sealed interface SecretActionResult {
 
     data object ProposalSent : SecretActionResult
 
-    data class EditFields(val fields: List<Pair<String, ByteArray>>) : SecretActionResult
+    /** The entry to edit and its stored text, which the receiver clears. */
+    data class EditText(val entry: CatalogEntry, val bytes: ByteArray) : SecretActionResult
 }
 
 /** The result of an action after an unlock, with the key when the retention keeps it. */
@@ -69,13 +72,10 @@ internal fun performSecretAction(
         SecretAction.ShowStored -> SecretActionResult.StoredValue(device.storedText(entryPath, key))
         is SecretAction.Propose -> {
             try {
-                val fields = proposalFields(action)
-                val names = fields.map { it.first }
-                val values = fields.map { it.second }
                 val catalogKey = checkNotNull(ck)
                 when (action.operation) {
-                    "create" -> device.proposeCreate(action.path, names, values, key, catalogKey)
-                    "update" -> device.proposeUpdate(action.entryId, names, values, key, catalogKey)
+                    "create" -> device.proposeCreate(action.path, action.text, key, catalogKey)
+                    "update" -> device.proposeUpdate(action.entryId, action.text, key, catalogKey)
                     "delete" -> device.proposeDelete(action.entryId, key, catalogKey)
                     else -> error("unsupported proposal operation")
                 }
@@ -85,45 +85,8 @@ internal fun performSecretAction(
             }
         }
         is SecretAction.LoadForEdit ->
-            SecretActionResult.EditFields(
-                loadEditFields(action.entry.fields) { name ->
-                    val field = device.field(action.entry.path, name, key)
-                    try {
-                        field.storedBytes()
-                    } finally {
-                        field.forget()
-                    }
-                }
-            )
+            SecretActionResult.EditText(action.entry, device.storedText(action.entry.path, key))
     }
-
-/** The field names and values of a proposal. A delete carries no fields, so it parses none. */
-internal fun proposalFields(action: SecretAction.Propose): List<Pair<String, String>> {
-    if (action.operation == "delete") return emptyList()
-    val fields = org.json.JSONArray(action.fieldsJson.toString(Charsets.UTF_8))
-    return (0 until fields.length()).map {
-        val field = fields.getJSONObject(it)
-        field.getString("name") to field.getString("value")
-    }
-}
-
-/**
- * Reads each field's stored value for the editor. The returned arrays belong to the caller, which
- * clears them; if a read fails, the values read so far are cleared here.
- */
-internal fun loadEditFields(
-    names: List<String>,
-    read: (String) -> ByteArray,
-): List<Pair<String, ByteArray>> {
-    val values = mutableListOf<Pair<String, ByteArray>>()
-    try {
-        names.forEach { name -> values += name to read(name) }
-    } catch (failure: Throwable) {
-        values.forEach { it.second.fill(0) }
-        throw failure
-    }
-    return values
-}
 
 internal fun forgetActionResult(result: SecretActionResult) {
     when (result) {
@@ -131,6 +94,8 @@ internal fun forgetActionResult(result: SecretActionResult) {
         is SecretActionResult.StoredValue -> result.bytes.fill(0)
         is SecretActionResult.CopyValue -> Unit
         SecretActionResult.ProposalSent -> Unit
-        is SecretActionResult.EditFields -> result.fields.forEach { it.second.fill(0) }
+        is SecretActionResult.EditText -> result.bytes.fill(0)
     }
 }
+
+internal fun writerCanPropose(access: String): Boolean = access == "write"

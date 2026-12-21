@@ -7,25 +7,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -33,11 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,7 +41,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -92,142 +84,6 @@ internal fun EntryTopBar(home: HomeState) {
         },
     )
 }
-
-@Composable
-private fun EditEntryDialog(
-    path: String,
-    initial: List<Pair<String, ByteArray>>,
-    lockEpoch: Long,
-    pending: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (List<Pair<String, SecretChars>>) -> Unit,
-) {
-    val fields = rememberEditorFields(initial)
-    var visible by remember { mutableStateOf(false) }
-    fun clearDraft() {
-        clearEditFields(fields)
-        onDismiss()
-    }
-    OnChange(lockEpoch) { clearDraft() }
-    OnChange(pending) { if (it) clearDraft() }
-    AlertDialog(
-        onDismissRequest = ::clearDraft,
-        title = { Text(stringResource(R.string.edit_entry)) },
-        text = { EditEntryFields(path, fields, visible, { visible = !visible }) },
-        confirmButton = {
-            TextButton(
-                enabled = editCanSave(fields),
-                onClick = { onSave(fields.map { it.name to it.value }) },
-            ) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = ::clearDraft) { Text(stringResource(R.string.cancel)) }
-        },
-    )
-}
-
-@Composable
-private fun rememberEditorFields(
-    initial: List<Pair<String, ByteArray>>
-): SnapshotStateList<EditField> =
-    remember(initial) {
-        mutableStateListOf(
-            *initial
-                .map { (name, value) ->
-                    try {
-                        EditField(name, SecretChars(value.decodeToString().toCharArray()))
-                    } finally {
-                        value.fill(0)
-                    }
-                }
-                .toTypedArray()
-        )
-    }
-
-@Composable
-private fun EditEntryFields(
-    path: String,
-    fields: SnapshotStateList<EditField>,
-    visible: Boolean,
-    onToggleVisible: () -> Unit,
-) {
-    LazyColumn {
-        item { Text(path, modifier = Modifier.padding(bottom = 8.dp)) }
-        items(fields.size) { index ->
-            EditFieldEditor(fields, index, visible, onToggleVisible)
-        }
-        item {
-            Button(onClick = { fields.add(EditField("", SecretChars())) }) {
-                Text(stringResource(R.string.add_field))
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditFieldEditor(
-    fields: SnapshotStateList<EditField>,
-    index: Int,
-    visible: Boolean,
-    onToggleVisible: () -> Unit,
-) {
-    val field = fields[index]
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = field.name,
-            onValueChange = { fields[index] = field.copy(name = it) },
-            label = { Text(stringResource(R.string.field_name)) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-        )
-        Spacer(Modifier.width(6.dp))
-        TextButton(onClick = onToggleVisible) {
-            Text(if (visible) stringResource(R.string.hide) else stringResource(R.string.show))
-        }
-        TextButton(
-            onClick = {
-                field.value.clear()
-                fields[index] = field.copy(name = "")
-                fields.removeAt(index)
-            }
-        ) {
-            Text("−")
-        }
-    }
-    OutlinedTextField(
-        value = field.value.display(),
-        onValueChange = {
-            field.value.replace(it)
-            fields[index] = field.copy()
-        },
-        label = { Text(field.name) },
-        visualTransformation =
-            if (visible) androidx.compose.ui.text.input.VisualTransformation.None
-            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        keyboardOptions =
-            KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                autoCorrectEnabled = false,
-            ),
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-}
-
-private data class EditField(val name: String, val value: SecretChars)
-
-private fun clearEditFields(fields: SnapshotStateList<EditField>) {
-    fields.indices.forEach { index ->
-        fields[index].value.clear()
-        fields[index] = fields[index].copy(name = "")
-    }
-    fields.clear()
-}
-
-private fun editCanSave(fields: List<EditField>): Boolean =
-    fields.isNotEmpty() && fields.all { it.name.isNotBlank() }
 
 @Composable
 private fun ActionIcon(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit) {
@@ -284,16 +140,6 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
                     Text(stringResource(R.string.cancel))
                 }
             },
-        )
-    }
-    home.editorFields?.let { fields ->
-        EditEntryDialog(
-            path = selected?.path.orEmpty(),
-            initial = fields,
-            lockEpoch = home.lockEpoch,
-            pending = home.message == R.string.proposal_waiting,
-            onDismiss = home::clearEditor,
-            onSave = { updated -> selected?.let { home.updateProposal(it, updated) } },
         )
     }
 }
@@ -362,11 +208,14 @@ internal fun EntryRoute(home: HomeState) {
             }
         }
     }
-    EntryDialogs(home)
 }
 
+/**
+ * The unlock and biometric setup dialogs. Every screen can ask for SK, such as a new entry from the
+ * catalog, so the app shows them above any screen and the editor.
+ */
 @Composable
-private fun EntryDialogs(home: HomeState) {
+internal fun SecretDialogs(home: HomeState) {
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val request = home.unlockFlow.current

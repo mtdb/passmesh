@@ -1,7 +1,9 @@
 package io.github.mtdb.passmesh.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.Assert.assertArrayEquals
+import io.github.mtdb.passmesh.core.EntryTextCheck
+import io.github.mtdb.passmesh.core.Reader
+import io.github.mtdb.passmesh.core.TextProblem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,26 +20,39 @@ class WriterSecurityTest {
     }
 
     @Test
-    fun editorSecretBufferCanBeClearedAtLifecycleBoundaries() {
-        val secret = SecretChars("synthetic secret".toCharArray())
-        assertArrayEquals("synthetic secret".toCharArray(), secret.copy())
+    fun aProposalForgetsItsText() {
+        val text = "synthetic secret\nusername: someone".toByteArray()
+        val create = SecretAction.Propose("create", "", "synthetic/path", text)
 
-        secret.clear()
+        create.forget()
 
-        assertTrue(secret.copy().isEmpty())
-        assertTrue(secret.display().isEmpty())
+        assertTrue(text.all { it == 0.toByte() })
     }
 
     @Test
-    fun deleteProposalNeedsNoFields() {
-        val delete = SecretAction.Propose("delete", "entry", "synthetic/path", ByteArray(0))
-        assertTrue(proposalFields(delete).isEmpty())
+    fun entryTextIsCheckedByTheCliParser() {
+        assertEquals(
+            EntryTextCheck(listOf("password", "username"), null, 0),
+            Reader.checkEntryText("synthetic secret\r\nusername: someone\n"),
+        )
+        assertEquals(EntryTextCheck(listOf("note"), null, 0), Reader.checkEntryText("\nnote:"))
+        assertEquals(EntryTextCheck(emptyList(), TextProblem.EMPTY, 0), Reader.checkEntryText(""))
+        assertEquals(
+            EntryTextCheck(emptyList(), TextProblem.FORM, 3),
+            Reader.checkEntryText("synthetic secret\nusername: someone\nno colon"),
+        )
+        assertEquals(
+            EntryTextCheck(emptyList(), TextProblem.REPEATED, 2),
+            Reader.checkEntryText("synthetic secret\npassword: again"),
+        )
     }
 
     @Test
-    fun createProposalFieldsAreParsed() {
-        val json = """[{"name":"password","value":"synthetic"}]""".toByteArray()
-        val create = SecretAction.Propose("create", "", "synthetic/path", json)
-        assertEquals(listOf("password" to "synthetic"), proposalFields(create))
+    fun aNewEntryNeedsAValidPath() {
+        assertTrue(Reader.validPath("synthetic/account"))
+        assertFalse(Reader.validPath("synthetic/"))
+        assertFalse(Reader.validPath("synthetic/../account"))
+        assertEquals("", initialCreatePath(""))
+        assertEquals("synthetic/", initialCreatePath("synthetic"))
     }
 }

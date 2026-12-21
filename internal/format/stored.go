@@ -30,17 +30,36 @@ func ParseStoredText(text string) ([]Field, error) {
 		}
 		name = NormalizePath(strings.TrimSpace(name))
 		if !found || CheckName(name) != nil {
-			return nil, fmt.Errorf("line %d is not in the form \"name: value\"", i+1)
+			return nil, &TextError{Line: i + 1}
 		}
 		if slices.ContainsFunc(fields, func(f Field) bool { return f.Name == name }) {
-			return nil, fmt.Errorf("line %d repeats a field name", i+1)
+			return nil, &TextError{Line: i + 1, Repeated: true}
 		}
 		fields = append(fields, Field{Name: name, Value: value})
 	}
 	if len(fields) == 0 {
-		return nil, errors.New("the entry would be empty")
+		return nil, &TextError{}
 	}
 	return fields, nil
+}
+
+// TextError reports why ParseStoredText cannot read a text. Line counts from
+// 1, and is 0 when the entry would be empty. Repeated tells that the line
+// repeats a field name; otherwise it is not in the form "name: value".
+type TextError struct {
+	Line     int
+	Repeated bool
+}
+
+func (e *TextError) Error() string {
+	switch {
+	case e.Line == 0:
+		return "the entry would be empty"
+	case e.Repeated:
+		return fmt.Sprintf("line %d repeats a field name", e.Line)
+	default:
+		return fmt.Sprintf("line %d is not in the form \"name: value\"", e.Line)
+	}
 }
 
 // ErrNotText reports an entry that cannot be shown as text, such as one with

@@ -2,37 +2,25 @@ package io.github.mtdb.passmesh.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
@@ -56,33 +44,27 @@ internal fun CatalogScreen(
     downloaded: Map<String, Boolean>,
     onCheckDownloaded: (String) -> Unit,
     writeAccess: Boolean,
-    onCreate: (String, List<Pair<String, CharArray>>) -> Unit,
-    proposalSent: Boolean,
-    lockEpoch: Long,
     pendingPaths: Set<String>,
     pendingCreates: List<PendingProposal>,
 ) {
-    var creating by remember { mutableStateOf(false) }
     val status: @Composable (String) -> Unit = { path ->
         CatalogRowStatus(path, downloaded, onCheckDownloaded, pendingPaths)
     }
+    // Writers have the New entry button over the list's end, so the last row can scroll above it.
+    val listPadding = PaddingValues(bottom = if (writeAccess) 88.dp else 0.dp)
     Column(Modifier.fillMaxSize()) {
-        if (writeAccess) {
-            Button(onClick = { creating = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text("New entry")
-            }
-        }
         CatalogSearchBar(query, onQuery, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        CatalogBody(index, folder, query, accessGroup, onFolder, onEntry, status, pendingPaths)
         PendingCreateRows(pendingCreates, folder)
-    }
-    if (creating) {
-        CreateEntryDialog(
-            folder = folder,
-            lockEpoch = lockEpoch,
-            proposalSent = proposalSent,
-            onDismiss = { creating = false },
-            onCreate = onCreate,
+        CatalogBody(
+            index,
+            folder,
+            query,
+            accessGroup,
+            onFolder,
+            onEntry,
+            status,
+            pendingPaths,
+            listPadding,
         )
     }
 }
@@ -115,11 +97,12 @@ private fun CatalogBody(
     onEntry: (CatalogEntry) -> Unit,
     status: @Composable (String) -> Unit,
     pendingPaths: Set<String>,
+    listPadding: PaddingValues,
 ) {
     if (query.isNotBlank()) {
         // A linear scan of names, well under the 100 ms budget for 1,000 entries.
         val matches = remember(index, query) { index.search(query) }
-        SearchResults(matches, onEntry, status)
+        SearchResults(matches, onEntry, status, listPadding)
         return
     }
     if (folder.isEmpty() && index.allEntries.isEmpty()) {
@@ -129,7 +112,7 @@ private fun CatalogBody(
     if (folder.isNotEmpty()) {
         CatalogBreadcrumbs(folder, onFolder, Modifier.padding(horizontal = 4.dp))
     }
-    CatalogRows(index, folder, onFolder, onEntry, status, pendingPaths)
+    CatalogRows(index, folder, onFolder, onEntry, status, pendingPaths, listPadding)
 }
 
 @Composable
@@ -143,143 +126,6 @@ private fun PendingCreateRows(pendingCreates: List<PendingProposal>, folder: Str
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-}
-
-@Composable
-private fun CreateEntryDialog(
-    folder: String,
-    lockEpoch: Long,
-    proposalSent: Boolean,
-    onDismiss: () -> Unit,
-    onCreate: (String, List<Pair<String, CharArray>>) -> Unit,
-) {
-    var path by remember(folder) { mutableStateOf(initialCreatePath(folder)) }
-    val fields = remember { mutableStateListOf(CreateField("password", SecretChars())) }
-    var passwordVisible by remember { mutableStateOf(false) }
-    fun clearAndDismiss() {
-        clearCreateFields(fields)
-        onDismiss()
-    }
-    // Locking clears the draft values, which closes the dialog: a form without fields cannot be
-    // saved.
-    OnChange(lockEpoch) { clearAndDismiss() }
-    OnChange(proposalSent) { if (it) clearAndDismiss() }
-    AlertDialog(
-        onDismissRequest = ::clearAndDismiss,
-        title = { Text("New entry") },
-        text = {
-            CreateEntryForm(
-                path,
-                { path = it },
-                fields,
-                passwordVisible,
-                {
-                    passwordVisible = !passwordVisible
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = createCanSave(path, fields),
-                onClick = { onCreate(path, fields.map { it.name to it.value.copy() }) },
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = ::clearAndDismiss) { Text("Cancel") }
-        },
-    )
-}
-
-@Composable
-private fun CreateEntryForm(
-    path: String,
-    onPath: (String) -> Unit,
-    fields: SnapshotStateList<CreateField>,
-    passwordVisible: Boolean,
-    onTogglePassword: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            path,
-            onPath,
-            label = { Text("Path") },
-            singleLine = true,
-        )
-        fields.forEachIndexed { index, field ->
-            CreateFieldRows(fields, index, field, passwordVisible, onTogglePassword)
-        }
-        TextButton(onClick = { fields.add(CreateField("", SecretChars())) }) {
-            Text(stringResource(R.string.add_field))
-        }
-    }
-}
-
-@Composable
-private fun CreateFieldRows(
-    fields: SnapshotStateList<CreateField>,
-    index: Int,
-    field: CreateField,
-    passwordVisible: Boolean,
-    onTogglePassword: () -> Unit,
-) {
-    OutlinedTextField(
-        field.name,
-        { fields[index] = field.copy(name = it) },
-        label = { Text(stringResource(R.string.field_name)) },
-        singleLine = true,
-    )
-    OutlinedTextField(
-        field.value.display(),
-        {
-            field.value.replace(it)
-            fields[index] = field.copy()
-        },
-        label = { Text(field.name) },
-        keyboardOptions =
-            KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                autoCorrectEnabled = false,
-            ),
-        visualTransformation =
-            if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = onTogglePassword) {
-                Text(
-                    if (passwordVisible) stringResource(R.string.hide)
-                    else stringResource(R.string.show)
-                )
-            }
-        },
-        singleLine = true,
-    )
-    if (fields.size > 1) {
-        TextButton(
-            onClick = {
-                field.value.clear()
-                fields[index] = field.copy(name = "")
-                fields.removeAt(index)
-            }
-        ) {
-            Text("−")
-        }
-    }
-}
-
-private data class CreateField(val name: String, val value: SecretChars)
-
-private fun initialCreatePath(folder: String): String = if (folder.isEmpty()) "" else "$folder/"
-
-private fun createCanSave(path: String, fields: List<CreateField>): Boolean =
-    path.isNotBlank() && fields.isNotEmpty() && fields.all { it.name.isNotBlank() }
-
-private fun clearCreateFields(fields: SnapshotStateList<CreateField>) {
-    fields.indices.forEach { index ->
-        fields[index].value.clear()
-        fields[index] = fields[index].copy(name = "")
-    }
-    fields.clear()
 }
 
 @Composable
@@ -308,8 +154,9 @@ private fun SearchResults(
     matches: List<CatalogEntry>,
     onEntry: (CatalogEntry) -> Unit,
     status: @Composable (String) -> Unit,
+    listPadding: PaddingValues,
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
         itemsIndexed(matches, key = { _, entry -> "entry:${entry.path}" }) { position, entry ->
             Column {
                 if (position > 0) HorizontalDivider()
@@ -329,8 +176,9 @@ private fun CatalogRows(
     onEntry: (CatalogEntry) -> Unit,
     status: @Composable (String) -> Unit,
     pendingPaths: Set<String>,
+    listPadding: PaddingValues,
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
         itemsIndexed(index.children(folder), key = { _, row -> "${row.isFolder}:${row.path}" }) {
             position,
             row ->

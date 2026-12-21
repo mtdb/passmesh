@@ -111,7 +111,8 @@ internal class HomeState(
     var pendingProposals by mutableStateOf<List<PendingProposal>>(emptyList())
         private set
 
-    var editorFields by mutableStateOf<List<Pair<String, ByteArray>>?>(null)
+    /** The entry being created or edited, or null when the editor is closed. */
+    var editor by mutableStateOf<EntryDraft?>(null)
         private set
 
     var retiredDeviceID by mutableStateOf<String?>(null)
@@ -474,40 +475,31 @@ internal class HomeState(
 
     fun cancelUnlock() = clearUnlock()
 
-    fun createProposal(path: String, values: List<Pair<String, CharArray>>) {
-        val json = org.json.JSONArray()
-        try {
-            values.forEach { (name, value) ->
-                json.put(org.json.JSONObject().put("name", name).put("value", String(value)))
-            }
-        } finally {
-            values.forEach { it.second.fill('\u0000') }
+    /** Opens the editor for a new entry in the current folder. */
+    fun startCreate() {
+        if (!writerCanPropose(accessLevel)) {
+            message = R.string.writer_access_required
+            return
         }
-        val fields = json.toString().toByteArray(Charsets.UTF_8)
-        request(SecretAction.Propose("create", "", path, fields))
+        message = null
+        editor = EntryDraft(null, initialCreatePath(navigation.currentFolder), "")
     }
 
-    fun updateProposal(
-        entry: io.github.mtdb.passmesh.core.CatalogEntry,
-        fields: List<Pair<String, SecretChars>>,
-    ) {
-        val json = org.json.JSONArray()
-        fields.forEach { (name, value) ->
-            json.put(org.json.JSONObject().put("name", name).put("value", value.display()))
-        }
+    /**
+     * Sends the editor's text as a create or update proposal; the editor closes once it is sent.
+     */
+    fun saveEditor(path: String, text: String) {
+        val draft = editor ?: return
+        val entry = draft.entry
+        val bytes = text.toByteArray(Charsets.UTF_8)
         request(
-            SecretAction.Propose(
-                "update",
-                entry.id,
-                entry.path,
-                json.toString().toByteArray(Charsets.UTF_8),
-            )
+            if (entry == null) SecretAction.Propose("create", "", path, bytes)
+            else SecretAction.Propose("update", entry.id, entry.path, bytes)
         )
     }
 
     fun clearEditor() {
-        editorFields?.forEach { it.second.fill(0) }
-        editorFields = null
+        editor = null
     }
 
     private fun clearUnlock() {
@@ -691,9 +683,9 @@ internal class HomeState(
                 message = R.string.proposal_waiting
                 refreshPending()
             }
-            is SecretActionResult.EditFields -> {
-                clearEditor()
-                editorFields = result.fields
+            is SecretActionResult.EditText -> {
+                editor = EntryDraft(result.entry, result.entry.path, result.bytes.decodeToString())
+                result.bytes.fill(0)
             }
         }
     }

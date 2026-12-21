@@ -58,8 +58,9 @@ func TestStoredText(t *testing.T) {
 	// The rejected values include a line without ": ", such as "x:y", which
 	// must not silently lose its form.
 	for _, text := range v.Rejected {
-		if _, err := ParseStoredText(text); err == nil {
-			t.Errorf("ParseStoredText(%q) succeeded", text)
+		var textErr *TextError
+		if _, err := ParseStoredText(text); !errors.As(err, &textErr) {
+			t.Errorf("ParseStoredText(%q): %v, want a TextError", text, err)
 		}
 	}
 	for _, fields := range v.NotText {

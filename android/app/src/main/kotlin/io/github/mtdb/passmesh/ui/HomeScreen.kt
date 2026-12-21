@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -24,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -50,7 +53,12 @@ fun HomeScreen() {
                 HomeRoute.ENTRY -> EntryTopBar(home)
                 else -> Unit
             }
-        }
+        },
+        floatingActionButton = {
+            if (route == HomeRoute.CATALOG && writerCanPropose(home.accessLevel) && !home.busy) {
+                NewEntryButton(home::startCreate)
+            }
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (home.busy) BusyIndicator()
@@ -69,6 +77,16 @@ fun HomeScreen() {
             }
             ReenrollDialog(home)
         }
+    }
+    EntryEditor(home)
+    SecretDialogs(home)
+}
+
+/** The writer's New entry action, a floating button at the catalog's bottom end. */
+@Composable
+private fun NewEntryButton(onClick: () -> Unit) {
+    FloatingActionButton(onClick = onClick) {
+        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_entry))
     }
 }
 
@@ -178,9 +196,6 @@ private fun CatalogRoute(home: HomeState) {
         onFolder = { navigation.currentFolder = it },
         onEntry = { navigation.selected = it },
         writeAccess = writerCanPropose(home.accessLevel),
-        onCreate = home::createProposal,
-        proposalSent = home.message == R.string.proposal_waiting,
-        lockEpoch = home.lockEpoch,
         pendingPaths = home.pendingProposals.map { it.path }.toSet(),
         pendingCreates = home.pendingProposals.filter { it.operation == "create" },
         accessGroup = home.accessGroup,
