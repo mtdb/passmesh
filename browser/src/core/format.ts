@@ -1,5 +1,8 @@
 import { isUuid } from '../shared/guards.js';
+import { validName, validPath } from '../shared/names.js';
 import { parseStrictJson } from './strict-json.js';
+
+export { validName, validPath };
 
 export const MAX_VAULT_BYTES = 64 * 1024;
 export const MAX_CATALOG_BYTES = 10 * 1024 * 1024;
@@ -12,15 +15,12 @@ const HASH = /^[0-9a-f]{64}$/;
 // or date-only string), which would make browser validation differ from Core.
 const RFC3339 =
   /^(\d{4})-(0[1-9]|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
-const controls = /\p{Cc}/u;
-const utf8 = new TextEncoder();
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const fail = (): never => {
   throw new Error('invalid vault data');
 };
 const text = (v: unknown): v is string => typeof v === 'string';
-const byteLength = (value: string): number => utf8.encode(value).length;
 
 function validIssuedAt(value: string): boolean {
   const match = RFC3339.exec(value);
@@ -31,30 +31,6 @@ function validIssuedAt(value: string): boolean {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(value));
-}
-
-/** A field, device or group name: NFC, 1-128 bytes, no control characters. */
-export function validName(v: unknown): v is string {
-  if (!text(v)) return false;
-  const size = byteLength(v);
-  if (size === 0) return false;
-  if (size > 128) return false;
-  if (v.normalize('NFC') !== v) return false;
-  return !controls.test(v);
-}
-
-export function validPath(v: unknown): v is string {
-  if (!text(v)) return false;
-  if (byteLength(v) > 1024) return false;
-  if (v.normalize('NFC') !== v) return false;
-  if (controls.test(v)) return false;
-  return v.split('/').every(validPathSegment);
-}
-
-function validPathSegment(part: string): boolean {
-  if (part === '') return false;
-  if (part === '.') return false;
-  return part !== '..';
 }
 
 function header(v: Obj, kind: string): void {

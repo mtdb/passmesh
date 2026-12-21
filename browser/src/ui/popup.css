@@ -822,3 +822,54 @@ body.popup .icon-settings button,
 body.popup .icon-settings .hint {
   margin-top: 8px;
 }
+
+/* Entry editor: the entry as raw "name: value" text. */
+.editor-header {
+  margin: 4px 0 12px;
+}
+body.popup .editor-header .heading-sm {
+  margin: 0 0 2px;
+}
+.editor {
+  display: grid;
+  gap: 12px;
+}
+textarea.editor-text {
+  min-height: 168px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  tab-size: 2;
+}
+textarea.editor-text[aria-invalid="true"] {
+  border-color: #fb718599;
+}
+textarea.editor-text::placeholder {
+  color: #6b6b74;
+}
+.editor-check {
+  margin: -4px 0 0;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.editor-check.editor-check-error {
+  color: #fda4af;
+}
+details.editor-help {
+  margin: 0;
+}
+.editor-help ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.editor-help code {
+  font-family: ui-monospace, monospace;
+  color: #e4e4e7;
+}

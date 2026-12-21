@@ -1,11 +1,13 @@
 // "All entries" tab: searchable entry names, and a detail view where each
 // field is revealed or copied only after an explicit request.
 
+import { storedText, type TextField } from '../../shared/stored-text.js';
 import { type CatalogEntryView, type CatalogView, isRecord, send, sendOk, sessionState } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { loadEntryIcons } from '../entry-icons.js';
 import { entryIcon, icon, setIcon } from '../icons.js';
 import { announceSessionChange, authorizeSecret, SESSION_CHANGED, unlockSession } from '../unlock.js';
+import { renderEntryEditor } from './editor.js';
 import { iconSettings } from './icon-settings.js';
 
 const ONE_TIME_REVEAL_MS = 15_000;
@@ -45,7 +47,9 @@ function canRenderCatalog(panel: HTMLElement, catalog: CatalogView | null): bool
 
 function createEntryButton(panel: HTMLElement, catalog: CatalogView): HTMLButtonElement {
   const create = createButton('+ New entry', 'primary');
-  create.addEventListener('click', () => renderCreateEditor(panel, catalog));
+  create.addEventListener('click', () =>
+    renderEntryEditor(panel, { existing: null, text: '', onClose: () => renderEntriesTab(panel, catalog) }),
+  );
   return create;
 }
 
@@ -116,184 +120,12 @@ async function showEntryIcons(panel: HTMLElement, list: HTMLUListElement): Promi
   }
 }
 
-function renderCreateEditor(
-  panel: HTMLElement,
-  catalog: CatalogView,
-  onCreated?: (entryId: string) => Promise<boolean>,
-): void {
-  renderEntryEditor(panel, catalog, null, [{ name: 'password', value: '' }], onCreated);
-}
-
 export function renderSiteEntryEditor(
   panel: HTMLElement,
-  catalog: CatalogView,
+  onClose: () => void,
   onCreated: (entryId: string) => Promise<boolean>,
 ): void {
-  renderCreateEditor(panel, catalog, onCreated);
-}
-
-function renderEntryEditor(
-  panel: HTMLElement,
-  catalog: CatalogView,
-  existing: CatalogEntryView | null,
-  initial: Array<{ name: string; value: string }>,
-  onCreated?: (entryId: string) => Promise<boolean>,
-): void {
-  const back = createButton('Cancel', 'secondary');
-  const rows = element('div', 'fields');
-  const heading = paragraph(existing === null ? 'New entry' : `Edit ${existing.path}`, 'heading-sm');
-  const path = element('input');
-  path.autocomplete = 'off';
-  path.spellcheck = false;
-  path.placeholder = 'path/name';
-  path.setAttribute('aria-label', 'Entry path');
-  path.value = existing?.path ?? '';
-  path.readOnly = existing !== null;
-  const fieldInputs: Array<{ name: HTMLInputElement; value: HTMLInputElement; row: HTMLElement }> = [];
-  for (const field of initial) addEditorField(rows, fieldInputs, field);
-  const add = createButton('Add field', 'secondary');
-  add.addEventListener('click', () => addEditorField(rows, fieldInputs));
-  const passphrase = element('input');
-  passphrase.type = 'password';
-  passphrase.autocomplete = 'off';
-  passphrase.spellcheck = false;
-  passphrase.placeholder = 'Only needed when the secret key is locked';
-  passphrase.setAttribute('aria-label', 'Secret key passphrase');
-  const status = statusLine();
-  const save = createButton(existing === null ? 'Save and send to master' : 'Save changes', 'primary');
-  back.addEventListener('click', () => cancelEditor(panel, catalog, fieldInputs));
-  save.addEventListener('click', () => saveEditor(existing, path, fieldInputs, passphrase, save, status, onCreated));
-  panel.replaceChildren(back, heading, path, rows, add, passphrase, save, status);
-}
-
-type EditorField = { name: HTMLInputElement; value: HTMLInputElement; row: HTMLElement };
-
-function addEditorField(rows: HTMLElement, inputs: EditorField[], field = { name: '', value: '' }): void {
-  const row = element('div', 'field-row');
-  const name = editorInput('Field name', field.name);
-  const value = editorInput('Field value', field.value);
-  value.type = 'password';
-  const remove = createButton('Remove field', 'secondary');
-  remove.addEventListener('click', () => removeEditorField(row, value, inputs));
-  row.append(name, value, remove);
-  rows.append(row);
-  inputs.push({ name, value, row });
-}
-
-function editorInput(label: string, value: string): HTMLInputElement {
-  const input = element('input');
-  input.value = value;
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  input.setAttribute('aria-label', label);
-  return input;
-}
-
-function removeEditorField(row: HTMLElement, value: HTMLInputElement, inputs: EditorField[]): void {
-  value.value = '';
-  const index = inputs.findIndex((item) => item.row === row);
-  inputs.splice(index, 1);
-  row.remove();
-}
-
-function cancelEditor(panel: HTMLElement, catalog: CatalogView, fields: EditorField[]): void {
-  if (fields.some((field) => field.value.value !== '') && !window.confirm('Discard these changes?')) return;
-  for (const field of fields) field.value.value = '';
-  renderEntriesTab(panel, catalog);
-}
-
-function saveEditor(
-  existing: CatalogEntryView | null,
-  path: HTMLInputElement,
-  inputs: EditorField[],
-  passphrase: HTMLInputElement,
-  save: HTMLButtonElement,
-  status: HTMLParagraphElement,
-  onCreated?: (entryId: string) => Promise<boolean>,
-): void {
-  save.disabled = true;
-  const fields = inputs.map((field) => ({ name: field.name.value, value: field.value.value }));
-  const message = editorProposal(existing, path.value, fields, passphrase.value);
-  void send(message)
-    .then((result) => finishEditorSave(result, existing, inputs, passphrase, save, status, onCreated))
-    .catch(() =>
-      showEditorSaveFailure(save, status, 'Could not send this change. Check your connection and try again.'),
-    );
-}
-
-function editorProposal(
-  existing: CatalogEntryView | null,
-  path: string,
-  fields: Array<{ name: string; value: string }>,
-  passphrase: string,
-): Record<string, unknown> {
-  return {
-    type: existing === null ? 'passmesh:propose-create' : 'passmesh:propose-update',
-    ...(existing === null ? { path } : { entryId: existing.id }),
-    fields,
-    ...(passphrase ? { passphrase } : {}),
-  };
-}
-
-async function finishEditorSave(
-  result: unknown,
-  existing: CatalogEntryView | null,
-  inputs: EditorField[],
-  passphrase: HTMLInputElement,
-  save: HTMLButtonElement,
-  status: HTMLParagraphElement,
-  onCreated?: (entryId: string) => Promise<boolean>,
-): Promise<void> {
-  if (!isSuccessfulProposal(result)) {
-    showEditorSaveFailure(
-      save,
-      status,
-      proposalFailureText(result, 'Could not send this change. Check write access and try again.'),
-    );
-    return;
-  }
-  const entryId = proposalEntryId(result);
-  clearEditorSecrets(inputs, passphrase);
-  status.textContent = onCreated && entryId !== null ? 'Saving the site link…' : 'Waiting for master.';
-  save.hidden = true;
-  await updateSiteLinkStatus(existing, entryId, onCreated, status);
-}
-
-function proposalFailureText(result: unknown, fallback: string): string {
-  return isRecord(result) && result.reason === 'too-many-pending'
-    ? 'Too many changes are waiting for the master. Apply them on the master, sync, and try again.'
-    : fallback;
-}
-
-function isSuccessfulProposal(result: unknown): result is Record<string, unknown> {
-  return isRecord(result) && result.ok === true;
-}
-
-function proposalEntryId(result: Record<string, unknown>): string | null {
-  return typeof result.entryId === 'string' ? result.entryId : null;
-}
-
-async function updateSiteLinkStatus(
-  existing: CatalogEntryView | null,
-  entryId: string | null,
-  onCreated: ((entryId: string) => Promise<boolean>) | undefined,
-  status: HTMLParagraphElement,
-): Promise<void> {
-  if (existing !== null || entryId === null || onCreated === undefined) return;
-  const linked = await onCreated(entryId).catch(() => false);
-  status.textContent = linked
-    ? 'Waiting for master. This entry will be linked to this site after publication.'
-    : 'Waiting for master. The site link could not be saved; link the entry after publication.';
-}
-
-function clearEditorSecrets(inputs: EditorField[], passphrase: HTMLInputElement): void {
-  for (const field of inputs) field.value.value = '';
-  passphrase.value = '';
-}
-
-function showEditorSaveFailure(save: HTMLButtonElement, status: HTMLParagraphElement, message: string): void {
-  status.textContent = message;
-  save.disabled = false;
+  renderEntryEditor(panel, { existing: null, text: '', onClose, onCreated });
 }
 
 function entryItem(panel: HTMLElement, catalog: CatalogView, entry: CatalogEntryView): HTMLLIElement {
@@ -388,7 +220,7 @@ function addWriteActions(
     items.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
   };
-  const edit = makeEditButton(panel, catalog, entry, details, status);
+  const edit = makeEditButton(panel, catalog, entry, unlockHost, status);
   setIcon(edit, 'edit', 'Edit entry');
   edit.addEventListener('click', close);
   const changeIcon = createButton('Change icon', 'secondary');
@@ -425,56 +257,41 @@ function makeEditButton(
   panel: HTMLElement,
   catalog: CatalogView,
   entry: CatalogEntryView,
-  details: HTMLElement[],
+  unlockHost: HTMLElement,
   status: HTMLParagraphElement,
 ): HTMLButtonElement {
   const edit = createButton('Edit entry', 'secondary');
   edit.addEventListener('click', () => {
     edit.disabled = true;
-    void loadEditableEntry(entry.id).then((loaded) => {
+    void openEditor(panel, catalog, entry, unlockHost, status).finally(() => {
       edit.disabled = false;
-      if (loaded) renderEntryEditor(panel, catalog, entry, loaded);
-      else showEditUnlock(panel, catalog, entry, details, status);
     });
   });
   return edit;
 }
 
-function showEditUnlock(
+async function openEditor(
   panel: HTMLElement,
   catalog: CatalogView,
   entry: CatalogEntryView,
-  details: HTMLElement[],
+  unlockHost: HTMLElement,
   status: HTMLParagraphElement,
-): void {
-  const passphrase = element('input');
-  passphrase.type = 'password';
-  passphrase.autocomplete = 'off';
-  passphrase.spellcheck = false;
-  passphrase.setAttribute('aria-label', 'Secret key passphrase');
-  const unlock = createButton('Unlock and edit', 'secondary');
-  unlock.addEventListener('click', () => unlockEdit(panel, catalog, entry, passphrase, unlock, status));
-  details.splice(2, 0, passphrase, unlock);
-  panel.replaceChildren(...details);
-}
-
-function unlockEdit(
-  panel: HTMLElement,
-  catalog: CatalogView,
-  entry: CatalogEntryView,
-  passphrase: HTMLInputElement,
-  button: HTMLButtonElement,
-  status: HTMLParagraphElement,
-): void {
-  button.disabled = true;
-  void loadEditableEntry(entry.id, passphrase.value).then((fields) => {
-    passphrase.value = '';
-    if (fields) renderEntryEditor(panel, catalog, entry, fields);
-    else {
-      status.textContent = 'Could not unlock this entry. Check the passphrase and try again.';
-      button.disabled = false;
-    }
-  });
+): Promise<void> {
+  status.textContent = '';
+  const grant = await authorizeSecret(unlockHost, 'edit this entry');
+  if (grant === null) return;
+  const fields = await loadEditableEntry(entry.id, grant.passphrase);
+  if (grant.passphrase !== null) announceSessionChange();
+  if (fields === null) {
+    status.textContent = 'Could not load this entry. Check the passphrase and try again.';
+    return;
+  }
+  const text = storedText(fields);
+  if (text === null) {
+    status.textContent = 'This entry has a value with a line break, so it cannot be edited as text.';
+    return;
+  }
+  renderEntryEditor(panel, { existing: entry, text, onClose: () => renderEntryDetail(panel, catalog, entry) });
 }
 
 function makeDeleteButton(
@@ -512,26 +329,20 @@ async function deleteEntry(
     status.textContent = 'Delete is waiting for the master.';
     remove.hidden = true;
   } else {
-    showEditorSaveFailure(
-      remove,
-      status,
-      proposalFailureText(result, 'Could not send this delete. Check write access and try again.'),
-    );
+    status.textContent =
+      isRecord(result) && result.reason === 'too-many-pending'
+        ? 'Too many changes are waiting for the master. Apply them on the master, sync, and try again.'
+        : 'Could not send this delete. Check write access and try again.';
+    remove.disabled = false;
   }
 }
 
-async function loadEditableEntry(
-  entryId: string,
-  passphrase: string | null = null,
-): Promise<Array<{ name: string; value: string }> | null> {
+async function loadEditableEntry(entryId: string, passphrase: string | null = null): Promise<TextField[] | null> {
   const first = await send({ type: 'passmesh:read-entry-for-edit', entryId, passphrase }).catch(() => null);
   if (isRecord(first) && first.ok === true && Array.isArray(first.fields))
     return first.fields
       .filter(isRecord)
-      .filter((field) => typeof field.name === 'string' && typeof field.value === 'string') as Array<{
-      name: string;
-      value: string;
-    }>;
+      .filter((field): field is TextField => typeof field.name === 'string' && typeof field.value === 'string');
   return null;
 }
 

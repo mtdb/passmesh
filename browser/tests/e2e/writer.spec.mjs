@@ -22,6 +22,21 @@ import {
 
 test.use({ variant: 'reader-test' });
 
+/** Creates an entry in the text editor, after checking that a malformed line blocks it. */
+async function createEntryAsText(home, path) {
+  await home.getByLabel('Path').fill(path);
+  const contents = home.getByLabel('Contents');
+  await contents.fill('synthetic-browser-password\nusername');
+  await expect(home.locator('.editor-check')).toHaveText('Line 2 is not in the form "name: value".');
+  await home.getByRole('button', { name: 'Save and send to master' }).click();
+  await expect(home.getByLabel('Secret key passphrase')).toBeHidden();
+  await contents.fill('synthetic-browser-password\nusername: synthetic@example.test\n');
+  await expect(home.locator('.editor-check')).toHaveText('2 fields: password, username');
+  await home.getByRole('button', { name: 'Save and send to master' }).click();
+  await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
+  await home.getByRole('button', { name: 'Unlock', exact: true }).click();
+}
+
 test('writer creates and links a site entry, Go master applies it, sync enables fill', async ({
   context,
   worker,
@@ -79,10 +94,7 @@ test('writer creates and links a site entry, Go master applies it, sync enables 
     expect(catalogView).toMatchObject({ ok: true, access: 'write' });
     await home.getByRole('button', { name: '+ Create entry' }).click();
     const path = `test/browser-${randomUUID().slice(0, 8)}`;
-    await home.getByLabel('Entry path').fill(path);
-    await home.getByLabel('Field value').fill('synthetic-browser-password');
-    await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
-    await home.getByRole('button', { name: 'Save and send to master' }).click();
+    await createEntryAsText(home, path);
     await expect(home.getByText('Waiting for master. This entry will be linked to this site after publication.'))
       .toBeVisible({ timeout: 30_000 })
       .catch(() => {
@@ -108,7 +120,8 @@ test('writer creates and links a site entry, Go master applies it, sync enables 
     const fillResult = choose(fillPopup, path);
     await fillPopup.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
     await fillPopup.getByRole('button', { name: 'Unlock' }).click();
-    expect(await fillResult).toBe('Filled: password.');
+    expect(await fillResult).toBe('Filled: username, password.');
+    await expect(site.locator('#username')).toHaveValue('synthetic@example.test');
     await expect(site.locator('#password')).toHaveValue('synthetic-browser-password');
     await fillPopup.close();
   } finally {
@@ -196,8 +209,11 @@ test('a concurrent master edit produces the not-applied notice from the conflict
     await home.getByRole('button', { name: 'Entry actions' }).click();
     await home.getByRole('button', { name: 'Edit entry' }).click();
     await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
-    await home.getByRole('button', { name: 'Unlock and edit' }).click();
-    await home.getByLabel('Field value').first().fill('synthetic-browser-update');
+    await home.getByRole('button', { name: 'Unlock', exact: true }).click();
+    const contents = home.getByLabel('Contents');
+    await expect(contents).toHaveValue(/^.+\n(.+: .*\n)*$/);
+    const text = await contents.inputValue();
+    await contents.fill(`synthetic-browser-update\n${text.slice(text.indexOf('\n') + 1)}`);
     await home.getByRole('button', { name: 'Save changes' }).click();
     await expect(home.getByText('Waiting for master.')).toBeVisible({ timeout: 30_000 });
     expect(writerApi.applied).toBe(true);

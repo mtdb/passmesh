@@ -1,9 +1,44 @@
 package format
 
-import "testing"
+import (
+	"encoding/json/v2"
+	"errors"
+	"os"
+	"slices"
+	"testing"
+)
+
+// textVectors is testdata/text/vectors.json, which every client that edits
+// entries as text must pass.
+type textVectors struct {
+	RoundTrip []string `json:"round_trip"`
+	Parsed    []struct {
+		Text   string  `json:"text"`
+		Fields []Field `json:"fields"`
+	} `json:"parsed"`
+	Rejected []string  `json:"rejected"`
+	NotText  [][]Field `json:"not_text"`
+}
+
+func readTextVectors(t *testing.T) textVectors {
+	t.Helper()
+	data, err := os.ReadFile("../../testdata/text/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v textVectors
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.RoundTrip) == 0 || len(v.Parsed) == 0 || len(v.Rejected) == 0 || len(v.NotText) == 0 {
+		t.Fatal("the vectors are empty")
+	}
+	return v
+}
 
 func TestStoredText(t *testing.T) {
-	for _, text := range []string{"pw\n", "pw\na: b\n", "\na: b\n", "\na: \n", "pw\na: x: y\nb: \n"} {
+	v := readTextVectors(t)
+	for _, text := range v.RoundTrip {
 		fields, err := ParseStoredText(text)
 		if err != nil {
 			t.Errorf("ParseStoredText(%q): %v", text, err)
@@ -14,16 +49,22 @@ func TestStoredText(t *testing.T) {
 			t.Errorf("round trip of %q gave %q, %v", text, again, err)
 		}
 	}
-	for _, text := range []string{"", "\n\n", "pw\nno colon", "pw\n: value", "pw\na: 1\na: 2", "pw\npassword: x"} {
+	for _, c := range v.Parsed {
+		fields, err := ParseStoredText(c.Text)
+		if err != nil || !slices.Equal(fields, c.Fields) {
+			t.Errorf("ParseStoredText(%q) = %v, %v; want %v", c.Text, fields, err, c.Fields)
+		}
+	}
+	// The rejected values include a line without ": ", such as "x:y", which
+	// must not silently lose its form.
+	for _, text := range v.Rejected {
 		if _, err := ParseStoredText(text); err == nil {
 			t.Errorf("ParseStoredText(%q) succeeded", text)
 		}
 	}
-	// "x:y" must not silently lose its form.
-	if _, err := ParseStoredText("pw\notpauth://totp/x"); err == nil {
-		t.Error("a line without \": \" was accepted")
-	}
-	if _, err := StoredText([]Field{{Name: "note", Value: "two\nlines"}}); err != ErrNotText {
-		t.Errorf("a value with a line break: %v", err)
+	for _, fields := range v.NotText {
+		if _, err := StoredText(fields); !errors.Is(err, ErrNotText) {
+			t.Errorf("StoredText(%v): %v", fields, err)
+		}
 	}
 }

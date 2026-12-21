@@ -16,6 +16,13 @@ the kind of file.
 the code each must give at a Unix time, and values that must be rejected. The
 codes include those of RFC 6238, Appendix B.
 
+## Entry text
+
+`text/vectors.json` holds entries as text, in the format of the CLI's `edit`
+command (`docs/linux-cli.md`): texts that read back unchanged, texts with the
+fields they give, texts that must be rejected, and fields that cannot be shown
+as text.
+
 ## Sample vault
 
 A complete encrypted vault needs private keys, which must never be committed,

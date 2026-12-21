@@ -1,0 +1,40 @@
+{
+  "round_trip": [
+    "pw\n",
+    "pw\na: b\n",
+    "\na: b\n",
+    "\na: \n",
+    "pw\na: x: y\nb: \n"
+  ],
+  "parsed": [
+    {
+      "text": "pw\r\n\nusername: alice\r\n  otp :  otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ\nnote:",
+      "fields": [
+        {"name": "password", "value": "pw"},
+        {"name": "username", "value": "alice"},
+        {"name": "otp", "value": " otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ"},
+        {"name": "note", "value": ""}
+      ]
+    },
+    {
+      "text": "\npassword: from a later line\n",
+      "fields": [{"name": "password", "value": "from a later line"}]
+    },
+    {
+      "text": " \n",
+      "fields": [{"name": "password", "value": " "}]
+    }
+  ],
+  "rejected": [
+    "",
+    "\n\n",
+    "pw\nno colon",
+    "pw\n: value",
+    "pw\na: 1\na: 2",
+    "pw\npassword: x",
+    "pw\notpauth://totp/x"
+  ],
+  "not_text": [
+    [{"name": "note", "value": "two\nlines"}]
+  ]
+}

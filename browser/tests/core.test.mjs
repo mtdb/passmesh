@@ -167,6 +167,20 @@ test('TOTP follows every shared vector and rejects invalid inputs', async () => 
   assert.notEqual(await otpCode(sixtySeconds, new Date(60_000)), await otpCode(sixtySeconds, new Date(0)));
 });
 
+test('entry text follows every shared vector', async () => {
+  const { parseStoredText, storedText } = await load('../src/shared/stored-text.ts');
+  const vectors = JSON.parse(await readFile(new URL('../../testdata/text/vectors.json', import.meta.url), 'utf8'));
+  for (const text of vectors.round_trip) assert.equal(storedText(parseStoredText(text)), text, text);
+  for (const { text, fields } of vectors.parsed) assert.deepEqual(parseStoredText(text), fields, text);
+  for (const text of vectors.rejected) assert.throws(() => parseStoredText(text), text);
+  for (const fields of vectors.not_text) assert.equal(storedText(fields), null);
+  // Errors name a line, never its content.
+  assert.throws(
+    () => parseStoredText('pw\nsynthetic-secret'),
+    (error) => !error.message.includes('synthetic-secret'),
+  );
+});
+
 test('repository identifiers are normalized and reject untrusted hosts/paths', async () => {
   const { parseRepository } = await load('../src/core/github.ts');
   assert.deepEqual(parseRepository('https://github.com/acme/vault.git'), { owner: 'acme', name: 'vault' });

@@ -83,12 +83,15 @@ outstanding; see [writers-handoff.md](writers-handoff.md).
   **Edit** and **Delete** for writers.
 - *This site* gets **Create entry for this site**, which opens the editor and
   links the new entry to the site after saving (see §3).
-- **Editor:** path (create only), field list with name and masked value, add or
-  remove, `password` first. Inputs use `autocomplete="off"` and
-  `spellcheck="false"`. Edit requires unlock to load current values. *Save*
-  validates, unlocks if needed (inline passphrase, as today), and pushes. On
-  failure the form keeps its values in memory and nothing is stored. Values are
-  never put in `chrome.storage` or logs.
+- **Editor:** path (create only) and the entry as text in the CLI's `edit`
+  format: the password on the first line, then `name: value` lines
+  (`browser/src/shared/stored-text.ts`, mirroring `internal/format/stored.go`
+  and passing `testdata/text/vectors.json`). Inputs use `autocomplete="off"`
+  and `spellcheck="false"`. Edit requires unlock to load current values, and
+  an entry with a multi-line value does not open. *Save* validates, unlocks if
+  needed (inline passphrase, as today), and pushes. On failure the form keeps
+  its text in memory and nothing is stored. Values are never put in
+  `chrome.storage` or logs.
 - **Delete** needs a confirmation that names the entry.
 - Pending markers say *Waiting for master* on rows and in entry details. After
   sync, unapplied items show a one-time notice: "A change was not applied. Edit

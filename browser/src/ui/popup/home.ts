@@ -65,11 +65,14 @@ async function showTab(home: Home, tab: Tab): Promise<void> {
   for (const name of ['site', 'entries'] as const) home.tabs[name].setAttribute('aria-selected', String(name === tab));
   if (tab === 'site')
     await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage, '', () => {
-      if (home.catalog)
-        renderSiteEntryEditor(home.panel, home.catalog, async (entryId) => {
+      renderSiteEntryEditor(
+        home.panel,
+        () => void showTab(home, 'site'),
+        async (entryId) => {
           if (!home.origin) return false;
           return sendOk({ type: 'passmesh:link-pending-create', origin: home.origin, entryId });
-        });
+        },
+      );
     });
   else renderEntriesTab(home.panel, home.catalog);
 }
