@@ -1,0 +1,111 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"passmesh/internal/format"
+	"passmesh/mobile"
+)
+
+func TestAndroidWriter(t *testing.T) {
+	device, master, ck, phone := enrollAndroidWriter(t)
+	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
+	defer key.Wipe()
+	proposalID := proposeAndroidEntry(t, device, key, ck)
+	master.ok("inbox", "apply", "--force")
+	if err := device.Sync(ck); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.Open(ck); err != nil {
+		t.Fatal(err)
+	}
+	assertAndroidWriterEntry(t, device, key)
+	assertAndroidWriterOutcome(t, device, ck, proposalID)
+}
+
+func enrollAndroidWriter(t *testing.T) (*mobile.Device, *machine, []byte, string) {
+	t.Helper()
+	server := newSSHServer(t)
+	master, url, fingerprint := newSSHVault(t, server)
+	phone := t.TempDir()
+	enrollment, err := mobile.EnrollWithAccess(phone, "Writer Pixel", "work", "write", []byte("p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := must[*format.Request](t)(format.ParseRequest(
+		must[[]byte](t)(format.FromText(format.RequestPrefix, enrollment.Request))))
+	server.allow(request.SSHKey, "git-upload-pack*|git-receive-pack*")
+	master.ok("device", "add", enrollment.Request, "--access", "write", "--force")
+	joinText := lastLine(master.stderr)
+	code := must[*mobile.JoinCode](t)(mobile.ReadJoinCode(joinText))
+	equal(t, "URL", code.URL, url)
+	equal(t, "master", code.Master, fingerprint)
+	device := must[*mobile.Device](t)(mobile.Load(phone))
+	if err := device.Join(code, enrollment.CK); err != nil {
+		t.Fatal(err)
+	}
+	return device, master, enrollment.CK, phone
+}
+
+func proposeAndroidEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey, ck []byte) string {
+	t.Helper()
+	fields, err := json.Marshal([]format.Field{{Name: "password", Value: "synthetic from Android"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposalID, err := device.Propose("create", "", "work/from-android", fields, key, ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proposalID
+}
+
+func assertAndroidWriterEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey) {
+	t.Helper()
+	found := false
+	for i := 0; i < must[int](t)(device.EntryCount()); i++ {
+		listing := must[*mobile.Listing](t)(device.Entry(i))
+		if listing.Path == "work/from-android" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("master-applied Android proposal missing from catalog")
+	}
+	secret := must[*mobile.Secret](t)(device.OpenEntry("work/from-android", key))
+	if secret.FieldCount() != 1 || string(secret.FieldValue(0)) != "synthetic from Android" {
+		t.Fatalf("Android proposal content = %#v", secret)
+	}
+	secret.Forget()
+}
+
+func assertAndroidWriterOutcome(t *testing.T, device *mobile.Device, ck []byte, proposalID string) {
+	t.Helper()
+	pending := must[[]byte](t)(device.Pending(ck))
+	if !strings.Contains(string(pending), `"status":"applied"`) {
+		t.Fatalf("pending applied outcome = %s", pending)
+	}
+	if err := device.ResolvePending([]byte(`["` + proposalID + `"]`)); err != nil {
+		t.Fatal(err)
+	}
+	pending = must[[]byte](t)(device.Pending(ck))
+	if string(pending) != "[]" {
+		t.Fatalf("pending after consuming outcome = %s", pending)
+	}
+}
+
+// TestAndroidEnrollment is test A7 of docs/android.md, with the rejections
+// in mobile's TestEnrollmentErrors. It enrolls the app's Go core through the CLI: the request
+// as text, the deploy key, the join code, and the first catalog over SSH.
+func TestDeployKeyAccessInstructions(t *testing.T) {
+	read := strings.Join(deployKeyAccessInstructions("read"), " ")
+	write := strings.Join(deployKeyAccessInstructions("write"), " ")
+	if !strings.Contains(read, "read-only access") || strings.Contains(read, "deploy key with write access") {
+		t.Fatalf("read instructions: %q", read)
+	}
+	if !strings.Contains(write, "write access") || !strings.Contains(write, "Protect main") {
+		t.Fatalf("write instructions: %q", write)
+	}
+}
