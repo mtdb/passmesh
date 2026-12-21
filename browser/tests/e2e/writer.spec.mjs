@@ -188,6 +188,11 @@ test('a concurrent master edit produces the not-applied notice from the conflict
     await home.reload();
     await home.getByRole('tab', { name: 'All entries' }).click();
     await home.getByRole('button', { name: vault.entryPath, exact: true }).click();
+    await expect(home.locator('.detail-title').getByRole('button', { name: 'Entry actions' })).toBeVisible();
+    await expect(home.getByText('Change entry icon')).toBeHidden();
+    await home.getByRole('button', { name: 'Entry actions' }).click();
+    await home.getByRole('button', { name: 'Change icon' }).click();
+    await expect(home.getByText('Change entry icon')).toBeVisible();
     await home.getByRole('button', { name: 'Entry actions' }).click();
     await home.getByRole('button', { name: 'Edit entry' }).click();
     await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);

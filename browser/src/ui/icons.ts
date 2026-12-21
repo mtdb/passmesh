@@ -15,6 +15,10 @@ const paths = {
   hide: '<path d="m3 3 18 18M10 5q7-1 12 7l-3 4M6 6q-2 2-4 6 6 10 15 6M9 9a4 4 0 0 0 6 6"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2"/>',
   note: '<path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/>',
+  edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13 7l4 4"/>',
+  image:
+    '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m4 18 5-5 3 3 3-4 5 6"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
 } as const;
 
 export type IconName = keyof typeof paths;

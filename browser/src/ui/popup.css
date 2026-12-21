@@ -630,33 +630,59 @@ body.popup .site-actions > .inline-form {
   margin: 16px 0 20px;
 }
 .detail-menu {
-  position: absolute;
-  right: 0;
-  top: 0;
+  position: relative;
+  margin-left: auto;
+  flex: none;
   z-index: 2;
 }
-.detail-menu-toggle {
-  width: 36px;
-  height: 36px;
+button.detail-menu-toggle {
+  width: 34px;
+  height: 34px;
   padding: 0;
-  font-size: 24px;
+  font-size: 20px;
   line-height: 1;
 }
 .detail-menu-items {
   position: absolute;
-  top: 40px;
+  top: calc(100% + 8px);
   right: 0;
   display: grid;
-  min-width: 150px;
-  padding: 6px;
-  gap: 4px;
-  border: 1px solid var(--border);
+  width: 166px;
+  padding: 4px;
+  border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
 }
 .detail-menu-items[hidden] {
   display: none;
+}
+button.detail-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+}
+button.detail-menu-item:hover {
+  background: rgb(255 255 255 / 7%);
+}
+button.detail-menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+button.detail-menu-delete {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 5px 5px;
+  color: #ff7b82;
 }
 body.popup .detail-title .heading-sm {
   margin: 0 0 2px;

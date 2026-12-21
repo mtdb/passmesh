@@ -331,7 +331,10 @@ function renderEntryDetail(panel: HTMLElement, catalog: CatalogView, entry: Cata
   mountDetailAction(panel, fields, action, unlockHost);
   const iconControl = iconSettings(entry, catalog, updateIcon);
   const details = [back, title, fields, action, unlockHost, status, iconControl];
-  if (catalog.access === 'write') addWriteActions(details, panel, catalog, entry, unlockHost, status, iconControl);
+  if (catalog.access === 'write') {
+    iconControl.hidden = true;
+    addWriteActions(details, panel, catalog, entry, unlockHost, status, iconControl);
+  }
   panel.replaceChildren(...details);
 }
 
@@ -386,16 +389,22 @@ function addWriteActions(
     toggle.setAttribute('aria-expanded', 'false');
   };
   const edit = makeEditButton(panel, catalog, entry, details, status);
+  setIcon(edit, 'edit', 'Edit entry');
   edit.addEventListener('click', close);
   const changeIcon = createButton('Change icon', 'secondary');
+  setIcon(changeIcon, 'image', 'Change icon');
   changeIcon.addEventListener('click', () => {
     close();
+    iconControl.hidden = false;
     iconControl.scrollIntoView({ block: 'nearest' });
     const summary = iconControl.querySelector('summary');
     if (iconControl instanceof HTMLDetailsElement) iconControl.open = true;
     summary?.focus();
   });
   const remove = makeDeleteButton(entry, unlockHost, status);
+  setIcon(remove, 'trash', 'Delete entry');
+  remove.classList.add('detail-menu-delete');
+  for (const item of [edit, changeIcon, remove]) item.classList.add('detail-menu-item');
   remove.addEventListener('click', close);
   items.append(edit, changeIcon, remove);
   toggle.addEventListener('click', () => {
@@ -409,7 +418,7 @@ function addWriteActions(
     }
   });
   menu.append(toggle, items);
-  details.splice(2, 0, menu);
+  details[1]?.append(menu);
 }
 
 function makeEditButton(
