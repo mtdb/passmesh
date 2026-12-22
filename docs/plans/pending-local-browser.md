@@ -1,6 +1,6 @@
 # Plan: local access to pending changes — browser extension
 
-**Status:** decisions approved, 22 December 2026; not implemented. Read the
+**Status:** implemented on `feat/pending-local`, 22 December 2026. Read the
 [shared design](pending-local-shared.md) first; it defines the trust boundary,
 record, states, submission order and approved decisions D1–D6.
 

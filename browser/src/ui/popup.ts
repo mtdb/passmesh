@@ -4,7 +4,7 @@
 import { enrollmentState, pendingFill } from './api.js';
 import { createButton, element, paragraph } from './dom.js';
 import { setIcon } from './icons.js';
-import { clearRevealedValues } from './popup/entries.js';
+import { clearRevealedValues } from './popup/field-rows.js';
 import { renderFill } from './popup/fill.js';
 import { renderHome } from './popup/home.js';
 import { mountLockChip } from './popup/lock-chip.js';

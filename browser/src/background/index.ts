@@ -8,10 +8,11 @@ import { initializeEnrollmentStorage } from './enrollment-store.js';
 import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
 import { setupFixture } from './fixture.js';
 import { requestEpoch } from './lifecycle.js';
-import { OriginMappingStore } from './origin-mappings.js';
+import { originMappings } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
+import { currentPending, pendingViews } from './proposal-state.js';
 import { SECRET_EXPIRY_ALARM } from './secret-key-store.js';
-import { expireSecretSession, readEntry, syncedCatalog } from './sync.js';
+import { expireSecretSession, readEntry, readLocalChange, syncedCatalog } from './sync.js';
 import { TrustedPages, trustedPageHandler } from './trusted-pages.js';
 
 declare const __PASSMESH_TEST__: boolean;
@@ -19,9 +20,11 @@ declare const __PASSMESH_FIXTURE__: boolean;
 declare const __PASSMESH_STATS_GLOBAL__: string;
 
 void initializeEnrollmentStorage();
-const mappings = new OriginMappingStore();
-const readerProvider = new PassmeshCredentialProvider({ syncedCatalog, readEntry }, mappings);
-const pages = new TrustedPages(readerProvider, mappings);
+const readerProvider = new PassmeshCredentialProvider(
+  { syncedCatalog, readEntry, currentPending, pendingViews, readLocalChange },
+  originMappings,
+);
+const pages = new TrustedPages(readerProvider, originMappings);
 const fixtureProvider = __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : null;
 const fixtureReady =
   typeof __PASSMESH_FIXTURE__ === 'boolean' && __PASSMESH_FIXTURE__

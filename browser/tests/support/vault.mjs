@@ -102,9 +102,19 @@ export function vaultApi(vault, options = {}) {
   };
 }
 
-/** GitHub Data API fixture that runs the Go master inbox apply after a browser push. */
+/**
+ * GitHub Data API fixture that runs the Go master inbox apply after a browser push, or when the test
+ * calls `applyNow` with `deferApply`. `onPublish` may answer the final request of a push itself.
+ */
 export function writerVaultApi(vault, writerPublicKey, options = {}) {
-  const state = { proposalBytes: null, proposalId: null, updated: false, applyFailure: null, requests: [] };
+  const state = {
+    proposalBytes: null,
+    proposalId: null,
+    updated: false,
+    held: false,
+    applyFailure: null,
+    requests: [],
+  };
   const paths = writerFixturePaths(vault);
   const responder = async (request, response) => {
     const url = new URL(request.url ?? '/', 'https://api.localhost');
@@ -116,6 +126,13 @@ export function writerVaultApi(vault, writerPublicKey, options = {}) {
       return {};
     });
     return dispatchWriterApi(request.method, path, body, response, vault, writerPublicKey, options, state, paths);
+  };
+  responder.applyNow = async () => {
+    const failure = await applyWriterProposal(writerPublicKey, options, state, paths);
+    state.updated = failure === null;
+    // The master deletes the branch once it has published.
+    if (failure === null) state.held = false;
+    return failure;
   };
   Object.defineProperty(responder, 'applyFailure', { get: () => state.applyFailure });
   Object.defineProperty(responder, 'applied', { get: () => state.updated });
@@ -133,7 +150,7 @@ function writerFixturePaths(vault) {
 
 async function dispatchWriterApi(method, path, body, response, vault, publicKey, options, state, paths) {
   const routes = [
-    () => handleInboxRead(method, path, vault, response),
+    () => handleInboxRead(method, path, vault, response, state),
     () => handleWriterBlob(method, path, body, response, state),
     () => handleWriterTree(method, path, body, response, state),
     () => handleWriterCommit(method, path, response),
@@ -147,9 +164,17 @@ async function dispatchWriterApi(method, path, body, response, vault, publicKey,
   return response.writeHead(404).end('not found');
 }
 
-function handleInboxRead(method, path, vault, response) {
-  const expected = `/repos/synthetic/vault/git/refs/heads/inbox/${vault.info.reader_id}`;
-  return method === 'GET' && path === expected ? response.writeHead(404).end('not found') : null;
+function handleInboxRead(method, path, vault, response, state) {
+  if (method !== 'GET') return null;
+  const base = '/repos/synthetic/vault/git';
+  if (path === `${base}/ref/heads/inbox/${vault.info.reader_id}`)
+    return state.held
+      ? jsonResponse(response, { object: { type: 'commit', sha: 'e'.repeat(40) } })
+      : response.writeHead(404).end('not found');
+  if (path === `${base}/commits/${'e'.repeat(40)}`) return jsonResponse(response, { tree: { sha: 'd'.repeat(40) } });
+  if (path === `${base}/trees/${'d'.repeat(40)}`)
+    return jsonResponse(response, { tree: [{ path: `proposals/${state.proposalId}.pgp` }], truncated: false });
+  return null;
 }
 
 function handleWriterBlob(method, path, body, response, state) {
@@ -172,9 +197,13 @@ function handleWriterCommit(method, path, response) {
 
 async function handleWriterPublish(method, path, body, response, publicKey, options, state, paths) {
   if (method !== 'POST' || !path.endsWith('/git/refs')) return null;
-  const failure = await applyWriterProposal(publicKey, options, state, paths);
-  if (failure !== null) return jsonResponse(response, failure.body, failure.status);
-  state.updated = true;
+  if (options.onPublish?.(response)) return response;
+  if (options.deferApply) state.held = true;
+  else {
+    const failure = await applyWriterProposal(publicKey, options, state, paths);
+    if (failure !== null) return jsonResponse(response, failure.body, failure.status);
+    state.updated = true;
+  }
   return jsonResponse(response, { ref: body.ref, object: { sha: body.sha, type: 'commit' } }, 201);
 }
 

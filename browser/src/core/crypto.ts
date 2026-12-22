@@ -1,6 +1,6 @@
 import * as openpgp from 'openpgp';
 import { isUuid } from '../shared/guards.js';
-import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES, type Proposal, parseProposal } from './format.js';
+import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES, MAX_ENTRY_BYTES, type Proposal, parseProposal } from './format.js';
 
 export type DecryptFailure = 'message-format' | 'decryption' | 'signature';
 
@@ -73,11 +73,21 @@ async function classified<Result>(reason: DecryptFailure, operation: () => Promi
   }
 }
 
-export async function decryptVerified(
+/** Opens a repository file. Only the pinned master may have signed it. */
+export function decryptVerified(
   ciphertext: Uint8Array,
   privateKey: openpgp.PrivateKey,
   master: openpgp.PublicKey,
   limit = MAX_CATALOG_BYTES,
+): Promise<Uint8Array> {
+  return decryptSigned(ciphertext, privateKey, master, limit);
+}
+
+async function decryptSigned(
+  ciphertext: Uint8Array,
+  privateKey: openpgp.PrivateKey,
+  signer: openpgp.PublicKey,
+  limit: number,
 ): Promise<Uint8Array> {
   if (ciphertext.byteLength > limit + CIPHER_OVERHEAD) throw new Error('encrypted file too large');
   const message = await classified('message-format', () => openpgp.readMessage({ binaryMessage: ciphertext }));
@@ -85,31 +95,52 @@ export async function decryptVerified(
     openpgp.decrypt({
       message,
       decryptionKeys: privateKey,
-      verificationKeys: master,
+      verificationKeys: signer,
       expectSigned: true,
       format: 'binary',
       config: { maxDecompressedMessageSize: limit },
     }),
   );
-  await requireMasterSignature(signatures, master);
+  await requireSignature(signatures, signer);
   return boundedCopy(data, limit);
 }
 
 /** Sign a proposal with this device's SK and encrypt it only to the pinned master. */
-export async function encryptProposal(
+export function encryptProposal(
   proposal: Proposal,
   writer: openpgp.PrivateKey,
   master: openpgp.PublicKey,
 ): Promise<Uint8Array> {
+  return sealProposal(proposal, writer, master);
+}
+
+/** The local copy of a proposal: signed by and encrypted to this device's SK, and never sent. */
+export function sealLocal(proposal: Proposal, secretKey: openpgp.PrivateKey): Promise<Uint8Array> {
+  return sealProposal(proposal, secretKey, secretKey.toPublic());
+}
+
+/**
+ * Opens a local copy, and nothing else: it accepts only one signature, by this device's own SK, so a
+ * file from the repository fails here just as a local copy fails in decryptVerified. The caller must
+ * still compare the proposal with the record it was stored under.
+ */
+export async function openLocal(ciphertext: Uint8Array, secretKey: openpgp.PrivateKey): Promise<Proposal> {
+  return parseProposal(await decryptSigned(ciphertext, secretKey, secretKey.toPublic(), MAX_ENTRY_BYTES));
+}
+
+async function sealProposal(
+  proposal: Proposal,
+  signer: openpgp.PrivateKey,
+  recipient: openpgp.PublicKey,
+): Promise<Uint8Array> {
   const plain = new TextEncoder().encode(JSON.stringify(proposal));
   parseProposal(plain);
-  if (plain.byteLength > MAX_CATALOG_BYTES) throw new Error('proposal too large');
   try {
     const message = await openpgp.createMessage({ binary: plain });
     const encrypted = await openpgp.encrypt({
       message,
-      encryptionKeys: master,
-      signingKeys: writer,
+      encryptionKeys: recipient,
+      signingKeys: signer,
       format: 'binary',
       config: {
         preferredSymmetricAlgorithm: openpgp.enums.symmetric.aes256,
@@ -117,25 +148,23 @@ export async function encryptProposal(
       },
     });
     const bytes = encrypted instanceof Uint8Array ? encrypted : new Uint8Array(encrypted);
-    if (bytes.byteLength > MAX_CATALOG_BYTES + CIPHER_OVERHEAD) throw new Error('proposal too large');
+    if (bytes.byteLength > MAX_ENTRY_BYTES + CIPHER_OVERHEAD) throw new Error('proposal too large');
     return bytes;
   } catch {
     throw new Error('proposal encryption failed');
   }
 }
 
-async function requireMasterSignature(
-  signatures: DecryptResult['signatures'],
-  master: openpgp.PublicKey,
-): Promise<void> {
+/** Requires exactly one valid signature, made by the primary key of `signer`. */
+async function requireSignature(signatures: DecryptResult['signatures'], signer: openpgp.PublicKey): Promise<void> {
   const [signature] = signatures;
   if (signatures.length !== 1 || !signature) throw new DecryptVerificationError('signature');
   await classified('signature', () => signature.verified);
-  // Go signs with the master primary key. Accept only that key ID, not one of
-  // its subkeys. The verification promise above was produced using this exact
-  // pinned key as the sole verification key; the ID is only an additional
-  // binding check after cryptographic verification, never the trust anchor.
-  if (signature.keyID.toHex().toLowerCase() !== master.getKeyID().toHex().toLowerCase())
+  // Go signs with the primary key. Accept only that key ID, not one of its
+  // subkeys. The verification promise above was produced using this exact
+  // key as the sole verification key; the ID is only an additional binding
+  // check after cryptographic verification, never the trust anchor.
+  if (signature.keyID.toHex().toLowerCase() !== signer.getKeyID().toHex().toLowerCase())
     throw new DecryptVerificationError('signature');
 }
 

@@ -2,6 +2,7 @@
 // scripts run next to a hostile page, so their payloads are untrusted.
 
 import { hasExactKeys, isRecord, isUuid } from './guards.js';
+import type { PendingOperation, PendingState } from './pending.js';
 
 export const LOGIN_FIELDS = ['username', 'password', 'totp'] as const;
 export type LoginField = (typeof LOGIN_FIELDS)[number];
@@ -39,7 +40,12 @@ export type FillFailure =
 // A fill result names fields, never values.
 export type FillResult = { ok: true; filled: Field[]; skipped: number } | { ok: false; reason: FillFailure };
 
-export type Candidate = { entryId: string; label: string };
+/** `pending` is the change that is on its way for the entry. Only the popup sees candidates. */
+export type Candidate = {
+  entryId: string;
+  label: string;
+  pending?: { op: PendingOperation; state: PendingState };
+};
 export type PendingView = {
   requestId: string;
   origin: string;

@@ -2,7 +2,7 @@
 // linked sites, token replacement and device removal.
 
 import { SESSION_TIMEOUTS_MS, type SessionTimeout } from '../../shared/messages.js';
-import { type EnrollmentView, loadCatalog, sendOk, sessionState, syncCatalog } from '../api.js';
+import { type EnrollmentView, loadCatalog, sendOk, sessionState, syncCatalog, visibleEntries } from '../api.js';
 import { createButton, element, labeledInput, labeledSelect, paragraph, statusLine } from '../dom.js';
 import { bindRemoval } from './remove.js';
 import { sitesSection } from './sites.js';
@@ -25,7 +25,7 @@ export async function renderSettings(page: Page, vaultMessage = ''): Promise<voi
     heading,
     vaultSection(page, catalog?.length ?? null, vaultMessage),
     await securitySection(),
-    sitesSection(catalog),
+    sitesSection(catalog === null ? null : visibleEntries(catalog)),
     tokenSection(),
     removeSection(page),
   );

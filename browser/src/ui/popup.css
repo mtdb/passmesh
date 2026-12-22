@@ -355,6 +355,30 @@ button.entry-choice:hover {
   max-height: 260px;
   overflow-y: auto;
 }
+.entry-state {
+  margin: 0;
+  padding: 0 12px 8px 44px;
+}
+button.change-notice {
+  display: block;
+  margin-bottom: 10px;
+  text-align: left;
+}
+.change-row {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.change-row p {
+  margin: 0 0 4px;
+}
+.change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
 .inline-form {
   display: flex;
   gap: 8px;
@@ -606,6 +630,9 @@ body.popup .catalog-bar {
 body.popup .tab-panel > .link {
   color: var(--muted);
   font-weight: 400;
+}
+body.popup .tab-panel > .change-link {
+  color: var(--accent);
 }
 .entry-toolbar {
   display: grid;

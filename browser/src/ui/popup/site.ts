@@ -1,7 +1,9 @@
 // "This site" tab: the entries linked to the active tab's exact HTTPS origin.
 // A link is required before the site can request a fill.
 
-import { type CatalogView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
+import { changeOf } from '../../shared/pending.js';
+import { type CatalogView, loadMappings, type OriginMappingView, sendOk, visibleEntries } from '../api.js';
+import { stateLabel } from '../change-text.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { type EntryIcons, loadEntryIcons, saveEntryIcon } from '../entry-icons.js';
 import { setIcon } from '../icons.js';
@@ -32,7 +34,7 @@ export async function renderSiteTab(
   const tile = siteIcon(hostname, faviconPage);
   site.append(tile, paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
   if (catalog === null) return showUnsyncedSite(panel, site);
-  const mappings = await loadMappings(catalog);
+  const mappings = await loadMappings(visibleEntries(catalog));
   if (mappings === null) return showMappingFailure(panel);
   await renderLinkedSite({
     panel,
@@ -126,10 +128,20 @@ function linkedList(context: SiteContext, linked: OriginMappingView[]): HTMLElem
       void changeLink(context, 'passmesh:remove-origin-mapping', row.entryId, unlink);
     });
     const artwork = preferredIcon(row.entryPath, context.images[row.entryId], context.faviconPage);
-    item.append(artwork, paragraph(row.entryPath, 'grow'), unlink);
+    const text = element('div', 'grow');
+    text.append(paragraph(row.entryPath));
+    const state = linkedState(context.catalog, row.entryId);
+    if (state !== null) text.append(paragraph(state, 'hint'));
+    item.append(artwork, text, unlink);
     list.append(item);
   }
   return list;
+}
+
+function linkedState(catalog: CatalogView, entryId: string): string | null {
+  const version = visibleEntries(catalog).find((entry) => entry.id === entryId);
+  const change = version === undefined ? null : changeOf(version, catalog.changes ?? []);
+  return change === null ? null : stateLabel(change);
 }
 
 function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
@@ -144,7 +156,7 @@ function linkForm(context: SiteContext, linked: OriginMappingView[]): HTMLElemen
   const select = element('select');
   select.setAttribute('aria-label', 'Entry to link');
   const linkedIds = new Set(linked.map((row) => row.entryId));
-  for (const entry of context.catalog) {
+  for (const entry of visibleEntries(context.catalog)) {
     if (linkedIds.has(entry.id)) continue;
     const option = element('option', undefined, entry.path);
     option.value = entry.id;
@@ -185,7 +197,8 @@ async function changeLink(
 
 /** Saves the site's cached favicon as a newly linked entry's icon unless it already has one. */
 async function saveSiteIcon(context: SiteContext, entryId: string): Promise<string> {
-  if (context.faviconPage === null) return '';
+  // Icons are kept for entries of the catalog only, so a pending new entry gets none yet.
+  if (context.faviconPage === null || !context.catalog.some((entry) => entry.id === entryId)) return '';
   try {
     // Re-read so a custom icon is never overwritten, even if the earlier load failed.
     if ((await loadEntryIcons())[entryId]) return '';

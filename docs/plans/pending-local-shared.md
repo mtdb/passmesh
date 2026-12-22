@@ -1,6 +1,6 @@
 # Plan: local access to pending changes — shared design
 
-**Status:** decisions approved, 22 December 2026; not implemented.
+**Status:** implemented on `feat/pending-local`, 22 December 2026.
 `docs/core.md` must be updated before any code is written. The
 [Android](pending-local-android.md) and [browser](pending-local-browser.md)
 plans build on this one.

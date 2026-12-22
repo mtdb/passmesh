@@ -4,7 +4,7 @@
 // queue; operation epochs discard results that a sync, lock or reset made stale.
 
 import * as openpgp from 'openpgp';
-import { encryptProposal, parsePublicKey, unlockPrivateKey } from '../core/crypto.js';
+import { encryptProposal, openLocal, parsePublicKey, sealLocal, unlockPrivateKey } from '../core/crypto.js';
 import type { Catalog, Proposal } from '../core/format.js';
 import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
@@ -13,6 +13,8 @@ import { DEFAULT_SESSION_TIMEOUT_MS, isSessionTimeout, type SessionTimeout } fro
 import { LOCAL_KEYS } from '../shared/storage-keys.js';
 import { type PinnedEnrollment, readPinnedEnrollment } from './enrollment-store.js';
 import { runSerialized } from './lifecycle.js';
+import { currentPending, forgetPending, type PendingChange, readPendingCopy } from './proposal-state.js';
+import { confirmDelivered, type HeldProposals, settlePending } from './reconcile.js';
 import { RollbackStore } from './rollback-store.js';
 import { clearStoredSecretKey, removeExpiredSecretKey, secretKeyStore } from './secret-key-store.js';
 import { SecretSession } from './session.js';
@@ -20,6 +22,8 @@ import { SecretSession } from './session.js';
 type Reader = {
   /** Changes when the repository, device, pin or token changes. */
   identity: string;
+  deviceId: string;
+  github: GitHubReader;
   core: ReaderCore;
   session: SecretSession<openpgp.PrivateKey>;
   /** The catalog this core last verified, from a sync or the encrypted cache. */
@@ -94,11 +98,10 @@ async function createSession(
   return session;
 }
 
-function createCore(enrollment: PinnedEnrollment): ReaderCore {
-  const repository = parseRepository(enrollment.repository);
+function createCore(enrollment: PinnedEnrollment, github: GitHubReader): ReaderCore {
   return new ReaderCore(
-    new GitHubReader(repository, enrollment.token),
-    new RollbackStore(repository, enrollment.deviceId, enrollment.masterFingerprint),
+    github,
+    new RollbackStore(parseRepository(enrollment.repository), enrollment.deviceId, enrollment.masterFingerprint),
     enrollment.deviceId,
     enrollment.masterFingerprint,
     async () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
@@ -119,7 +122,9 @@ async function loadReader(): Promise<Reader | null> {
   reader?.session.lock();
   reader = null;
   const session = await createSession(enrollment, await configuredTimeout());
-  reader = { identity, core: createCore(enrollment), session, catalog: null };
+  const github = new GitHubReader(parseRepository(enrollment.repository), enrollment.token);
+  const core = createCore(enrollment, github);
+  reader = { identity, deviceId: enrollment.deviceId, github, core, session, catalog: null };
   return reader;
 }
 
@@ -131,6 +136,15 @@ async function restoreCatalog(target: Reader): Promise<void> {
   } catch {
     target.catalog = null;
   }
+  if (target.catalog !== null) await settle(target.catalog, null);
+}
+
+/**
+ * Applies the catalog's outcomes to the pending changes. A failure to save them does not make the
+ * verified catalog unusable: they stay as they are, and the next sync or restore repeats this.
+ */
+async function settle(catalog: Catalog, held: HeldProposals): Promise<void> {
+  await settlePending(catalog, held).catch(() => undefined);
 }
 
 /** Trusted entry point. A sync always locks the secret key. */
@@ -152,7 +166,11 @@ async function syncSerialized(): Promise<SyncResult> {
     target = await loadReader();
     if (target === null) return { ok: false, status: 'pending' };
     target.catalog = null;
+    const { deviceId, github } = target;
+    // Unreadable pending changes are reported where they are listed, not as a failed sync.
+    const held = await confirmDelivered(() => github.heldProposals(deviceId)).catch(() => null);
     target.catalog = await target.core.sync();
+    await settle(target.catalog, held);
     return { ok: true, status: 'synced' };
   } catch (error) {
     const reason = syncFailure(error);
@@ -180,22 +198,42 @@ export function syncedCatalog(): Catalog | null {
   return reader?.catalog ?? null;
 }
 
-/** Signs and pushes one proposal only after checking the last verified catalog's access. */
-export async function pushProposal(proposal: Proposal, passphrase: string | null): Promise<boolean> {
-  return runSerialized(async () => {
-    const target = await loadReader();
-    if (target === null || target.catalog?.access !== 'write') return false;
-    const context = target.core.acceptedWriterContext();
-    if (context === null || context.catalog.access !== 'write' || context.catalog.device_id !== proposal.device_id)
-      return false;
-    const enrollment = await readPinnedEnrollment();
-    if (enrollment === null || enrollment.deviceId !== proposal.device_id) return false;
-    const master = await parsePublicKey(context.masterPublicKey);
-    const ciphertext = await target.session.withKey(passphrase, (key) => encryptProposal(proposal, key, master));
-    const github = new GitHubReader(parseRepository(enrollment.repository), enrollment.token);
-    await github.pushProposal(proposal.device_id, proposal.id, ciphertext);
-    return true;
-  });
+/** What sending a change may use, while the queue is held. */
+export type Writer = {
+  deviceId: string;
+  catalog: Catalog;
+  github: GitHubReader;
+  /** Makes both copies of a change with SK. Rejects if SK is locked or the passphrase is wrong. */
+  seal(proposal: Proposal, passphrase: string | null): Promise<{ local: Uint8Array | null; outgoing: Uint8Array }>;
+};
+
+/** The writer for the last verified catalog, or null without write access. Call only while serialized. */
+export async function currentWriter(): Promise<Writer | null> {
+  if (quiesced) return null;
+  const target = await loadReader();
+  const context = target?.core.acceptedWriterContext() ?? null;
+  if (!target?.catalog || context?.catalog !== target.catalog || context.catalog.access !== 'write') return null;
+  const { deviceId, catalog, github, session } = target;
+  const master = await parsePublicKey(context.masterPublicKey);
+  return {
+    deviceId,
+    catalog,
+    github,
+    seal: (proposal, passphrase) =>
+      session.withKey(passphrase, async (key) => ({
+        local: proposal.op === 'delete' ? null : await sealLocal(proposal, key),
+        outgoing: await encryptProposal(proposal, key, master),
+      })),
+  };
+}
+
+/**
+ * Syncs in the middle of sending a change. Unlike syncVault it keeps SK, which the change still
+ * needs, but it discards the results of reads that started before. Call only while serialized.
+ */
+export async function syncForSubmission(): Promise<SyncResult> {
+  operationEpoch++;
+  return syncSerialized();
 }
 
 export function currentReadEpoch(): number {
@@ -209,6 +247,7 @@ export async function quiesceVault(): Promise<void> {
   await runSerialized(async () => {
     invalidate();
     reader = null;
+    forgetPending();
   });
   await clearStoredSecretKey();
 }
@@ -297,13 +336,59 @@ export async function readEntry(entryId: string, passphrase: string | null = nul
   }
 }
 
+/**
+ * Opens this device's own copy of a pending change, or returns null. It is not approved content, and
+ * readEntry never returns it. Every check of "Local changes" in docs/core.md comes first.
+ */
+export async function readLocalChange(
+  proposalId: string,
+  passphrase: string | null = null,
+): Promise<VerifiedEntry | null> {
+  const target = reader;
+  const change = currentPending().find((item) => item.proposalId === proposalId && item.hasLocal);
+  if (!target?.catalog || change === undefined) return null;
+  const session = target.session;
+  try {
+    const copy = await readPendingCopy('local', proposalId);
+    if (copy === null) return null;
+    const proposal = await session.withKey(passphrase, (key) => openLocal(copy, key));
+    if (reader !== target || target.session !== session) return null;
+    return isRecordedChange(proposal, change, target.deviceId)
+      ? { id: proposal.entry.id, path: proposal.entry.path, fields: proposal.entry.fields ?? [] }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A copy is only valid for the record it was stored under. */
+function isRecordedChange(proposal: Proposal, change: PendingChange, deviceId: string): boolean {
+  const names = (proposal.entry.fields ?? []).map((field) => field.name);
+  return (
+    proposal.op !== 'delete' &&
+    proposal.device_id === deviceId &&
+    proposal.id === change.proposalId &&
+    proposal.op === change.op &&
+    proposal.seq === change.seq &&
+    proposal.entry.id === change.entryId &&
+    proposal.entry.path === change.path &&
+    proposal.base_sha256 === change.baseSha256 &&
+    names.length === change.fields.length &&
+    names.every((name, index) => name === change.fields[index])
+  );
+}
+
 /** One field's value; an `otp` field yields the current code, never the seed. */
 export async function readFieldValue(
-  entryId: string,
+  source: { entryId: string } | { proposalId: string },
   fieldName: string,
   passphrase: string | null = null,
 ): Promise<string | null> {
-  const field = (await readEntry(entryId, passphrase))?.fields.find((item) => item.name === fieldName);
+  // The caller names the source, and a failed read never falls back to the other one.
+  const entry = await ('entryId' in source
+    ? readEntry(source.entryId, passphrase)
+    : readLocalChange(source.proposalId, passphrase));
+  const field = entry?.fields.find((item) => item.name === fieldName);
   if (field === undefined) return null;
   if (fieldName !== 'otp') return field.value;
   return otpCode(field.value, new Date()).catch(() => null);

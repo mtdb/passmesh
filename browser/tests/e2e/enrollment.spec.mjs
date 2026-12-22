@@ -178,9 +178,14 @@ async function installRuntimeMock(popup) {
         return {
           ok: true,
           access: 'read',
-          proposalsThrough: 0,
+          changes: [],
           entries: [
-            { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', path: state.catalogPath, fields: ['username', 'password'] },
+            {
+              id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              path: state.catalogPath,
+              sha256: 'a'.repeat(64),
+              fields: ['username', 'password'],
+            },
           ],
         };
       }

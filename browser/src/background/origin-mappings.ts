@@ -71,6 +71,9 @@ export class OriginMappingStore {
   }
 }
 
+/** The one store of the worker; its queue orders every change to the stored list. */
+export const originMappings = new OriginMappingStore();
+
 function isCanonicalHttpsUrl(url: URL, value: string): boolean {
   if (url.protocol !== 'https:') return false;
   if (url.origin !== value) return false;
@@ -90,6 +93,14 @@ export function canonicalHttpsOrigin(value: string): string {
   }
   if (!isCanonicalHttpsUrl(url, value)) invalidMapping();
   return url.origin;
+}
+
+export function isHttpsOrigin(value: unknown): value is string {
+  try {
+    return typeof value === 'string' && canonicalHttpsOrigin(value) === value;
+  } catch {
+    return false;
+  }
 }
 
 function isMappingRecord(value: unknown): value is OriginMapping {

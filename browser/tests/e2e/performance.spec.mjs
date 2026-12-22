@@ -76,10 +76,11 @@ test('benchmarks trusted popup rendering and search for 10,000 synthetic entries
         return {
           ok: true,
           access: 'read',
-          proposalsThrough: 0,
+          changes: [],
           entries: Array.from({ length: 10_000 }, (_, i) => ({
             id: `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`,
             path: `synthetic/entry-${String(i).padStart(5, '0')}`,
+            sha256: 'a'.repeat(64),
             fields: [],
           })),
         };

@@ -3,22 +3,28 @@
 
 import { validPath } from '../../shared/names.js';
 import { parseStoredText, type TextField } from '../../shared/stored-text.js';
-import { type CatalogEntryView, isRecord, send } from '../api.js';
+import { isRecord, send } from '../api.js';
+import { sentText, submitFailureText } from '../change-text.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { announceSessionChange, authorizeSecret, type SecretGrant } from '../unlock.js';
 
 export type EditorOptions = {
-  /** The entry being edited, or null to create one. */
-  existing: CatalogEntryView | null;
+  /** The entry being edited, with the hash of the version it is based on, or null to create one. */
+  existing: { id: string; path: string; baseSha256: string } | null;
   /** The entry's current text, or '' for a new entry. */
   text: string;
   /** Returns to the view that opened the editor. */
   onClose: () => void;
-  /** Links a created entry to the active site; resolves whether that worked. */
-  onCreated?: (entryId: string) => Promise<boolean>;
+  /** The path to start with, for a new entry. */
+  path?: string;
+  /** The site to link a new entry to. */
+  origin?: string | null;
+  /** The unapplied change that this text comes from, which saving replaces. */
+  replaces?: string;
 };
 
-type Editor = EditorOptions & {
+type Editor = Omit<EditorOptions, 'path'> & {
+  initialPath: string;
   path: HTMLInputElement;
   body: HTMLTextAreaElement;
   check: HTMLParagraphElement;
@@ -38,6 +44,8 @@ export function renderEntryEditor(panel: HTMLElement, options: EditorOptions): v
   const header = element('div', 'editor-header');
   header.append(heading);
   if (options.existing !== null) header.append(paragraph(options.existing.path, 'hint mono'));
+  if (options.existing !== null && options.replaces !== undefined)
+    header.append(paragraph('Saving replaces the approved version that is shared now with this text.', 'hint'));
   panel.replaceChildren(header, editor.form, editor.unlockHost, editor.status, editor.actions);
   (options.existing === null ? editor.path : editor.body).focus();
 }
@@ -46,7 +54,8 @@ function buildEditor(options: EditorOptions): Editor {
   const form = element('div', 'editor');
   const path = editorControl(form, 'Path', element('input'));
   path.placeholder = 'folder/name';
-  path.value = options.existing?.path ?? '';
+  const initialPath = options.existing?.path ?? options.path ?? '';
+  path.value = initialPath;
   path.parentElement?.toggleAttribute('hidden', options.existing !== null);
   const body = textArea(form, options.text);
   const check = paragraph('', 'hint editor-check');
@@ -58,7 +67,7 @@ function buildEditor(options: EditorOptions): Editor {
   const cancel = createButton('Cancel', 'secondary');
   const actions = element('div', 'actions');
   actions.append(cancel, save);
-  const controls = { path, body, check, unlockHost, status: statusLine(), save, cancel, actions, form };
+  const controls = { initialPath, path, body, check, unlockHost, status: statusLine(), save, cancel, actions, form };
   const editor: Editor = { ...options, ...controls };
   body.addEventListener('input', () => showCheck(editor));
   body.addEventListener('keydown', (event) => {
@@ -140,7 +149,7 @@ function setCheck(editor: Editor, text: string, invalid: boolean): void {
 }
 
 function closeEditor(editor: Editor): void {
-  const changed = editor.body.value !== editor.text || (editor.existing === null && editor.path.value !== '');
+  const changed = editor.body.value !== editor.text || editor.path.value !== editor.initialPath;
   if (!editor.save.hidden && changed && !window.confirm('Discard these changes?')) return;
   editor.body.value = '';
   editor.onClose();
@@ -169,10 +178,10 @@ async function submitProposal(editor: Editor, fields: TextField[], passphrase: s
   const result = await send(proposal(editor, fields, passphrase)).catch(() => null);
   if (passphrase !== null) announceSessionChange();
   if (isRecord(result) && result.ok === true) {
-    await finishSave(editor, result);
+    finishSave(editor, result.state);
     return;
   }
-  editor.status.textContent = failureText(result);
+  editor.status.textContent = submitFailureText(result);
   editor.save.disabled = false;
 }
 
@@ -193,33 +202,21 @@ function validEditorInput(editor: Editor): TextField[] | null {
 function proposal(editor: Editor, fields: TextField[], passphrase: string | null): Record<string, unknown> {
   return {
     type: editor.existing === null ? 'passmesh:propose-create' : 'passmesh:propose-update',
-    ...(editor.existing === null ? { path: editor.path.value } : { entryId: editor.existing.id }),
+    ...(editor.existing === null
+      ? { path: editor.path.value, ...(editor.origin ? { origin: editor.origin } : {}) }
+      : { entryId: editor.existing.id, baseSha256: editor.existing.baseSha256 }),
+    ...(editor.replaces === undefined ? {} : { replaces: editor.replaces }),
     fields,
     ...(passphrase === null ? {} : { passphrase }),
   };
 }
 
-function failureText(result: unknown): string {
-  if (isRecord(result) && result.reason === 'too-many-pending')
-    return 'Too many changes are waiting for the master. Apply them on the master, sync, and try again.';
-  if (result === null) return 'Could not send this change. Check your connection and try again.';
-  return 'Could not send this change. Check the passphrase and write access, and try again.';
-}
-
-async function finishSave(editor: Editor, result: Record<string, unknown>): Promise<void> {
+/** The change is saved, so the text is not needed any more even if its delivery is not confirmed. */
+function finishSave(editor: Editor, state: unknown): void {
   editor.body.value = '';
   editor.form.hidden = true;
   editor.save.hidden = true;
   editor.cancel.textContent = 'Done';
   editor.cancel.className = 'primary';
-  const entryId = typeof result.entryId === 'string' ? result.entryId : null;
-  if (editor.existing !== null || entryId === null || editor.onCreated === undefined) {
-    editor.status.textContent = 'Waiting for master.';
-    return;
-  }
-  editor.status.textContent = 'Saving the site link…';
-  const linked = await editor.onCreated(entryId).catch(() => false);
-  editor.status.textContent = linked
-    ? 'Waiting for master. This entry will be linked to this site after publication.'
-    : 'Waiting for master. The site link could not be saved; link the entry after publication.';
+  editor.status.textContent = `${sentText(state)}${editor.origin ? ' It is linked to this site.' : ''}`;
 }

@@ -1,10 +1,10 @@
-import { type CatalogEntryView, loadMappings } from '../api.js';
+import { type EntryRef, loadMappings } from '../api.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { fetchSiteIcon, prepareIcon, saveEntryIcon } from '../entry-icons.js';
 
 export function iconSettings(
-  entry: CatalogEntryView,
-  catalog: CatalogEntryView[],
+  entry: EntryRef,
+  catalog: readonly EntryRef[],
   update: (image: string | null) => void,
 ): HTMLElement {
   const details = element('details', 'icon-settings');
@@ -31,8 +31,8 @@ export function iconSettings(
 
 async function addSites(
   host: HTMLElement,
-  entry: CatalogEntryView,
-  catalog: CatalogEntryView[],
+  entry: EntryRef,
+  catalog: readonly EntryRef[],
   update: (image: string | null) => void,
   status: HTMLParagraphElement,
 ): Promise<void> {

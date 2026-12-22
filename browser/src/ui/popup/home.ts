@@ -1,11 +1,12 @@
 // Everyday popup view for an approved device: "This site" and "All entries"
 // tabs over the verified catalog in worker memory, plus a manual sync.
 
-import { type CatalogView, loadCatalog, sendOk, syncCatalog } from '../api.js';
+import { type CatalogView, loadCatalog, syncCatalog } from '../api.js';
 import { createButton, element, httpsOrigin, paragraph, statusLine } from '../dom.js';
 import { icon, setIcon } from '../icons.js';
 import { announceSessionChange } from '../unlock.js';
-import { clearRevealedValues, renderEntriesTab, renderSiteEntryEditor } from './entries.js';
+import { renderEntriesTab, renderSiteEntryEditor } from './entries.js';
+import { clearRevealedValues } from './field-rows.js';
 import { renderSiteTab } from './site.js';
 
 type Tab = 'site' | 'entries';
@@ -35,7 +36,7 @@ export async function renderHome(app: HTMLElement, initial: Tab = 'site'): Promi
     panel,
     tabs,
     status: statusLine('catalog-status'),
-    catalog: await loadCatalog(),
+    catalog: null,
     origin: site.origin,
     faviconPage: site.faviconPage,
     active: initial,
@@ -43,8 +44,8 @@ export async function renderHome(app: HTMLElement, initial: Tab = 'site'): Promi
   for (const tab of ['site', 'entries'] as const) tabs[tab].addEventListener('click', () => void showTab(home, tab));
   root.append(tablist, panel, catalogBar(home));
   app.replaceChildren(root);
-  describeCatalog(home);
   await showTab(home, initial);
+  describeCatalog(home);
 }
 
 function tabButton(label: string): HTMLButtonElement {
@@ -62,17 +63,14 @@ async function activeSite(): Promise<{ origin: string | null; faviconPage: strin
 
 async function showTab(home: Home, tab: Tab): Promise<void> {
   home.active = tab;
+  // A change that was just sent, resent or discarded is not in the view that the tab showed before.
+  const catalog = await loadCatalog();
+  if (home.active !== tab) return;
+  home.catalog = catalog;
   for (const name of ['site', 'entries'] as const) home.tabs[name].setAttribute('aria-selected', String(name === tab));
   if (tab === 'site')
     await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage, '', () => {
-      renderSiteEntryEditor(
-        home.panel,
-        () => void showTab(home, 'site'),
-        async (entryId) => {
-          if (!home.origin) return false;
-          return sendOk({ type: 'passmesh:link-pending-create', origin: home.origin, entryId });
-        },
-      );
+      renderSiteEntryEditor(home.panel, home.origin, () => void showTab(home, 'site'));
     });
   else renderEntriesTab(home.panel, home.catalog);
 }
@@ -104,7 +102,7 @@ async function synchronize(home: Home, sync: HTMLButtonElement): Promise<void> {
   home.panel.replaceChildren(paragraph('Checking the catalog…', 'hint'));
   home.status.textContent = 'Syncing…';
   const outcome = await syncCatalog();
-  home.catalog = await loadCatalog();
+  await showTab(home, home.active);
   sync.disabled = false;
   // A sync always locks the secret key.
   announceSessionChange();
@@ -112,5 +110,4 @@ async function synchronize(home: Home, sync: HTMLButtonElement): Promise<void> {
   if (!outcome.ok)
     home.status.textContent =
       home.catalog === null ? outcome.message : `Using previously verified catalog. ${outcome.message}`;
-  await showTab(home, home.active);
 }

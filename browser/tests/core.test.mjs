@@ -1244,8 +1244,12 @@ async function createProviderFixture() {
   await store.set('https://example.test', otherId, 'example/backup');
   await assert.rejects(store.set('https://sub.example.test/path', id, 'example/login'));
   let reads = 0;
+  const pending = [];
   const reader = {
     syncedCatalog: () => catalog,
+    currentPending: () => pending,
+    pendingViews: () => pending,
+    readLocalChange: async () => assert.fail('there is no local change to read'),
     readEntry: async (entryId) => {
       reads++;
       return entryId === id

@@ -2,6 +2,7 @@
 // ciphertext and metadata are stored; restoring the cache repeats every
 // verification in ReaderCore.
 
+import { decodeBase64, encodeBase64 } from '../core/base64.js';
 import type { Repository } from '../core/github.js';
 import type { RollbackState, StateStore } from '../core/reader.js';
 import { hasStringFields, isRecord } from '../shared/guards.js';
@@ -40,7 +41,7 @@ export class RollbackStore implements StateStore {
     const record = rollbackState(state);
     await chrome.storage.local.set({
       [LOCAL_KEYS.rollback]: record,
-      [LOCAL_KEYS.catalogCache]: { ...record, ciphertext: bytesToBase64(encryptedCatalog) },
+      [LOCAL_KEYS.catalogCache]: { ...record, ciphertext: encodeBase64(encryptedCatalog) },
       ...enrollmentItem({ ...enrollment, syncInitialized: true }),
     });
   }
@@ -95,17 +96,11 @@ function isCachedCatalog(value: unknown, state: RollbackState): value is Rollbac
   return isRollbackState(value) && typeof value.ciphertext === 'string' && sameState(value, state);
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
 function base64ToBytes(value: string): Uint8Array {
   if (
     value.length > MAX_CACHE_BASE64 ||
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
   )
     invalidState('cached catalog invalid');
-  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+  return decodeBase64(value);
 }

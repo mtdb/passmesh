@@ -11,8 +11,13 @@ export const LOCAL_KEYS = {
   entryIcons: 'passmesh.entry-icons.v1',
   proposalSequence: 'passmesh.proposal-sequence.v1',
   pendingProposals: 'passmesh.pending-proposals.v1',
-  proposalNotice: 'passmesh.proposal-notice.v1',
 } as const;
+
+/** The two copies of one pending change in chrome.storage.local; see background/proposal-state.ts. */
+export const pendingCopyKeys = (proposalId: string) => ({
+  local: `passmesh.pending-local.v1.${proposalId}`,
+  outgoing: `passmesh.pending-outgoing.v1.${proposalId}`,
+});
 
 /** chrome.storage.session: memory only, cleared when the browser or extension restarts. */
 export const SESSION_KEYS = {

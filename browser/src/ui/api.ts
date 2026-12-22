@@ -11,6 +11,15 @@ import {
   type PendingView,
   parseFillResult,
 } from '../shared/messages.js';
+import {
+  type ApprovedEntry,
+  type ChangeView,
+  type EntryVersion,
+  PENDING_STATES,
+  type PendingOperation,
+  type PendingState,
+  shownVersions,
+} from '../shared/pending.js';
 import { exactHttpsOrigin } from './dom.js';
 
 export { isRecord };
@@ -19,8 +28,10 @@ const MAX_ROWS = 10_000;
 // Card fields appear only in the test-only harness build.
 const FIELDS: readonly unknown[] = [...LOGIN_FIELDS, ...CARD_FIELDS];
 
-export type CatalogEntryView = { id: string; path: string; fields: string[] };
-export type CatalogView = CatalogEntryView[] & { access: 'read' | 'write'; proposalsThrough: number };
+/** An entry that sites and icons can be linked to. */
+export type EntryRef = { id: string; path: string };
+/** The approved entries, and this browser's pending changes or null if they could not be read. */
+export type CatalogView = ApprovedEntry[] & { access: 'read' | 'write'; changes: ChangeView[] | null };
 export type OriginMappingView = { origin: string; entryId: string; entryPath: string };
 export type EnrollmentView = {
   repository: string;
@@ -48,6 +59,17 @@ export async function sendOk(message: Record<string, unknown>): Promise<boolean>
   }
 }
 
+/** The version shown of every entry, and the pending new entries. */
+export function visibleEntries(catalog: CatalogView): EntryVersion[] {
+  return shownVersions(catalog, catalog.changes ?? []);
+}
+
+/** This browser's pending changes, or null if they could not be read. */
+export async function loadChanges(): Promise<ChangeView[] | null> {
+  const result = await send({ type: 'passmesh:proposal-state' }).catch(() => null);
+  return isRecord(result) && result.ok === true ? parseChanges(result.changes) : null;
+}
+
 /** The pending fill request, if the worker has one for the popup. */
 export async function pendingFill(): Promise<PendingView | null> {
   try {
@@ -73,7 +95,20 @@ function parseCandidates(value: unknown): Candidate[] | null {
   const valid = value.every(
     (item) => isRecord(item) && typeof item.entryId === 'string' && typeof item.label === 'string',
   );
-  return valid ? value.map(({ entryId, label }) => ({ entryId, label })) : null;
+  if (!valid) return null;
+  return value.map(({ entryId, label, pending }) => ({
+    entryId,
+    label,
+    ...(isChangeState(pending) ? { pending: { op: pending.op, state: pending.state } } : {}),
+  }));
+}
+
+function isChangeState(value: unknown): value is { op: PendingOperation; state: PendingState } {
+  return (
+    isRecord(value) &&
+    ['create', 'update', 'delete'].includes(value.op as string) &&
+    (PENDING_STATES as readonly unknown[]).includes(value.state)
+  );
 }
 
 function parsePendingFields(value: unknown): Field[] | null {
@@ -149,7 +184,7 @@ export async function syncCatalog(): Promise<SyncOutcome> {
   }
 }
 
-export async function loadMappings(catalog: CatalogEntryView[]): Promise<OriginMappingView[] | null> {
+export async function loadMappings(catalog: readonly EntryRef[]): Promise<OriginMappingView[] | null> {
   try {
     return parseOriginMappings(await send({ type: 'passmesh:origin-mappings' }), catalog);
   } catch {
@@ -190,20 +225,16 @@ export function parseCatalogView(value: unknown): CatalogView | null {
   if (entries === null) return null;
   return Object.assign(entries, {
     access: value.access as 'read' | 'write',
-    proposalsThrough: value.proposalsThrough as number,
+    changes: parseChanges(value.changes),
   });
 }
 
 function hasCatalogViewHeader(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    (value.access === 'read' || value.access === 'write') &&
-    Number.isSafeInteger(value.proposalsThrough)
-  );
+  return isRecord(value) && (value.access === 'read' || value.access === 'write');
 }
 
-function parseCatalogViewEntries(candidates: unknown[]): CatalogEntryView[] | null {
-  const entries: CatalogEntryView[] = [];
+function parseCatalogViewEntries(candidates: unknown[]): ApprovedEntry[] | null {
+  const entries: ApprovedEntry[] = [];
   const ids = new Set<string>();
   for (const candidate of candidates) {
     const entry = parseCatalogEntry(candidate);
@@ -214,13 +245,35 @@ function parseCatalogViewEntries(candidates: unknown[]): CatalogEntryView[] | nu
   return entries;
 }
 
-function parseCatalogEntry(candidate: unknown): CatalogEntryView | null {
+function parseCatalogEntry(candidate: unknown): ApprovedEntry | null {
   if (!isRecord(candidate)) return null;
-  const { id, path } = candidate;
-  if (!isUuid(id)) return null;
-  if (typeof path !== 'string' || path.length === 0 || path.length > 1024) return null;
+  const { id, path, sha256 } = candidate;
+  if (!isUuid(id) || !isEntryPath(path) || typeof sha256 !== 'string') return null;
   const fields = parseFields(candidate.fields);
-  return fields === null ? null : { id, path, fields };
+  return fields === null ? null : { id, path, sha256, fields };
+}
+
+function isEntryPath(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 1024;
+}
+
+const NOTES: readonly unknown[] = ['collision', 'base-changed', 'missing', null];
+
+export function parseChanges(value: unknown): ChangeView[] | null {
+  return Array.isArray(value) && value.length <= MAX_ROWS && value.every(isChangeView) ? value : null;
+}
+
+function isChangeView(value: unknown): value is ChangeView {
+  if (!isRecord(value) || !isChangeState(value)) return false;
+  const { proposalId, entryId, path, fields, hasLocal, note, origins }: Record<string, unknown> = value;
+  return (
+    [proposalId, entryId].every(isUuid) &&
+    isEntryPath(path) &&
+    parseFields(fields) !== null &&
+    typeof hasLocal === 'boolean' &&
+    NOTES.includes(note) &&
+    Array.isArray(origins)
+  );
 }
 
 function parseFields(value: unknown): string[] | null {
@@ -237,7 +290,7 @@ function responseRows(value: unknown, key: string): unknown[] | null {
 }
 
 /** Mappings whose entry is no longer in the verified catalog are hidden. */
-export function parseOriginMappings(value: unknown, catalog: CatalogEntryView[]): OriginMappingView[] | null {
+export function parseOriginMappings(value: unknown, catalog: readonly EntryRef[]): OriginMappingView[] | null {
   const candidates = responseRows(value, 'mappings');
   if (candidates === null) return null;
   const rows = candidates.map(parseMappingRow);

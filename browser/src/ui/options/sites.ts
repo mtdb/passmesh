@@ -1,12 +1,12 @@
 // Settings section listing every exact-origin link, with a form to add one
 // for any HTTPS origin. Links are local to this browser.
 
-import { type CatalogEntryView, loadMappings, type OriginMappingView, sendOk } from '../api.js';
+import { type EntryRef, loadMappings, type OriginMappingView, sendOk } from '../api.js';
 import { createButton, element, exactHttpsOrigin, labeledInput, paragraph, statusLine } from '../dom.js';
 
-type Sites = { section: HTMLElement; body: HTMLElement; catalog: CatalogEntryView[]; status: HTMLParagraphElement };
+type Sites = { section: HTMLElement; body: HTMLElement; catalog: readonly EntryRef[]; status: HTMLParagraphElement };
 
-export function sitesSection(catalog: CatalogEntryView[] | null): HTMLElement {
+export function sitesSection(catalog: readonly EntryRef[] | null): HTMLElement {
   const section = element('section', 'card');
   section.append(paragraph('LINKED SITES', 'eyebrow'));
   if (catalog === null) {

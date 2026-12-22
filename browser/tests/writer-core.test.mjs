@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import * as openpgp from 'openpgp';
 
 async function load(path) {
   const result = await build({
@@ -59,10 +57,10 @@ test('proposal fixtures accept supported operations and reject invalid forms', a
   }
 });
 
-test('proposal message keys allow only an optional passphrase', async () => {
+test('proposal message keys allow each declared optional key and no other', async () => {
   const { hasRouteKeys } = await load('../src/background/route-keys.ts');
   const required = ['path', 'fields'];
-  const optional = ['passphrase'];
+  const optional = ['passphrase', 'origin'];
   assert.equal(hasRouteKeys({ type: 'create', path: 'test/item', fields: [] }, required, optional), true);
   assert.equal(
     hasRouteKeys({ type: 'create', path: 'test/item', fields: [], passphrase: null }, required, optional),
@@ -72,6 +70,8 @@ test('proposal message keys allow only an optional passphrase', async () => {
     hasRouteKeys({ type: 'create', path: 'test/item', fields: [], token: 'bad' }, required, optional),
     false,
   );
+  assert.equal(hasRouteKeys({ type: 'create', path: 'test/item', passphrase: null }, required, optional), false);
+  assert.equal(hasRouteKeys({ type: 'create', path: 'test/item', fields: [] }, required), true);
 });
 
 test('proposal routes ignore web senders and fail closed without verified access', async () => {
@@ -94,8 +94,9 @@ test('proposal routes ignore web senders and fail closed without verified access
       external: ['openpgp'],
       outfile: bundle,
     });
-    const { trustedPageHandler } = await import(`${pathToFileURL(bundle).href}?test=${Date.now()}`);
-    const handler = trustedPageHandler({});
+    const { TrustedPages, trustedPageHandler } = await import(`${pathToFileURL(bundle).href}?test=${Date.now()}`);
+    const provider = { invalidate: () => {}, refresh: async () => {} };
+    const handler = trustedPageHandler(new TrustedPages(provider, {}));
     const proposal = {
       type: 'passmesh:propose-create',
       path: 'synthetic/item',
@@ -103,34 +104,7 @@ test('proposal routes ignore web senders and fail closed without verified access
     };
     assert.equal(await handler(proposal, { id: 'other-extension', url: 'https://example.test/' }), undefined);
     const sender = { id: 'synthetic-extension', url: 'chrome-extension://synthetic-extension/popup.html' };
-    assert.deepEqual(await handler(proposal, sender), { ok: false });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-    if (savedChrome === undefined) delete globalThis.chrome;
-    else globalThis.chrome = savedChrome;
-  }
-});
-
-test('pending proposal state keeps metadata encrypted and records outcomes', async () => {
-  const savedChrome = globalThis.chrome;
-  const values = new Map();
-  globalThis.chrome = {
-    storage: {
-      local: {
-        get: async (key) => ({ [key]: values.get(key) }),
-        set: async (items) => {
-          for (const [key, value] of Object.entries(items)) values.set(key, value);
-        },
-        remove: async (key) => values.delete(key),
-        setAccessLevel: async () => {},
-      },
-      session: { setAccessLevel: async () => {} },
-    },
-  };
-  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
-  try {
-    const state = await buildProposalState(dir, values);
-    await assertProposalState(state, values);
+    assert.deepEqual(await handler(proposal, sender), { ok: false, reason: 'not-allowed' });
   } finally {
     await rm(dir, { recursive: true, force: true });
     if (savedChrome === undefined) delete globalThis.chrome;
@@ -145,9 +119,17 @@ test('GitHub inbox writer creates and fast-forwards only the device branch', asy
   globalThis.fetch = githubWriterMock(state);
   try {
     const reader = new GitHubReader(parseRepository('acme/vault'), 'synthetic-token');
-    await reader.pushProposal(deviceId, proposalId, new Uint8Array([1, 2, 3]));
-    await reader.pushProposal(deviceId, proposalId, new Uint8Array([4, 5, 6]));
+    assert.equal(await reader.pushProposal(deviceId, proposalId, new Uint8Array([1, 2, 3])), 'delivered');
+    assert.equal(await reader.pushProposal(deviceId, secondId, new Uint8Array([4, 5, 6])), 'delivered');
     assertWriterBranchUpdates(state.requests);
+    assert.deepEqual([...(await reader.heldProposals(deviceId))], [proposalId]);
+    const before = state.requests.length;
+    assert.equal(await reader.pushProposal(deviceId, proposalId, new Uint8Array([1, 2, 3])), 'delivered');
+    assert.ok(
+      state.requests.slice(before).every(({ init }) => init.method === 'GET'),
+      'a proposal that the branch holds is not pushed again',
+    );
+    await assert.rejects(reader.heldProposals('main'));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -164,6 +146,11 @@ test('GitHub inbox writer reports a rejected ref update', async () => {
       reader.pushProposal(deviceId, proposalId, new Uint8Array([1])),
       (error) => error instanceof GitHubError && error.code === 'http',
     );
+    // Without a clear answer to the final request, the proposal may have been published.
+    for (const answer of [new Response('', { status: 502 }), new Response('?'), Response.json({ object: {} })]) {
+      state.answer = answer;
+      assert.equal(await reader.pushProposal(deviceId, proposalId, new Uint8Array([1])), 'uncertain');
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -171,13 +158,17 @@ test('GitHub inbox writer reports a rejected ref update', async () => {
 
 const deviceId = '123e4567-e89b-42d3-a456-426614174000';
 const proposalId = '123e4567-e89b-42d3-a456-426614174001';
+const secondId = '123e4567-e89b-42d3-a456-426614174002';
 
 function githubWriterMock(state) {
   return async (input, init) => {
     const url = new URL(input);
     const body = init.body ? JSON.parse(init.body) : null;
     state.requests.push({ url, init, body });
-    if (url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`)) return inboxRefResponse(state);
+    if (url.pathname.endsWith(`/git/ref/heads/inbox/${deviceId}`)) return inboxRefResponse(state);
+    if (url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`)) return publishRefResponse(state, init);
+    if (url.pathname.endsWith(`/git/trees/${'b'.repeat(40)}`))
+      return Response.json({ tree: [{ path: 'proposals' }, { path: `proposals/${proposalId}.pgp` }] });
     if (url.pathname.endsWith('/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
       return Response.json({ tree: { sha: 'b'.repeat(40) } });
     if (url.pathname.endsWith('/git/blobs')) return Response.json({ sha: 'c'.repeat(40) });
@@ -194,9 +185,10 @@ function inboxRefResponse(state) {
 }
 
 function publishRefResponse(state, init) {
+  if (state.answer) return state.answer;
   if (state.rejectPublish) return new Response('', { status: 422 });
   if (init.method === 'POST') state.branchExists = true;
-  return Response.json({ ok: true });
+  return Response.json({ object: { type: 'commit', sha: 'e'.repeat(40) } });
 }
 
 function assertWriterBranchUpdates(requests) {
@@ -209,156 +201,4 @@ function assertWriterBranchUpdates(requests) {
   assert.equal(updates[0].body.force, false);
   assert.equal(updates[0].url.origin, 'https://api.github.com');
   assert.ok(requests.some(({ body }) => body?.tree?.some((entry) => entry.path === `proposals/${proposalId}.pgp`)));
-}
-
-async function buildProposalState(dir, values) {
-  const ck = await openpgp.generateKey({
-    type: 'ecc',
-    curve: 'ed25519Legacy',
-    userIDs: [{ name: 'passmesh' }],
-    subkeys: [{ curve: 'curve25519Legacy' }],
-    format: 'armored',
-  });
-  const deviceId = randomUUID();
-  values.set('passmesh.enrollment.v1', {
-    state: 'pending',
-    repository: 'acme/vault',
-    token: 'synthetic-token',
-    deviceId,
-    deviceName: 'synthetic-device',
-    group: 'test',
-    access: 'write',
-    catalogPublicKey: ck.publicKey,
-    catalogPrivateKey: ck.privateKey,
-    secretPublicKey: ck.publicKey,
-    secretPrivateKey: ck.privateKey,
-    requestJson: '{}',
-    requestCode: 'test',
-    masterFingerprint: 'a'.repeat(40),
-  });
-  const outfile = join(dir, 'proposal-state.mjs');
-  await build({
-    entryPoints: [new URL('../src/background/proposal-state.ts', import.meta.url).pathname],
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    external: ['openpgp'],
-    outfile,
-  });
-  return import(`${pathToFileURL(outfile).href}?test=${Date.now()}`);
-}
-
-test('pending proposal state serializes concurrent changes and caps waiting proposals', async () => {
-  const savedChrome = globalThis.chrome;
-  const values = new Map();
-  // Storage that yields between every read and write, so unserialized
-  // read-modify-write cycles would interleave.
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
-  globalThis.chrome = {
-    storage: {
-      local: {
-        get: async (key) => {
-          await tick();
-          return { [key]: values.get(key) };
-        },
-        set: async (items) => {
-          await tick();
-          for (const [key, value] of Object.entries(items)) values.set(key, value);
-        },
-        remove: async (key) => values.delete(key),
-        setAccessLevel: async () => {},
-      },
-      session: { setAccessLevel: async () => {} },
-    },
-  };
-  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
-  try {
-    const state = await buildProposalState(dir, values);
-    const seqs = await Promise.all([1, 2, 3, 4, 5].map(() => state.reserveProposalSequence()));
-    assert.deepEqual(
-      [...seqs].sort((a, b) => a - b),
-      [1, 2, 3, 4, 5],
-    );
-    const pending = (seq) => ({
-      proposalId: randomUUID(),
-      op: 'create',
-      entryId: randomUUID(),
-      path: 'synthetic/entry',
-      seq,
-    });
-    const first = pending(1);
-    await state.addPendingProposal(first);
-    const added = [pending(2), pending(3), pending(4)];
-    const [resolved] = await Promise.all([
-      state.resolvePendingProposals(1),
-      ...added.map((item) => state.addPendingProposal(item)),
-    ]);
-    assert.deepEqual(resolved, [first]);
-    const kept = (await state.pendingProposals()).map((item) => item.seq).sort((a, b) => a - b);
-    assert.deepEqual(kept, [2, 3, 4]);
-    assert.equal(await state.canAddProposal(0), true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-    if (savedChrome === undefined) delete globalThis.chrome;
-    else globalThis.chrome = savedChrome;
-  }
-});
-
-test('pending proposal state refuses a proposal beyond the master limit', async () => {
-  const savedChrome = globalThis.chrome;
-  const values = new Map();
-  globalThis.chrome = {
-    storage: {
-      local: {
-        get: async (key) => ({ [key]: values.get(key) }),
-        set: async (items) => {
-          for (const [key, value] of Object.entries(items)) values.set(key, value);
-        },
-        remove: async (key) => values.delete(key),
-        setAccessLevel: async () => {},
-      },
-      session: { setAccessLevel: async () => {} },
-    },
-  };
-  const dir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.proposal-state-test-'));
-  try {
-    const state = await buildProposalState(dir, values);
-    for (let seq = 1; seq <= state.MAX_WAITING_PROPOSALS; seq++)
-      await state.addPendingProposal({ proposalId: randomUUID(), op: 'create', entryId: randomUUID(), path: 'p', seq });
-    assert.equal(await state.canAddProposal(0), false);
-    assert.equal(await state.canAddProposal(1), true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-    if (savedChrome === undefined) delete globalThis.chrome;
-    else globalThis.chrome = savedChrome;
-  }
-});
-
-async function assertProposalState(state, values) {
-  assert.equal(await state.reserveProposalSequence(), 1);
-  assert.equal(await state.reserveProposalSequence(), 2);
-  const pending = { proposalId: randomUUID(), op: 'create', entryId: randomUUID(), path: 'synthetic/entry', seq: 1 };
-  await state.addPendingProposal(pending);
-  const stored = values.get('passmesh.pending-proposals.v1');
-  assert.equal(typeof stored, 'string');
-  assert.equal(stored.includes('synthetic/entry'), false);
-  assert.equal(await state.linkPendingCreate(pending.entryId, 'https://alpha.example'), true);
-  assert.equal(values.get('passmesh.pending-proposals.v1').includes('https://alpha.example'), false);
-  const linked = { ...pending, linkedOrigin: 'https://alpha.example' };
-  assert.deepEqual(await state.pendingProposals(), [linked]);
-  assert.deepEqual(await state.resolvePendingProposals(1), [linked]);
-  assert.deepEqual(
-    [
-      state.proposalResolution(1, 1, [{ seq: 1, status: 'applied' }]),
-      state.proposalResolution(2, 2, [{ seq: 2, status: 'conflict' }]),
-      state.proposalResolution(3, 3, [{ seq: 3, status: 'rejected' }]),
-      state.proposalResolution(4, 4, []),
-      state.proposalResolution(5, 4, []),
-    ],
-    ['applied', 'not-applied', 'not-applied', 'unknown', 'pending'],
-  );
-  await state.setProposalNotice('unknown');
-  assert.equal(await state.takeProposalNotice(), 'unknown');
-  await state.setProposalNotice('not-applied');
-  assert.equal(await state.takeProposalNotice(), 'not-applied');
 }

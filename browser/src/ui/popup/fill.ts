@@ -1,8 +1,9 @@
 // Trusted account selection. It is the only place that sees candidate labels,
 // and selecting one is the only way to authorize a fill.
 
-import type { FillFailure, FillResult, PendingView } from '../../shared/messages.js';
+import type { Candidate, FillFailure, FillResult, PendingView } from '../../shared/messages.js';
 import { authorizeFill, sendOk } from '../api.js';
+import { stateLabel } from '../change-text.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
 import { announceSessionChange, authorizeSecret } from '../unlock.js';
 
@@ -44,9 +45,7 @@ export function renderFill(view: PendingView, hasSecretKey: boolean, onBrowse: (
     button.addEventListener('click', () => {
       void authorizeCandidate({ view, entryId: candidate.entryId, list, unlockHost, status, hasSecretKey });
     });
-    const item = element('li');
-    item.append(button);
-    list.append(item);
+    list.append(choiceItem(button, candidate));
   }
   if (view.candidates.length === 0)
     card.append(paragraph('No entry is linked to this site. Choose one to link it to this exact origin.', 'hint'));
@@ -58,9 +57,7 @@ export function renderFill(view: PendingView, hasSecretKey: boolean, onBrowse: (
         'click',
         () => void linkPendingEntry(view, entry, linkList, list, unlockHost, status, hasSecretKey),
       );
-      const item = element('li');
-      item.append(link);
-      linkList.append(item);
+      linkList.append(choiceItem(link, entry));
     }
   }
   const browse = createButton('Show all entries', 'link');
@@ -69,9 +66,17 @@ export function renderFill(view: PendingView, hasSecretKey: boolean, onBrowse: (
   return card;
 }
 
+/** A choice, with the state of a change that is on its way for its entry. */
+function choiceItem(button: HTMLButtonElement, { pending }: Candidate): HTMLLIElement {
+  const item = element('li');
+  item.append(button);
+  if (pending !== undefined) item.append(paragraph(stateLabel(pending), 'hint'));
+  return item;
+}
+
 async function linkPendingEntry(
   view: PendingView,
-  entry: { entryId: string; label: string },
+  entry: Candidate,
   links: HTMLUListElement,
   list: HTMLUListElement,
   unlockHost: HTMLElement,
@@ -90,9 +95,7 @@ async function linkPendingEntry(
     'click',
     () => void authorizeCandidate({ view, entryId: entry.entryId, list, unlockHost, status, hasSecretKey }),
   );
-  const item = element('li');
-  item.append(button);
-  list.append(item);
+  list.append(choiceItem(button, entry));
   links.replaceChildren();
 }
 
