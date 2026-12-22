@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -17,6 +18,7 @@ import (
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
 	"passmesh/internal/git/fetch"
+	"passmesh/internal/git/inbox"
 )
 
 // Files in the device's directory, which the app keeps in noBackupFilesDir.
@@ -69,6 +71,8 @@ type Device struct {
 	cache *fetch.Cache
 	// vault is the accepted version, once it is opened or synced.
 	vault *openVault
+	// push delivers a proposal; tests replace it to lose its result.
+	push func(ctx context.Context, remote inbox.Remote, deviceID, proposalID string, proposal []byte) error
 }
 
 // Enrollment is what a new device shows: the request to copy to the master,
@@ -223,7 +227,7 @@ func Load(dir string) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Device{dir: dir}
+	d := &Device{dir: dir, push: inbox.Push}
 	if err := json.Unmarshal(data, &d.state); err != nil || d.state.Schema != format.Schema || d.state.DeviceID == "" {
 		return nil, failf(CodeInvalid, "the device's state is damaged")
 	}
@@ -338,6 +342,15 @@ func writeFile(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(file.Name(), path)
+}
+
+// syncDir makes the renames in dir survive a power failure.
+func syncDir(dir string) error {
+	file, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
 }
 
 func now() int64 { return time.Now().Unix() }

@@ -66,7 +66,7 @@ func TestReadEntryTextNamesTheLine(t *testing.T) {
 }
 
 func TestProposeRefusesTextItCannotRead(t *testing.T) {
-	_, err := (&Device{}).Propose("create", "", "synthetic/path", []byte("synthetic-secret\nno colon"), nil, nil)
+	_, err := (&Device{}).buildProposal(&Change{Op: "create", Path: "synthetic/path"}, []byte("synthetic-secret\nno colon"))
 	if code(err) != CodeInvalid || strings.Contains(err.Error(), "synthetic") {
 		t.Fatalf("Propose: %v", err)
 	}

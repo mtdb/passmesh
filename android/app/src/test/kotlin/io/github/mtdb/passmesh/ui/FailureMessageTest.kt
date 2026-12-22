@@ -26,4 +26,17 @@ class FailureMessageTest {
         assertEquals(R.string.error_generic, failureMessage(CoreException(CoreFailure.NOT_JOINED)))
         assertEquals(R.string.error_generic, failureMessage(IllegalStateException("native text")))
     }
+
+    @Test
+    fun aRefusedChangeSaysWhy() {
+        assertEquals(
+            R.string.error_pending_change,
+            failureMessage(CoreException(CoreFailure.PENDING_CHANGE)),
+        )
+        assertEquals(
+            R.string.error_undelivered,
+            failureMessage(CoreException(CoreFailure.UNDELIVERED)),
+        )
+        assertEquals(R.string.error_not_sent, failureMessage(CoreException(CoreFailure.NOT_SENT)))
+    }
 }

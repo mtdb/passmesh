@@ -38,4 +38,12 @@ class HomeRouteTest {
         navigation.showStatus = true
         assertEquals(HomeRoute.STATUS, route())
     }
+
+    @Test
+    fun anEntryOpenedFromTheUnappliedChangesCoversThem() {
+        navigation.showUnapplied = true
+        assertEquals(HomeRoute.UNAPPLIED, route())
+        navigation.selected = CatalogEntry("mail", listOf("password"))
+        assertEquals(HomeRoute.ENTRY, route())
+    }
 }

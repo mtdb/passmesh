@@ -14,9 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.mtdb.passmesh.R
+import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.ConfirmedHost
 import io.github.mtdb.passmesh.core.JoinCandidate
-import io.github.mtdb.passmesh.core.PendingProposal
+import io.github.mtdb.passmesh.core.PendingChange
+import io.github.mtdb.passmesh.core.PendingState
+import io.github.mtdb.passmesh.core.ProposedChange
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.ReaderDevice
 import io.github.mtdb.passmesh.core.UnlockedKey
@@ -51,10 +54,14 @@ internal fun <T> runWork(block: () -> T, done: (Result<T>) -> Unit) {
     }
 }
 
+/** The accepted catalog and this phone's pending changes. */
+private class VaultView(val index: CatalogIndex, val pending: List<PendingChange>)
+
 /** Opens the accepted catalog with CK. Runs on the worker thread. */
-private fun ReaderDevice.openCatalog(ck: ByteArray): CatalogIndex {
+private fun ReaderDevice.openVault(ck: ByteArray): VaultView {
     open(ck)
-    return CatalogIndex(catalog())
+    val pending = pending(ck)
+    return VaultView(CatalogIndex(catalog(), pending), pending)
 }
 
 /**
@@ -108,7 +115,8 @@ internal class HomeState(
     var index by mutableStateOf<CatalogIndex?>(null)
         private set
 
-    var pendingProposals by mutableStateOf<List<PendingProposal>>(emptyList())
+    /** This phone's own changes that are not applied. They stay when the catalog is closed. */
+    var pendingChanges by mutableStateOf<List<PendingChange>>(emptyList())
         private set
 
     /** The entry being created or edited, or null when the editor is closed. */
@@ -124,6 +132,9 @@ internal class HomeState(
      */
     val downloaded = mutableStateMapOf<String, Boolean>()
     private val checkingDownloads = mutableSetOf<String>()
+
+    /** Changes with the catalog, so that a late download check cannot describe another one. */
+    private var catalogEpoch = 0L
 
     var retentionMillis by mutableLongStateOf(readRetention())
         private set
@@ -182,34 +193,70 @@ internal class HomeState(
         }
     }
 
-    private fun showCatalog(catalog: CatalogIndex?, refreshPending: Boolean = true) {
+    private fun showVault(view: VaultView) {
+        pendingChanges = view.pending
+        replaceIndex(view.index)
+        navigation.keepWithin(view.index)
+        readAccess()
+    }
+
+    private fun closeVault() = replaceIndex(null)
+
+    private fun replaceIndex(catalog: CatalogIndex?) {
         index = catalog
+        catalogEpoch++
         downloaded.clear()
         checkingDownloads.clear()
-        if (catalog != null) navigation.keepWithin(catalog)
-        val target = device
-        if (catalog != null && target != null) {
-            runWork({ target.access() }) {
-                it.onSuccess { accessLevel = it }.onFailure(::showError)
-            }
-            if (refreshPending) {
-                runWork({ withCatalogKey(target::pending) }) {
-                    it.onSuccess { consumePending(target, it) }.onFailure(::showError)
+    }
+
+    private fun readAccess() {
+        val target = device ?: return
+        runWork({ target.access() }) { it.onSuccess { accessLevel = it }.onFailure(::showError) }
+    }
+
+    /**
+     * Shows what a submission or another action on a pending change left. It may have accepted a
+     * newer catalog, even if it failed. An open editor stays, and an open entry moves to the
+     * version that is now shown by default.
+     */
+    private fun refreshVault() {
+        val target = device ?: return
+        runWork({ withCatalogKey(target::openVault) }) { result ->
+            result
+                .onSuccess { view ->
+                    pendingChanges = view.pending
+                    if (index?.approved == view.index.approved) index = view.index
+                    else replaceIndex(view.index)
+                    readAccess()
+                    if (editor == null) refreshSelection(view.index)
                 }
-            }
-        } else {
-            pendingProposals = emptyList()
+                .onFailure(::showError)
         }
+    }
+
+    private fun refreshSelection(catalog: CatalogIndex) {
+        val selected = navigation.selected ?: return
+        val entry = catalog.defaultEntry(selected.id)
+        if (entry == null) navigation.closeEntry() else showVersion(entry)
+    }
+
+    /** Shows another version of the open entry; values of the previous one are hidden. */
+    fun showVersion(entry: CatalogEntry) {
+        if (navigation.selected == entry) return
+        hideAll()
+        hideStored()
+        navigation.selected = entry
     }
 
     /** Looks up whether [path] is downloaded, once per catalog unless [again]. */
     fun checkDownloaded(path: String, again: Boolean = false) {
         val target = device ?: return
-        val catalog = index ?: return
+        if (index == null) return
+        val epoch = catalogEpoch
         if (!again && path in downloaded) return
         if (!checkingDownloads.add(path)) return
         runWork({ target.isDownloaded(path) }) { result ->
-            if (index !== catalog) return@runWork
+            if (catalogEpoch != epoch) return@runWork
             checkingDownloads.remove(path)
             downloaded[path] = result.getOrDefault(false)
         }
@@ -224,18 +271,21 @@ internal class HomeState(
         val joined: Boolean,
         val request: String?,
         val requestCode: String?,
-        val catalog: Result<CatalogIndex>?,
+        val vault: Result<VaultView>?,
+        val pending: Result<List<PendingChange>>,
     )
 
     private fun readStartup(loaded: ReaderDevice): Startup {
         val status = loaded.status()
+        val vault = if (status.joined) runCatching { withCatalogKey(loaded::openVault) } else null
         return Startup(
             loaded,
             status.group,
             status.joined,
             if (status.joined) null else runCatching { loaded.request() }.getOrNull(),
             if (status.joined) null else runCatching { loaded.requestCode() }.getOrNull(),
-            if (status.joined) runCatching { withCatalogKey { loaded.openCatalog(it) } } else null,
+            vault,
+            runCatching { vault?.getOrNull()?.pending ?: withCatalogKey(loaded::pending) },
         )
     }
 
@@ -245,7 +295,8 @@ internal class HomeState(
         joined = startup.joined
         request = startup.request
         requestCode = startup.requestCode
-        startup.catalog?.onSuccess(::showCatalog)?.onFailure(::showError)
+        startup.pending.onSuccess { pendingChanges = it }
+        startup.vault?.onSuccess(::showVault)?.onFailure(::showError)
     }
 
     fun initialize() {
@@ -292,7 +343,8 @@ internal class HomeState(
             biometricEnabled = false
             request = null
             requestCode = null
-            showCatalog(null)
+            closeVault()
+            pendingChanges = emptyList()
             navigation.reset()
             retiredDeviceID = oldDeviceID
             message = R.string.reenroll_next_steps
@@ -322,27 +374,56 @@ internal class HomeState(
         operation({
             withCatalogKey { ck ->
                 target.join(candidate, ck)
-                runCatching { target.openCatalog(ck) }
+                runCatching { target.openVault(ck) }
             }
         }) { opened ->
             joined = true
-            opened.onSuccess(::showCatalog).onFailure(::showError)
+            opened.onSuccess(::showVault).onFailure(::showError)
         }
     }
 
     fun sync() {
         val target = device ?: return
-        operation({
-            withCatalogKey { ck ->
-                target.sync(ck)
-                val catalog = target.openCatalog(ck)
-                catalog to target.pending(ck)
-            }
-        }) { (catalog, pending) ->
-            showCatalog(catalog, refreshPending = false)
-            consumePending(target, pending)
+        operation(
+            {
+                withCatalogKey { ck ->
+                    target.sync(ck)
+                    target.openVault(ck)
+                }
+            },
+            ::showVault,
+        )
+    }
+
+    // Pending changes.
+
+    /** Sends an unconfirmed change again; the result is the state the refreshed list shows. */
+    fun resend(change: PendingChange) = changePending { target, ck -> target.resend(change.id, ck) }
+
+    fun discard(change: PendingChange) = changePending { target, ck ->
+        target.discard(change.id, ck)
+    }
+
+    private fun changePending(work: (ReaderDevice, ByteArray) -> Unit) {
+        val target = device ?: return
+        begin()
+        runWork({ withCatalogKey { ck -> work(target, ck) } }) { result ->
+            busy = false
+            result.onFailure(::showError)
+            refreshVault()
         }
     }
+
+    /** Opens the text of a change that was not applied, to send it again. */
+    fun editAgain(change: PendingChange) = request(SecretAction.LoadForEdit(localEntry(change)))
+
+    fun delete(entry: CatalogEntry) =
+        request(
+            SecretAction.Propose(
+                ProposedChange("delete", entryId = entry.id, base = entry.sha256),
+                ByteArray(0),
+            )
+        )
 
     /** Closes the catalog even if clearing fails part way, because the cache may be incomplete. */
     fun clearCache() {
@@ -350,7 +431,7 @@ internal class HomeState(
         begin()
         runWork({ target.clearCache() }) { result ->
             busy = false
-            showCatalog(null)
+            closeVault()
             navigation.reset()
             result.onFailure(::showError)
         }
@@ -360,19 +441,19 @@ internal class HomeState(
         target.setAddress(address, host)
         withCatalogKey { ck ->
             target.sync(ck)
-            target.openCatalog(ck)
+            target.openVault(ck)
         }
     }
 
     fun moveCode(candidate: JoinCandidate) = move { target ->
         withCatalogKey { ck ->
             target.join(candidate, ck)
-            target.openCatalog(ck)
+            target.openVault(ck)
         }
     }
 
     /** A failed move keeps the saved state, which is loaded again. */
-    private fun move(change: (ReaderDevice) -> CatalogIndex) {
+    private fun move(change: (ReaderDevice) -> VaultView) {
         val target = device ?: return
         begin()
         runWork({
@@ -387,7 +468,7 @@ internal class HomeState(
                     device = current
                     moved
                         .onSuccess {
-                            showCatalog(it)
+                            showVault(it)
                             navigation.showStatus = false
                         }
                         .onFailure(::showError)
@@ -427,19 +508,21 @@ internal class HomeState(
                     action.forget()
                     return
                 }
-        val path = proposalPath(action)
+        val entry = navigation.selected
         val token = operationEpoch.capture()
         begin()
-        runWork({ withCatalogKey { ck -> performSecretAction(target, path, key, action, ck) } }) {
+        runWork({ withCatalogKey { ck -> performSecretAction(target, entry, key, action, ck) } }) {
             result ->
             busy = false
-            checkDownloaded(path, again = true)
+            afterAction(action, entry)
             result
                 .onSuccess { value ->
                     deliverIfCurrent(
                         operationEpoch,
                         token,
-                        { unlocked === key && session.isValid() },
+                        {
+                            unlocked === key && session.isValid() && stillCurrent(action, entry)
+                        },
                         value,
                         ::showActionResult,
                         ::forgetActionResult,
@@ -470,8 +553,16 @@ internal class HomeState(
         return true
     }
 
-    private fun proposalPath(action: SecretAction): String =
-        (action as? SecretAction.Propose)?.path ?: navigation.selected?.path ?: ""
+    /** A value belongs to the version it was read from, so another open version discards it. */
+    private fun stillCurrent(action: SecretAction, entry: CatalogEntry?): Boolean =
+        action is SecretAction.Propose || navigation.selected == entry
+
+    private fun afterAction(action: SecretAction, entry: CatalogEntry?) {
+        if (action is SecretAction.Propose) refreshVault()
+        else if (entry != null && entry.localChange == null) {
+            checkDownloaded(entry.path, again = true)
+        }
+    }
 
     fun cancelUnlock() = clearUnlock()
 
@@ -493,8 +584,19 @@ internal class HomeState(
         val entry = draft.entry
         val bytes = text.toByteArray(Charsets.UTF_8)
         request(
-            if (entry == null) SecretAction.Propose("create", "", path, bytes)
-            else SecretAction.Propose("update", entry.id, entry.path, bytes)
+            SecretAction.Propose(
+                if (entry == null) {
+                    ProposedChange("create", path = path, replaces = draft.replaces)
+                } else {
+                    ProposedChange(
+                        "update",
+                        entryId = entry.id,
+                        base = entry.sha256,
+                        replaces = draft.replaces,
+                    )
+                },
+                bytes,
+            )
         )
     }
 
@@ -615,7 +717,7 @@ internal class HomeState(
         obtainKey: () -> UnlockedKey,
     ) {
         val target = device
-        val path = (action as? SecretAction.Propose)?.path ?: navigation.selected?.path.orEmpty()
+        val entry = navigation.selected
         val keep = retentionMillis > 0
         begin()
         runWork({
@@ -623,7 +725,7 @@ internal class HomeState(
             try {
                 checkNotNull(target)
                 val result = withCatalogKey { ck ->
-                    performSecretAction(target, path, key, action, ck)
+                    performSecretAction(target, entry, key, action, ck)
                 }
                 UnlockedAction(key.takeIf { keep }, result).also { if (!keep) key.wipe() }
             } catch (error: Exception) {
@@ -634,13 +736,13 @@ internal class HomeState(
             }
         }) { outcome ->
             busy = false
-            if (action !is SecretAction.Propose) checkDownloaded(path, again = true)
+            afterAction(action, entry)
             outcome
                 .onSuccess { completed ->
                     deliverIfCurrent(
                         operationEpoch,
                         token,
-                        { action is SecretAction.Propose || navigation.selected?.path == path },
+                        { stillCurrent(action, entry) },
                         completed,
                         deliver = {
                             adoptKey(it.key)
@@ -678,32 +780,19 @@ internal class HomeState(
                 storedText = result.bytes.toString(Charsets.UTF_8)
                 result.bytes.fill(0)
             }
-            SecretActionResult.ProposalSent -> {
+            is SecretActionResult.ProposalSent -> {
                 clearEditor()
-                message = R.string.proposal_waiting
-                refreshPending()
+                message =
+                    if (result.state == PendingState.WAITING) R.string.proposal_waiting
+                    else R.string.proposal_not_confirmed
             }
             is SecretActionResult.EditText -> {
-                editor = EntryDraft(result.entry, result.entry.path, result.bytes.decodeToString())
+                val text = result.bytes.decodeToString()
                 result.bytes.fill(0)
-            }
-        }
-    }
-
-    private fun refreshPending() {
-        val target = device ?: return
-        runWork({ withCatalogKey(target::pending) }) { result ->
-            result.onSuccess { consumePending(target, it) }.onFailure(::showError)
-        }
-    }
-
-    private fun consumePending(target: ReaderDevice, pending: List<PendingProposal>) {
-        val resolved = pending.filter { it.status != "pending" }
-        pendingProposals = pending.filter { it.status == "pending" }
-        if (resolved.any(::proposalNotApplied)) message = R.string.proposal_not_applied
-        if (resolved.isNotEmpty()) {
-            runWork({ target.resolvePending(resolved.map { it.id }) }) { result ->
-                result.onFailure(::showError)
+                val entry = result.entry
+                editor =
+                    if (entry.localChange == null) EntryDraft(entry, entry.path, text)
+                    else draftAgain(entry, index?.approvedEntry(entry.id), text)
             }
         }
     }

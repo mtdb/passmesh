@@ -1,27 +1,26 @@
 package io.github.mtdb.passmesh.core
 
+import io.github.mtdb.passmesh.go.mobile.Change
 import io.github.mtdb.passmesh.go.mobile.Device
 import io.github.mtdb.passmesh.go.mobile.HostKey
 import io.github.mtdb.passmesh.go.mobile.JoinCode
 import io.github.mtdb.passmesh.go.mobile.Mobile
+import io.github.mtdb.passmesh.go.mobile.Secret
 import io.github.mtdb.passmesh.go.mobile.SecretKey
-import org.json.JSONArray
 
-/** The names of one entry, copied from a verified catalog. It never holds field values. */
+/**
+ * The names of one entry and where its values come from. It never holds field values.
+ *
+ * Without a [localChange] it is an approved entry of a verified catalog. With one, it is this
+ * phone's own version from that pending change, which nobody has approved. A read uses exactly that
+ * source and never the other one.
+ */
 data class CatalogEntry(
     val path: String,
     val fields: List<String>,
     val id: String = "",
     val sha256: String = "",
-)
-
-data class PendingProposal(
-    val id: String,
-    val operation: String,
-    val entryId: String,
-    val path: String,
-    val seq: Long,
-    val status: String = "pending",
+    val localChange: String? = null,
 )
 
 /** Why an entry's text cannot be read; see [EntryTextCheck]. */
@@ -178,45 +177,38 @@ object Reader {
 class ReaderDevice internal constructor(private val native: Device) {
     fun access(): String = coreCall { native.access() }
 
-    fun pending(ck: ByteArray): List<PendingProposal> = coreCall {
-        val bytes = native.pending(ck)
-        try {
-            val array = JSONArray(bytes.toString(Charsets.UTF_8))
-            (0 until array.length()).map { i ->
-                val item = array.getJSONObject(i)
-                PendingProposal(
-                    item.getString("id"),
-                    item.getString("op"),
-                    item.getString("entry_id"),
-                    item.getString("path"),
-                    item.getLong("seq"),
-                    item.optString("status", "pending"),
-                )
+    fun pending(ck: ByteArray): List<PendingChange> = coreCall {
+        parsePending(native.pending(ck).toString(Charsets.UTF_8))
+    }
+
+    /**
+     * Saves [change] on this phone and sends it. [text] is the entry as the CLI's `edit` shows it,
+     * and empty for a delete; the caller clears it. The result is [PendingState.WAITING], or
+     * [PendingState.SENDING] if the delivery is not confirmed.
+     */
+    fun propose(
+        change: ProposedChange,
+        text: ByteArray,
+        key: UnlockedKey,
+        ck: ByteArray,
+    ): PendingState = coreCall {
+        val request =
+            Change().apply {
+                op = change.operation
+                entryID = change.entryId
+                base = change.base
+                path = change.path
+                replaces = change.replaces
             }
-        } finally {
-            bytes.fill(0)
-        }
+        pendingState(native.propose(request, text, key.native, ck).state)
     }
 
-    fun resolvePending(ids: List<String>) = coreCall {
-        native.resolvePending(JSONArray(ids).toString().toByteArray(Charsets.UTF_8))
+    /** Sends an unconfirmed change again if it did not arrive. It needs no SK. */
+    fun resend(changeId: String, ck: ByteArray) {
+        coreCall { native.resend(changeId, ck) }
     }
 
-    /** [text] is the entry as the CLI's `edit` shows it; the caller clears it. */
-    fun proposeCreate(path: String, text: ByteArray, key: UnlockedKey, ck: ByteArray): String =
-        coreCall {
-            native.propose("create", "", path, text, key.native, ck)
-        }
-
-    /** [text] is the entry as the CLI's `edit` shows it; the caller clears it. */
-    fun proposeUpdate(entryId: String, text: ByteArray, key: UnlockedKey, ck: ByteArray): String =
-        coreCall {
-            native.propose("update", entryId, "", text, key.native, ck)
-        }
-
-    fun proposeDelete(entryId: String, key: UnlockedKey, ck: ByteArray): String = coreCall {
-        native.propose("delete", entryId, "", ByteArray(0), key.native, ck)
-    }
+    fun discard(changeId: String, ck: ByteArray) = coreCall { native.discard(changeId, ck) }
 
     fun request(): String = coreCall { native.request() }
 
@@ -269,30 +261,41 @@ class ReaderDevice internal constructor(private val native: Device) {
 
     fun isDownloaded(path: String): Boolean = coreCall { native.isDownloaded(path) }
 
-    fun field(path: String, name: String, key: UnlockedKey): VerifiedField = coreCall {
-        val secret = native.openEntry(path, key.native)
-        try {
+    /** Reads one field of [entry] from exactly the source that [entry] names. */
+    fun field(entry: CatalogEntry, name: String, key: UnlockedKey, ck: ByteArray): VerifiedField =
+        withSecret(entry, key, ck) { secret ->
             val count = secret.fieldCount()
             require(count in 0..Int.MAX_VALUE.toLong())
             val index =
                 (0 until count.toInt()).firstOrNull { secret.fieldName(it.toLong()) == name }
                     ?: throw CoreException(CoreFailure.NOT_FOUND)
             VerifiedField(secret.fieldValue(index.toLong()), name == "otp")
-        } finally {
-            secret.forget()
         }
-    }
 
-    fun storedText(path: String, key: UnlockedKey): ByteArray = coreCall {
-        val secret = native.openEntry(path, key.native)
-        try {
+    /** The text of [entry] from exactly the source that [entry] names. */
+    fun storedText(entry: CatalogEntry, key: UnlockedKey, ck: ByteArray): ByteArray =
+        withSecret(entry, key, ck) { secret ->
             try {
-                secret.storedText()
+                coreCall { secret.storedText() }
             } catch (error: CoreException) {
                 if (error.failure == CoreFailure.INVALID)
                     throw CoreException(CoreFailure.STORED_FORMAT)
                 throw error
             }
+        }
+
+    private fun <T> withSecret(
+        entry: CatalogEntry,
+        key: UnlockedKey,
+        ck: ByteArray,
+        use: (Secret) -> T,
+    ): T = coreCall {
+        val change = entry.localChange
+        val secret =
+            if (change == null) native.openEntry(entry.path, key.native)
+            else native.openLocal(change, key.native, ck)
+        try {
+            use(secret)
         } finally {
             secret.forget()
         }

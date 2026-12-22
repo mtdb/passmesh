@@ -1,4 +1,5 @@
-// Package inbox writes proposals to a device's own inbox branch.
+// Package inbox writes proposals to a device's own inbox branch and lists the
+// proposals on it. It touches no other branch.
 package inbox
 
 import (
@@ -6,16 +7,17 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/config"
-	"github.com/go-git/go-git/v5/plumbing"
-	gogitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"golang.org/x/crypto/ssh"
 )
 
 var (
 	ErrHostKey = errors.New("the server's host key is not trusted")
-	ErrPush    = errors.New("the proposal push was rejected")
+	// ErrPush reports a proposal that was certainly not published: the server
+	// refused the branch update, or it was never sent.
+	ErrPush = errors.New("the proposal push was rejected")
+	// ErrUncertain reports a branch update that was sent without a readable
+	// answer, so the proposal may have been published.
+	ErrUncertain = errors.New("the proposal push has no confirmed result")
 )
 
 // Remote contains the pinned SSH authentication material for a repository.
@@ -26,7 +28,9 @@ type Remote struct {
 }
 
 // Push adds one proposal and pushes only refs/heads/inbox/<deviceID>.
-// The repository branch is created from its current remote tip, if present.
+// The repository branch is created from its current remote tip, if present. A
+// branch that already holds the proposal is left as it is, and that is success.
+// Every error except ErrUncertain means that the proposal was not published.
 func Push(ctx context.Context, remote Remote, deviceID, proposalID string, proposal []byte) error {
 	if !validProposal(deviceID, proposalID, proposal) {
 		return errors.New("invalid proposal")
@@ -52,17 +56,12 @@ func pushProposal(ctx context.Context, remote Remote, deviceID, proposalID strin
 	if err != nil {
 		return err
 	}
+	if delivered, err := holdsProposal(repo, parent, proposalID); err != nil || delivered {
+		return err
+	}
 	commit, err := writeProposal(repo, branch, parent, proposalID, proposal)
 	if err != nil {
 		return fmt.Errorf("prepare proposal commit: %w", err)
 	}
-	return pushInboxCommit(ctx, refs, auth, branch, commit)
-}
-
-func pushInboxCommit(ctx context.Context, refs *git.Remote, auth *gogitssh.PublicKeys, branch string, commit plumbing.Hash) error {
-	err := refs.PushContext(ctx, &git.PushOptions{Auth: auth, RefSpecs: []config.RefSpec{config.RefSpec(commit.String() + ":" + branch)}})
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrPush, err)
-	}
-	return nil
+	return publish(ctx, repo.Storer, remote.URL, auth, update{branch: branch, parent: parent, commit: commit})
 }

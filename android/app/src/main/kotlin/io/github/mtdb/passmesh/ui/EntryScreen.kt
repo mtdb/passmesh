@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.PendingChange
 import io.github.mtdb.passmesh.core.VerifiedField
 import kotlinx.coroutines.delay
 
@@ -97,14 +98,17 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
     var expanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val selected = home.navigation.selected
+    val change = selected?.let { changeOf(it, home.pendingChanges) }
     val close = { expanded = false }
     Box {
         ActionIcon(R.drawable.ic_more_vert, R.string.more_options, !home.busy) { expanded = true }
         DropdownMenu(expanded = expanded, onDismissRequest = close) {
             if (rawVisible) MenuItem(R.string.hide, close, onClick = onHideRaw)
-            else MenuItem(R.string.show_as_stored, close) { home.request(SecretAction.ShowStored) }
+            else if (change == null || selected.localChange == null || change.hasLocal) {
+                MenuItem(R.string.show_as_stored, close) { home.request(SecretAction.ShowStored) }
+            }
             MenuItem(R.string.copy_entry_path, close, onClick = home::copyEntryPath)
-            if (home.device?.access() == "write" && selected != null) {
+            if (writerCanPropose(home.accessLevel) && selected != null && change == null) {
                 MenuItem(R.string.edit_entry, close) {
                     home.request(SecretAction.LoadForEdit(selected))
                 }
@@ -127,9 +131,7 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        home.request(
-                            SecretAction.Propose("delete", selected.id, selected.path, ByteArray(0))
-                        )
+                        home.delete(selected)
                     }
                 ) {
                     Text(stringResource(R.string.delete_entry))
@@ -163,6 +165,7 @@ private fun MenuItem(label: Int, close: () -> Unit, enabled: Boolean = true, onC
 @Composable
 internal fun EntryRoute(home: HomeState) {
     val entry = home.navigation.selected ?: return
+    val change = changeOf(entry, home.pendingChanges)
     val storedText = home.storedText
     var nowSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     OtpExpiryEffect(home.revealed, home.retentionMillis, home::hide) { nowSeconds = it }
@@ -176,15 +179,7 @@ internal fun EntryRoute(home: HomeState) {
             )
         }
         item(key = "field-count") { FieldCount(entry) }
-        if (home.pendingProposals.any { it.entryId == entry.id }) {
-            item(key = "pending") {
-                Text(
-                    stringResource(R.string.waiting_for_master),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
+        if (change != null) item(key = "pending") { EntryChange(home, entry, change) }
         item(key = "message") { HomeMessage(home, Modifier.padding(horizontal = 16.dp)) }
         if (storedText != null) {
             item(key = "raw-text") { RawText(storedText, home::hideStored) }
@@ -203,8 +198,10 @@ internal fun EntryRoute(home: HomeState) {
                     onCopy = { home.request(SecretAction.Copy(field)) },
                 )
             }
-            item(key = "show-as-stored") {
-                ShowAsStoredRow(enabled = !home.busy) { home.request(SecretAction.ShowStored) }
+            if (entry.localChange == null || change?.hasLocal == true) {
+                item(key = "show-as-stored") {
+                    ShowAsStoredRow(enabled = !home.busy) { home.request(SecretAction.ShowStored) }
+                }
             }
         }
     }
@@ -243,6 +240,32 @@ internal fun SecretDialogs(home: HomeState) {
                 else passphrase.fill(0)
             },
         )
+    }
+}
+
+/** The state of the open entry's [change], which version is shown, and the switch to the other. */
+@Composable
+private fun EntryChange(home: HomeState, entry: CatalogEntry, change: PendingChange) {
+    val local = entry.localChange != null
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        ChangeState(change)
+        if (change.operation != "delete") {
+            Text(
+                stringResource(
+                    if (local) R.string.showing_your_version else R.string.showing_approved_version
+                )
+            )
+        }
+        val other = home.index?.let { otherVersion(entry, it, home.pendingChanges) }
+        if (other != null) {
+            TextButton(onClick = { home.showVersion(other) }, enabled = !home.busy) {
+                Text(
+                    stringResource(
+                        if (local) R.string.show_approved_version else R.string.show_your_version
+                    )
+                )
+            }
+        }
     }
 }
 

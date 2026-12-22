@@ -7,11 +7,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.mtdb.passmesh.core.Reader
-import io.github.mtdb.passmesh.keys.CatalogKeyStore
-import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,8 +31,6 @@ class DelayedSshReadTest {
     private val context = instrumentation.targetContext
     private val arguments = InstrumentationRegistry.getArguments()
 
-    private val passphrase = "passmesh-test".toByteArray()
-
     @Test
     fun lateResultsAfterTheSessionEndsAreDiscarded() {
         val url = arguments.getString("passmesh.ssh.url").orEmpty()
@@ -50,18 +44,18 @@ class DelayedSshReadTest {
             instrumentation.startActivitySync(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-        stageSampleDevice(root, aliasPrefix)
+        SampleDevice.stage(root, aliasPrefix)
         val home = HomeState(context, root, aliasPrefix)
         try {
             runOnMain { home.initialize() }
-            awaitIdle(home)
+            SampleDevice.awaitIdle(home)
             assertNull(home.message)
 
-            val master = sampleField("master_fingerprint")
+            val master = SampleDevice.field("master_fingerprint")
             val host = Reader.probeHost(url)
             val candidate = Reader.manualJoinCode(url, master, host)
             runOnMain { home.join(candidate) }
-            awaitIdle(home)
+            SampleDevice.awaitIdle(home)
             assertNull(home.message)
             assertNotNull(home.index)
 
@@ -107,17 +101,17 @@ class DelayedSshReadTest {
     ) {
         val path = "dev/github"
         runOnMain { home.clearCache() }
-        awaitIdle(home)
+        SampleDevice.awaitIdle(home)
         assertNull(home.index)
         runOnMain { home.sync() }
-        awaitIdle(home)
+        SampleDevice.awaitIdle(home)
         assertNull(home.message)
         val entry = requireNotNull(home.index).entry(path)
         runOnMain {
             home.navigation.selected = entry
             home.checkDownloaded(path)
         }
-        awaitCondition("the download indicator") { home.downloaded[path] != null }
+        SampleDevice.awaitCondition("the download indicator") { home.downloaded[path] != null }
         assertEquals(false, home.downloaded[path])
 
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -127,7 +121,7 @@ class DelayedSshReadTest {
         runOnMain {
             home.request(action)
             assertEquals(UnlockStage.PASSPHRASE, home.unlockFlow.current?.stage)
-            home.unlockWithPassphrase(passphrase.copyOf())
+            home.unlockWithPassphrase(SampleDevice.passphrase())
         }
         // The unlock is quick and the SSH fetch is delayed, so this lands inside the Go call.
         SystemClock.sleep(delayMillis / 2)
@@ -138,7 +132,7 @@ class DelayedSshReadTest {
             home.lock()
         }
         assertTrue("the SSH read ended before the session lock", busyAtLock)
-        awaitCondition("the delayed read to finish") { home.downloaded[path] == true }
+        SampleDevice.awaitCondition("the delayed read to finish") { home.downloaded[path] == true }
         val elapsed = SystemClock.elapsedRealtime() - started
         assertTrue("the read was not delayed by the server: ${elapsed}ms", elapsed >= delayMillis)
         runOnMain { assertFalse(home.busy) }
@@ -151,54 +145,6 @@ class DelayedSshReadTest {
         }
     }
 
-    /** Stages the sample reader's device files, wrapping its CK in this test's Keystore alias. */
-    private fun stageSampleDevice(root: File, aliasPrefix: String) {
-        val device = File(root, "device")
-        check(device.mkdirs())
-        write(
-            File(device, "device.json"),
-            """{"schema":1,"device_id":"${sampleField("reader_id")}","name":"delayed read"}""",
-        )
-        copyAsset("keys/reader-sk.asc", File(device, "sk.asc"))
-        val sshKey = File(device, "ssh_key")
-        copyAsset("keys/reader-ssh", sshKey)
-        check(sshKey.setReadable(false, false) && sshKey.setWritable(false, false))
-        check(sshKey.setReadable(true, true) && sshKey.setWritable(true, true))
-
-        // Unlock the sample's locked CK through the Go core, as the app does for SK.
-        val scratch = File(root, "ck-scratch")
-        check(scratch.mkdirs())
-        copyAsset("keys/reader-ck.asc", File(scratch, "sk.asc"))
-        val key = Reader.unlock(scratch.path, passphrase.copyOf())
-        val ck =
-            try {
-                key.serialize()
-            } finally {
-                key.wipe()
-            }
-        scratch.deleteRecursively()
-        try {
-            CatalogKeyStore(File(device, "ck.enc"), "$aliasPrefix.catalog-key").create(ck)
-        } finally {
-            ck.fill(0)
-        }
-    }
-
-    private fun sampleField(name: String): String =
-        instrumentation.context.assets.open("sample.json").bufferedReader().use {
-            JSONObject(it.readText()).getString(name)
-        }
-
-    private fun copyAsset(name: String, target: File) {
-        instrumentation.context.assets.open(name).use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        }
-    }
-
-    private fun write(file: File, text: String) {
-        file.writeText(text)
-    }
-
     private fun clipboardText(): String? =
         context
             .getSystemService(ClipboardManager::class.java)
@@ -209,21 +155,6 @@ class DelayedSshReadTest {
 
     private fun runOnMain(block: () -> Unit) {
         instrumentation.runOnMainSync(block)
-    }
-
-    private fun awaitIdle(home: HomeState) {
-        awaitCondition("the operation to finish") { !home.busy }
-    }
-
-    private fun awaitCondition(message: String, condition: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + TimeUnit.SECONDS.toMillis(40)
-        while (SystemClock.uptimeMillis() < deadline) {
-            var done = false
-            runOnMain { done = condition() }
-            if (done) return
-            SystemClock.sleep(50)
-        }
-        throw AssertionError("Timed out waiting for $message")
     }
 
     private companion object {

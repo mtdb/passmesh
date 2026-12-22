@@ -16,6 +16,9 @@ enum class CoreFailure {
     UNSUPPORTED,
     NOT_FOUND,
     STORED_FORMAT,
+    PENDING_CHANGE,
+    UNDELIVERED,
+    NOT_SENT,
     UNKNOWN,
 }
 
@@ -34,6 +37,9 @@ internal fun classifyFailure(message: String?): CoreFailure =
         "passphrase" -> CoreFailure.PASSPHRASE
         "unsupported" -> CoreFailure.UNSUPPORTED
         "not-found" -> CoreFailure.NOT_FOUND
+        "pending" -> CoreFailure.PENDING_CHANGE
+        "undelivered" -> CoreFailure.UNDELIVERED
+        "not-sent" -> CoreFailure.NOT_SENT
         else -> CoreFailure.UNKNOWN
     }
 

@@ -255,3 +255,29 @@ func TestParsePublic(t *testing.T) {
 		}
 	}
 }
+
+// OpenOwn accepts only messages that the key itself signed, and Open still
+// rejects them.
+func TestOpenOwn(t *testing.T) {
+	own, ownPublic := newKey(t)
+	other, otherPublic := newKey(t)
+	sealed, err := SealOwn([]byte("local"), own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := OpenOwn(sealed, own, 100); err != nil || string(plain) != "local" {
+		t.Fatalf("OpenOwn = %q, %v", plain, err)
+	}
+	if _, err := Open(sealed, own, otherPublic, 100); !errors.Is(err, ErrVerify) {
+		t.Errorf("Open accepted the device's own signature: %v", err)
+	}
+	for name, signers := range map[string][]*PrivateKey{"another key": {other}, "two signatures": {own, other}} {
+		forged, err := SealSignedBy([]byte("local"), signers, []*PublicKey{ownPublic})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plain, err := OpenOwn(forged, own, 100); !errors.Is(err, ErrVerify) || plain != nil {
+			t.Errorf("%s: OpenOwn = %q, %v", name, plain, err)
+		}
+	}
+}

@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
+import io.github.mtdb.passmesh.core.ProposedChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -111,7 +112,7 @@ class UnlockFlowTest {
         val flow = UnlockFlow()
         val fields = "secret form values".toByteArray()
         flow.start(
-            SecretAction.Propose("create", "", "example/site", fields),
+            SecretAction.Propose(ProposedChange("create", path = "example/site"), fields),
             biometricEnabled = true,
         )
 

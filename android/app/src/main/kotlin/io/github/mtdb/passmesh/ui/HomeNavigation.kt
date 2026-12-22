@@ -17,15 +17,22 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
     var query by mutableStateOf("")
     var selected by mutableStateOf<CatalogEntry?>(null)
     var showStatus by mutableStateOf(false)
+    var showUnapplied by mutableStateOf(false)
 
     val canGoBack: Boolean
-        get() = showStatus || selected != null || query.isNotEmpty() || currentFolder.isNotEmpty()
+        get() =
+            showStatus ||
+                selected != null ||
+                showUnapplied ||
+                query.isNotEmpty() ||
+                currentFolder.isNotEmpty()
 
     /** Goes back one step. The order follows the screens stacked in `HomeRoute`. */
     fun back() {
         when {
             showStatus -> showStatus = false
             selected != null -> closeEntry()
+            showUnapplied -> showUnapplied = false
             query.isNotEmpty() -> query = ""
             currentFolder.isNotEmpty() -> up()
         }
@@ -44,6 +51,7 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
     /** Opens a breadcrumb destination and clears the active entry before showing its folder. */
     fun openFolder(folder: String) {
         if (selected != null) closeEntry()
+        showUnapplied = false
         currentFolder = folder
     }
 
@@ -62,5 +70,6 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
         currentFolder = ""
         query = ""
         showStatus = false
+        showUnapplied = false
     }
 }

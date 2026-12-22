@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the A8 delayed-SSH-read instrumentation test
-# (DelayedSshReadTest) against a throwaway local sshd that serves the sample
-# vault and delays every SSH command.
+# Runs the A8 delayed-SSH-read and A28 pending-change instrumentation tests
+# (DelayedSshReadTest and PendingChangeTest) against a throwaway local sshd that
+# serves the sample vault and delays every SSH command.
 #
 # Usage: scripts/check-android-delay.sh [DELAY_MILLIS]
 # Needs: a booted emulator or device, ANDROID_HOME, sshd, git, ssh-keygen and
@@ -43,7 +43,7 @@ cleanup() {
 trap cleanup EXIT
 
 # The sample vault and its bare repository.
-(cd "$root" && go test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample") >/dev/null
+(cd "$root" && go test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample" -writer) >/dev/null
 work=$tmp/work
 mkdir -p "$work"
 cp -a "$tmp/sample/repository/." "$work/"
@@ -97,6 +97,6 @@ url="ssh://$(id -un)@127.0.0.1:$port$tmp/vault.git"
 
 "$root/android/gradlew" --project-dir "$root/android" connectedDebugAndroidTest \
   -Ppassmesh.sample="$tmp/sample" \
-  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest,io.github.mtdb.passmesh.ui.PendingChangeTest \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.url="$url" \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.delay="$delay"

@@ -1,6 +1,6 @@
 # Plan: local access to pending changes — Android app
 
-**Status:** decisions approved, 22 December 2026; not implemented. Read the
+**Status:** implemented on `feat/pending-local`, 22 December 2026. Read the
 [shared design](pending-local-shared.md) first; it defines the trust boundary,
 record, states, submission order and approved decisions D1–D6.
 
@@ -29,7 +29,7 @@ the change is not applied, its text stays available until the user discards it.
 - **Bound API.** `Pending` also returns the state and whether a local copy
   exists. Add calls to read a local change with SK, resend and discard. Local
   reads are separate calls from approved reads, so Kotlin always knows the
-  source. `ResolvePending` no longer removes unapplied records.
+  source. `Pending` removes only applied records and replaces `ResolvePending`.
 - **Import boundaries** stay as they are, and no dependency is added.
 
 ## 3. Kotlin (`core`, `ui`)

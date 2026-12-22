@@ -38,6 +38,8 @@ internal fun StatusRoute(home: HomeState) {
     }
     Text(stringResource(R.string.status), style = MaterialTheme.typography.titleLarge)
     status?.let { StatusDetails(it, locked = home.unlocked == null) }
+    val unapplied = unappliedChanges(home.pendingChanges).size
+    Text(stringResource(R.string.status_unapplied, unapplied))
     RetentionSelector(home.retentionMillis, home.busy, home::changeRetention)
     Button(onClick = { confirmClear = true }, enabled = !home.busy) {
         Text(stringResource(R.string.clear_cache))

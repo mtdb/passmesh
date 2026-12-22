@@ -60,10 +60,15 @@ import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.TextProblem
 
 /**
- * What the editor opens with: the entry being changed, or null for a new one, its path and its text
- * as the CLI's `edit` shows it.
+ * What the editor opens with: the approved entry being changed, or null for a new one, its path and
+ * its text as the CLI's `edit` shows it. [replaces] is the unapplied change that saving replaces.
  */
-internal data class EntryDraft(val entry: CatalogEntry?, val path: String, val text: String)
+internal data class EntryDraft(
+    val entry: CatalogEntry?,
+    val path: String,
+    val text: String,
+    val replaces: String = "",
+)
 
 internal fun initialCreatePath(folder: String): String = if (folder.isEmpty()) "" else "$folder/"
 
@@ -86,9 +91,15 @@ private class EditorForm(val draft: EntryDraft) {
     val changed: Boolean
         get() = path != draft.path || text != draft.text
 
-    /** A new entry can be saved as soon as it parses; a changed one only once it differs. */
+    /**
+     * A new entry, or an unapplied change that is sent again, can be saved as soon as it parses; a
+     * changed one only once it differs.
+     */
     val canSave: Boolean
-        get() = check.problem == null && pathValid && (creating || changed)
+        get() =
+            check.problem == null &&
+                pathValid &&
+                (creating || changed || draft.replaces.isNotEmpty())
 }
 
 /**
@@ -145,6 +156,9 @@ private fun EditorBody(home: HomeState, form: EditorForm, padding: PaddingValues
     ) {
         if (home.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         HomeMessage(home)
+        if (!form.creating && form.draft.replaces.isNotEmpty()) {
+            Text(stringResource(R.string.edit_again_warning))
+        }
         IncognitoKeyboard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (form.creating) {

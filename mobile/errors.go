@@ -42,6 +42,13 @@ const (
 	CodeUnsupported = "unsupported"
 	// CodeNotFound is an entry that is not in the catalog.
 	CodeNotFound = "not-found"
+	// CodePending is an entry or path that already has a change waiting.
+	CodePending = "pending"
+	// CodeUndelivered is an earlier change whose delivery is not confirmed,
+	// which must be sent again or discarded first.
+	CodeUndelivered = "undelivered"
+	// CodeNotSent is a change that the server refused; nothing was published.
+	CodeNotSent = "not-sent"
 )
 
 // codedError is an error with its code.

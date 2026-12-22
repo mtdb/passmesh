@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -55,7 +56,8 @@ import io.github.mtdb.passmesh.R
 
 /**
  * The catalog's app bar: the app name at the top of the catalog, otherwise the folder's own name
- * with an Up icon. Lock stays one tap away; Status is in the overflow menu.
+ * with an Up icon. Lock stays one tap away; Status is in the overflow menu, and so are the
+ * unapplied changes when there are any.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,6 +69,7 @@ internal fun CatalogTopAppBar(
     onSync: () -> Unit,
     onLock: () -> Unit,
     onStatus: () -> Unit,
+    onUnapplied: (() -> Unit)?,
 ) {
     TopAppBar(
         title = {
@@ -84,7 +87,7 @@ internal fun CatalogTopAppBar(
         actions = {
             TooltipIconButton(R.drawable.ic_sync, R.string.sync, onSync, !busy)
             TooltipIconButton(lockIcon(unlocked), lockLabel(unlocked), onLock, !busy)
-            OverflowMenu(busy, onStatus)
+            OverflowMenu(busy, onStatus, onUnapplied)
         },
     )
 }
@@ -101,7 +104,7 @@ internal fun PassmeshName(
 }
 
 @Composable
-private fun OverflowMenu(busy: Boolean, onStatus: () -> Unit) {
+private fun OverflowMenu(busy: Boolean, onStatus: () -> Unit, onUnapplied: (() -> Unit)?) {
     var expanded by remember { mutableStateOf(false) }
     TooltipIconButton(R.drawable.ic_more_vert, R.string.more_options, { expanded = true }, !busy)
     DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
@@ -112,6 +115,15 @@ private fun OverflowMenu(busy: Boolean, onStatus: () -> Unit) {
                 onStatus()
             },
         )
+        if (onUnapplied != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.unapplied_changes)) },
+                onClick = {
+                    expanded = false
+                    onUnapplied()
+                },
+            )
+        }
     }
 }
 
@@ -223,14 +235,22 @@ internal fun CatalogBreadcrumbs(
     }
 }
 
-/** A folder row: its local name, the number of entries below it and a chevron. */
+/** A folder row: its local name, the number of entries below it, any [state] and a chevron. */
 @Composable
-internal fun FolderListItem(name: String, secretCount: Int, onClick: () -> Unit) {
+internal fun FolderListItem(
+    name: String,
+    secretCount: Int,
+    @StringRes state: Int?,
+    onClick: () -> Unit,
+) {
     ListItem(
         headlineContent = { ItemName(name) },
         modifier = Modifier.clickable(onClick = onClick),
         supportingContent = {
-            Text(pluralStringResource(R.plurals.folder_secret_count, secretCount, secretCount))
+            ItemDetails(
+                pluralStringResource(R.plurals.folder_secret_count, secretCount, secretCount),
+                state,
+            )
         },
         leadingContent = {
             Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.folder))
@@ -240,13 +260,14 @@ internal fun FolderListItem(name: String, secretCount: Int, onClick: () -> Unit)
 }
 
 /**
- * An entry row: its name, the number of fields, the existing download status and a chevron. It
- * never shows field values.
+ * An entry row: its name, the number of fields, the [state] of a pending change, the download
+ * [status] and a chevron. It never shows field values.
  */
 @Composable
 internal fun EntryListItem(
     name: String,
     fieldCount: Int,
+    @StringRes state: Int?,
     onClick: () -> Unit,
     status: @Composable () -> Unit,
 ) {
@@ -254,7 +275,10 @@ internal fun EntryListItem(
         headlineContent = { ItemName(name) },
         modifier = Modifier.clickable(onClick = onClick),
         supportingContent = {
-            Text(pluralStringResource(R.plurals.entry_field_count, fieldCount, fieldCount))
+            ItemDetails(
+                pluralStringResource(R.plurals.entry_field_count, fieldCount, fieldCount),
+                state,
+            )
         },
         leadingContent = {
             Icon(painterResource(R.drawable.ic_key), stringResource(R.string.entry))
@@ -269,6 +293,16 @@ internal fun EntryListItem(
             }
         },
     )
+}
+
+@Composable
+private fun ItemDetails(count: String, @StringRes state: Int?) {
+    Column {
+        Text(count)
+        if (state != null) {
+            Text(stringResource(state), color = MaterialTheme.colorScheme.primary)
+        }
+    }
 }
 
 @Composable

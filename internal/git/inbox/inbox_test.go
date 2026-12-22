@@ -123,10 +123,10 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pushInboxCommit(context.Background(), otherRefs, auth, branch, other); err != nil {
+	if err := publish(context.Background(), otherRepo.Storer, remote.URL, auth, update{branch, otherParent, other}); err != nil {
 		t.Fatal(err)
 	}
-	err = pushInboxCommit(context.Background(), refs, auth, branch, stale)
+	err = publish(context.Background(), repo.Storer, remote.URL, auth, update{branch, parent, stale})
 	if !errors.Is(err, ErrPush) {
 		t.Fatalf("non-fast-forward Push error = %v, want ErrPush", err)
 	}

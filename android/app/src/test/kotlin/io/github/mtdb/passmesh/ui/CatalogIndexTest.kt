@@ -1,6 +1,8 @@
 package io.github.mtdb.passmesh.ui
 
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.PendingChange
+import io.github.mtdb.passmesh.core.PendingState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -72,5 +74,30 @@ class CatalogIndexTest {
         assertEquals(1_000, index.allEntries.size)
         assertEquals("accounts/998", index.entry("accounts/998")?.path)
         assertEquals(listOf(CatalogRow("accounts", true)), index.children(""))
+    }
+
+    @Test
+    fun pendingNewEntriesAreNormalRowsInFoldersCountsAndSearch() {
+        val create =
+            PendingChange(
+                "p1",
+                "create",
+                "new",
+                "dev/account",
+                PendingState.SENDING,
+                listOf("token"),
+                hasLocal = true,
+            )
+        val approved = CatalogEntry("dev/account", listOf("password"), "approved", "hash")
+        val index = CatalogIndex(listOf(approved), listOf(create))
+
+        // The new entry's path is taken, so both rows stay and each opens its own entry.
+        val rows = index.children("dev")
+        assertEquals(setOf("approved", "new"), rows.map { it.entryId }.toSet())
+        assertEquals(approved, index.entry(CatalogRow("dev/account", false, "approved")))
+        assertEquals("p1", index.entry(CatalogRow("dev/account", false, "new"))?.localChange)
+        assertEquals(approved, index.entry("dev/account"))
+        assertEquals(2, index.secretCount("dev"))
+        assertEquals(listOf("new"), index.search("token").map { it.id })
     }
 }

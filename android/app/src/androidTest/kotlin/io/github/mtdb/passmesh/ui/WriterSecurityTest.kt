@@ -2,6 +2,7 @@ package io.github.mtdb.passmesh.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.mtdb.passmesh.core.EntryTextCheck
+import io.github.mtdb.passmesh.core.ProposedChange
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.TextProblem
 import org.junit.Assert.assertEquals
@@ -22,7 +23,7 @@ class WriterSecurityTest {
     @Test
     fun aProposalForgetsItsText() {
         val text = "synthetic secret\nusername: someone".toByteArray()
-        val create = SecretAction.Propose("create", "", "synthetic/path", text)
+        val create = SecretAction.Propose(ProposedChange("create", path = "synthetic/path"), text)
 
         create.forget()
 

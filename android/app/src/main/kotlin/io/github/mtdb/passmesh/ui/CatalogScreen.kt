@@ -24,7 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
-import io.github.mtdb.passmesh.core.PendingProposal
+import io.github.mtdb.passmesh.core.PendingChange
 
 /**
  * The search bar, the path to the current folder and its contents, or the search results. Rows show
@@ -44,17 +44,19 @@ internal fun CatalogScreen(
     downloaded: Map<String, Boolean>,
     onCheckDownloaded: (String) -> Unit,
     writeAccess: Boolean,
-    pendingPaths: Set<String>,
-    pendingCreates: List<PendingProposal>,
+    pending: List<PendingChange>,
 ) {
-    val status: @Composable (String) -> Unit = { path ->
-        CatalogRowStatus(path, downloaded, onCheckDownloaded, pendingPaths)
+    // A local version is always on this phone, so only approved entries have a download state.
+    val status: @Composable (CatalogEntry) -> Unit = { entry ->
+        if (entry.localChange == null) {
+            DownloadIndicator(downloaded[entry.path]) { onCheckDownloaded(entry.path) }
+        }
     }
+    val labels = remember(index, pending) { rowLabels(index, pending) }
     // Writers have the New entry button over the list's end, so the last row can scroll above it.
     val listPadding = PaddingValues(bottom = if (writeAccess) 88.dp else 0.dp)
     Column(Modifier.fillMaxSize()) {
         CatalogSearchBar(query, onQuery, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        PendingCreateRows(pendingCreates, folder)
         CatalogBody(
             index,
             folder,
@@ -63,27 +65,9 @@ internal fun CatalogScreen(
             onFolder,
             onEntry,
             status,
-            pendingPaths,
+            labels,
             listPadding,
         )
-    }
-}
-
-@Composable
-private fun CatalogRowStatus(
-    path: String,
-    downloaded: Map<String, Boolean>,
-    onCheckDownloaded: (String) -> Unit,
-    pendingPaths: Set<String>,
-) {
-    Column {
-        DownloadIndicator(downloaded[path]) { onCheckDownloaded(path) }
-        if (path in pendingPaths) {
-            Text(
-                stringResource(R.string.waiting_for_master),
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
     }
 }
 
@@ -95,14 +79,14 @@ private fun CatalogBody(
     accessGroup: String,
     onFolder: (String) -> Unit,
     onEntry: (CatalogEntry) -> Unit,
-    status: @Composable (String) -> Unit,
-    pendingPaths: Set<String>,
+    status: @Composable (CatalogEntry) -> Unit,
+    labels: Map<CatalogEntry, Int>,
     listPadding: PaddingValues,
 ) {
     if (query.isNotBlank()) {
         // A linear scan of names, well under the 100 ms budget for 1,000 entries.
         val matches = remember(index, query) { index.search(query) }
-        SearchResults(matches, onEntry, status, listPadding)
+        SearchResults(matches, onEntry, status, labels, listPadding)
         return
     }
     if (folder.isEmpty() && index.allEntries.isEmpty()) {
@@ -112,20 +96,7 @@ private fun CatalogBody(
     if (folder.isNotEmpty()) {
         CatalogBreadcrumbs(folder, onFolder, Modifier.padding(horizontal = 4.dp))
     }
-    CatalogRows(index, folder, onFolder, onEntry, status, pendingPaths, listPadding)
-}
-
-@Composable
-private fun PendingCreateRows(pendingCreates: List<PendingProposal>, folder: String) {
-    pendingCreates
-        .filter { it.path.substringBeforeLast('/', "") == folder }
-        .forEach { proposal ->
-            Text(
-                "${proposal.path} · ${stringResource(R.string.waiting_for_master)}",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
+    CatalogRows(index, folder, onFolder, onEntry, status, labels, listPadding)
 }
 
 @Composable
@@ -153,15 +124,18 @@ private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}
 private fun SearchResults(
     matches: List<CatalogEntry>,
     onEntry: (CatalogEntry) -> Unit,
-    status: @Composable (String) -> Unit,
+    status: @Composable (CatalogEntry) -> Unit,
+    labels: Map<CatalogEntry, Int>,
     listPadding: PaddingValues,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
-        itemsIndexed(matches, key = { _, entry -> "entry:${entry.path}" }) { position, entry ->
+        itemsIndexed(matches, key = { _, entry -> "entry:${entry.path}:${entry.id}" }) {
+            position,
+            entry ->
             Column {
                 if (position > 0) HorizontalDivider()
-                EntryListItem(entry.path, entry.fields.size, { onEntry(entry) }) {
-                    status(entry.path)
+                EntryListItem(entry.path, entry.fields.size, labels[entry], { onEntry(entry) }) {
+                    status(entry)
                 }
             }
         }
@@ -174,32 +148,31 @@ private fun CatalogRows(
     folder: String,
     onFolder: (String) -> Unit,
     onEntry: (CatalogEntry) -> Unit,
-    status: @Composable (String) -> Unit,
-    pendingPaths: Set<String>,
+    status: @Composable (CatalogEntry) -> Unit,
+    labels: Map<CatalogEntry, Int>,
     listPadding: PaddingValues,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
-        itemsIndexed(index.children(folder), key = { _, row -> "${row.isFolder}:${row.path}" }) {
-            position,
-            row ->
+        itemsIndexed(
+            index.children(folder),
+            key = { _, row -> "${row.isFolder}:${row.path}:${row.entryId}" },
+        ) { position, row ->
             Column {
                 if (position > 0) HorizontalDivider()
                 val name = localName(row.path)
                 if (row.isFolder) {
-                    Column {
-                        FolderListItem(name, index.secretCount(row.path)) { onFolder(row.path) }
-                        if (pendingPaths.any { it.startsWith(row.path + "/") }) {
-                            Text(
-                                stringResource(R.string.waiting_for_master),
-                                modifier = Modifier.padding(start = 16.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+                    val changed = labels.keys.any { it.path.startsWith(row.path + "/") }
+                    FolderListItem(
+                        name,
+                        index.secretCount(row.path),
+                        if (changed) R.string.folder_pending else null,
+                    ) {
+                        onFolder(row.path)
                     }
                 } else {
-                    index.entry(row.path)?.let { entry ->
-                        EntryListItem(name, entry.fields.size, { onEntry(entry) }) {
-                            status(row.path)
+                    index.entry(row)?.let { entry ->
+                        EntryListItem(name, entry.fields.size, labels[entry], { onEntry(entry) }) {
+                            status(entry)
                         }
                     }
                 }

@@ -135,4 +135,19 @@ class HomeNavigationTest {
         assertFalse(navigation.canGoBack)
         assertEquals(1, locks)
     }
+
+    @Test
+    fun backFromAnUnappliedChangeReturnsToItsListAndThenToTheCatalog() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+        navigation.currentFolder = "mail"
+        navigation.showUnapplied = true
+        navigation.selected = entry
+
+        navigation.back()
+        assertNull(navigation.selected)
+        assertTrue(navigation.showUnapplied)
+        navigation.back()
+        assertFalse(navigation.showUnapplied)
+        assertEquals("mail", navigation.currentFolder)
+    }
 }

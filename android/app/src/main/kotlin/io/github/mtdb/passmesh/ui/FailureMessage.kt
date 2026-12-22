@@ -18,5 +18,8 @@ internal fun failureMessage(error: Throwable): Int =
         CoreFailure.UNSUPPORTED -> R.string.error_unsupported
         CoreFailure.CONNECTION -> R.string.error_connection
         CoreFailure.STORED_FORMAT -> R.string.error_stored_format
+        CoreFailure.PENDING_CHANGE -> R.string.error_pending_change
+        CoreFailure.UNDELIVERED -> R.string.error_undelivered
+        CoreFailure.NOT_SENT -> R.string.error_not_sent
         else -> R.string.error_generic
     }

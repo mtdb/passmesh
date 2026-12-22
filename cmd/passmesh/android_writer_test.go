@@ -14,6 +14,7 @@ func TestAndroidWriter(t *testing.T) {
 	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
 	defer key.Wipe()
 	proposalID := proposeAndroidEntry(t, device, key, ck)
+	assertLocalAndroidEntry(t, device, key, ck, proposalID)
 	master.ok("sync", "--apply-inbox")
 	if err := device.Sync(ck); err != nil {
 		t.Fatal(err)
@@ -22,7 +23,7 @@ func TestAndroidWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAndroidWriterEntry(t, device, key)
-	assertAndroidWriterOutcome(t, device, ck, proposalID)
+	assertAndroidWriterOutcome(t, device, key, ck, proposalID)
 }
 
 func enrollAndroidWriter(t *testing.T) (*mobile.Device, *machine, []byte, string) {
@@ -52,11 +53,23 @@ func enrollAndroidWriter(t *testing.T) (*mobile.Device, *machine, []byte, string
 func proposeAndroidEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey, ck []byte) string {
 	t.Helper()
 	text := []byte("synthetic from Android\nusername: synthetic@example.test\n")
-	proposalID, err := device.Propose("create", "", "work/from-android", text, key, ck)
+	sent, err := device.Propose(&mobile.Change{Op: "create", Path: "work/from-android"}, text, key, ck)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return proposalID
+	equal(t, "state", sent.State, mobile.StateWaiting)
+	return sent.ID
+}
+
+// assertLocalAndroidEntry reads the change before the master has applied it.
+func assertLocalAndroidEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey, ck []byte, proposalID string) {
+	t.Helper()
+	if _, err := device.OpenEntry("work/from-android", key); err == nil {
+		t.Fatal("an unapplied create was read as an approved entry")
+	}
+	secret := must[*mobile.Secret](t)(device.OpenLocal(proposalID, key, ck))
+	equal(t, "local value", string(secret.FieldValue(0)), "synthetic from Android")
+	secret.Forget()
 }
 
 func assertAndroidWriterEntry(t *testing.T, device *mobile.Device, key *mobile.SecretKey) {
@@ -79,18 +92,11 @@ func assertAndroidWriterEntry(t *testing.T, device *mobile.Device, key *mobile.S
 	secret.Forget()
 }
 
-func assertAndroidWriterOutcome(t *testing.T, device *mobile.Device, ck []byte, proposalID string) {
+func assertAndroidWriterOutcome(t *testing.T, device *mobile.Device, key *mobile.SecretKey, ck []byte, proposalID string) {
 	t.Helper()
-	pending := must[[]byte](t)(device.Pending(ck))
-	if !strings.Contains(string(pending), `"status":"applied"`) {
-		t.Fatalf("pending applied outcome = %s", pending)
-	}
-	if err := device.ResolvePending([]byte(`["` + proposalID + `"]`)); err != nil {
-		t.Fatal(err)
-	}
-	pending = must[[]byte](t)(device.Pending(ck))
-	if string(pending) != "[]" {
-		t.Fatalf("pending after consuming outcome = %s", pending)
+	equal(t, "pending after the change was applied", string(must[[]byte](t)(device.Pending(ck))), "[]")
+	if _, err := device.OpenLocal(proposalID, key, ck); err == nil {
+		t.Fatal("the local version of an applied change is still readable")
 	}
 }
 

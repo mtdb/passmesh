@@ -1,6 +1,8 @@
 package io.github.mtdb.passmesh.ui
 
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.PendingState
+import io.github.mtdb.passmesh.core.ProposedChange
 import io.github.mtdb.passmesh.core.ReaderDevice
 import io.github.mtdb.passmesh.core.UnlockedKey
 import io.github.mtdb.passmesh.core.VerifiedField
@@ -14,13 +16,9 @@ internal sealed interface SecretAction {
     data object ShowStored : SecretAction
 
     /** [text] is the entry as the CLI's `edit` shows it, and empty for a delete. */
-    data class Propose(
-        val operation: String,
-        val entryId: String,
-        val path: String,
-        val text: ByteArray,
-    ) : SecretAction
+    data class Propose(val change: ProposedChange, val text: ByteArray) : SecretAction
 
+    /** Opens the editor with [entry], which is an unapplied change when it is edited again. */
     data class LoadForEdit(val entry: CatalogEntry) : SecretAction
 
     fun forget() {
@@ -35,7 +33,7 @@ internal sealed interface SecretActionResult {
 
     data class StoredValue(val bytes: ByteArray) : SecretActionResult
 
-    data object ProposalSent : SecretActionResult
+    data class ProposalSent(val state: PendingState) : SecretActionResult
 
     /** The entry to edit and its stored text, which the receiver clears. */
     data class EditText(val entry: CatalogEntry, val bytes: ByteArray) : SecretActionResult
@@ -50,42 +48,42 @@ internal fun copyValue(field: VerifiedField): SecretActionResult.CopyValue {
     return SecretActionResult.CopyValue(value, field.isOtp && value.isEmpty())
 }
 
-/** Runs on the worker thread, which serializes calls on the device and its keys. */
+/**
+ * Runs [action] on the open [entry] on the worker thread, which serializes calls on the device and
+ * its keys. A proposal and an edit name their own entry.
+ */
 internal fun performSecretAction(
     device: ReaderDevice,
-    entryPath: String,
+    entry: CatalogEntry?,
     key: UnlockedKey,
     action: SecretAction,
-    ck: ByteArray? = null,
+    ck: ByteArray,
 ): SecretActionResult =
     when (action) {
         is SecretAction.Reveal ->
-            SecretActionResult.FieldValue(action.field, device.field(entryPath, action.field, key))
+            SecretActionResult.FieldValue(
+                action.field,
+                device.field(checkNotNull(entry), action.field, key, ck),
+            )
         is SecretAction.Copy -> {
-            val field = device.field(entryPath, action.field, key)
+            val field = device.field(checkNotNull(entry), action.field, key, ck)
             try {
                 copyValue(field)
             } finally {
                 field.forget()
             }
         }
-        SecretAction.ShowStored -> SecretActionResult.StoredValue(device.storedText(entryPath, key))
+        SecretAction.ShowStored ->
+            SecretActionResult.StoredValue(device.storedText(checkNotNull(entry), key, ck))
         is SecretAction.Propose -> {
             try {
-                val catalogKey = checkNotNull(ck)
-                when (action.operation) {
-                    "create" -> device.proposeCreate(action.path, action.text, key, catalogKey)
-                    "update" -> device.proposeUpdate(action.entryId, action.text, key, catalogKey)
-                    "delete" -> device.proposeDelete(action.entryId, key, catalogKey)
-                    else -> error("unsupported proposal operation")
-                }
-                SecretActionResult.ProposalSent
+                SecretActionResult.ProposalSent(device.propose(action.change, action.text, key, ck))
             } finally {
                 action.forget()
             }
         }
         is SecretAction.LoadForEdit ->
-            SecretActionResult.EditText(action.entry, device.storedText(action.entry.path, key))
+            SecretActionResult.EditText(action.entry, device.storedText(action.entry, key, ck))
     }
 
 internal fun forgetActionResult(result: SecretActionResult) {
@@ -93,7 +91,7 @@ internal fun forgetActionResult(result: SecretActionResult) {
         is SecretActionResult.FieldValue -> result.value.forget()
         is SecretActionResult.StoredValue -> result.bytes.fill(0)
         is SecretActionResult.CopyValue -> Unit
-        SecretActionResult.ProposalSent -> Unit
+        is SecretActionResult.ProposalSent -> Unit
         is SecretActionResult.EditText -> result.bytes.fill(0)
     }
 }

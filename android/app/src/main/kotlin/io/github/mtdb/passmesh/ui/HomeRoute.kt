@@ -9,6 +9,7 @@ internal enum class HomeRoute {
     STATUS,
     CATALOG,
     ENTRY,
+    UNAPPLIED,
 }
 
 internal fun homeRoute(
@@ -25,5 +26,6 @@ internal fun homeRoute(
         !hasCatalog -> HomeRoute.SYNC_REQUIRED
         navigation.showStatus -> HomeRoute.STATUS
         navigation.selected != null -> HomeRoute.ENTRY
+        navigation.showUnapplied -> HomeRoute.UNAPPLIED
         else -> HomeRoute.CATALOG
     }

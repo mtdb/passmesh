@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +52,7 @@ fun HomeScreen() {
             when (route) {
                 HomeRoute.CATALOG -> CatalogTopBar(home)
                 HomeRoute.ENTRY -> EntryTopBar(home)
+                HomeRoute.UNAPPLIED -> UnappliedTopBar(home)
                 else -> Unit
             }
         },
@@ -74,6 +76,7 @@ fun HomeScreen() {
                 HomeRoute.STATUS -> FormLayout(home) { StatusRoute(home) }
                 HomeRoute.CATALOG -> CatalogRoute(home)
                 HomeRoute.ENTRY -> EntryRoute(home)
+                HomeRoute.UNAPPLIED -> UnappliedRoute(home)
             }
             ReenrollDialog(home)
         }
@@ -177,6 +180,10 @@ private fun CatalogTopBar(home: HomeState) {
         onSync = home::sync,
         onLock = home::lock,
         onStatus = { navigation.showStatus = true },
+        onUnapplied =
+            { navigation.showUnapplied = true }.takeIf {
+                unappliedChanges(home.pendingChanges).isNotEmpty()
+            },
     )
 }
 
@@ -188,6 +195,7 @@ private fun CatalogRoute(home: HomeState) {
     val navigation = home.navigation
     HomeMessage(home, Modifier.padding(horizontal = 16.dp))
     if (home.busy) return
+    UnappliedNotice(home, Modifier.padding(horizontal = 8.dp))
     CatalogScreen(
         index = index,
         folder = navigation.currentFolder,
@@ -196,8 +204,7 @@ private fun CatalogRoute(home: HomeState) {
         onFolder = { navigation.currentFolder = it },
         onEntry = { navigation.selected = it },
         writeAccess = writerCanPropose(home.accessLevel),
-        pendingPaths = home.pendingProposals.map { it.path }.toSet(),
-        pendingCreates = home.pendingProposals.filter { it.operation == "create" },
+        pending = home.pendingChanges,
         accessGroup = home.accessGroup,
         downloaded = home.downloaded,
         onCheckDownloaded = home::checkDownloaded,
@@ -210,7 +217,15 @@ private fun ReenrollDialog(home: HomeState) {
     AlertDialog(
         onDismissRequest = { home.showReenrollConfirmation = false },
         title = { Text(stringResource(R.string.new_enrollment)) },
-        text = { Text(stringResource(R.string.reenroll_warning)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.reenroll_warning))
+                val count = home.pendingChanges.size
+                if (count > 0) {
+                    Text(pluralStringResource(R.plurals.reenroll_changes_warning, count, count))
+                }
+            }
+        },
         confirmButton = {
             TextButton(
                 onClick = {

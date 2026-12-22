@@ -149,22 +149,32 @@ func (d *Device) Sync(ck []byte) error {
 // sync fetches the repository of next, verifies its catalog and accepts it.
 // next becomes the device's state only if every check passes.
 func (d *Device) sync(next state, ckData []byte) error {
+	ck, err := openCatalogKey(ckData)
+	if err != nil {
+		return err
+	}
+	defer ck.Wipe()
+	return d.syncWith(next, ck)
+}
+
+func (d *Device) syncWith(next state, ck *crypto.PrivateKey) error {
 	joined := d.state.Accepted.Generation > 0
 	remote, err := d.remote(next)
 	if err != nil {
 		return err
 	}
-	ck, err := crypto.UnmarshalPrivate(ckData)
-	if err != nil {
-		return failf(CodeInvalid, "CK is not valid")
-	}
-	defer ck.Wipe()
 	cache, err := d.openCache()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
+	// The inbox is read before the catalog: the master publishes first and then
+	// deletes the branch, so the opposite order could miss a proposal.
+	held, err := d.readInbox(ctx, remote, ck)
+	if err != nil {
+		return err
+	}
 	commit, err := cache.Fetch(ctx, remote)
 	if err != nil {
 		return classify(err, joined)
@@ -183,7 +193,7 @@ func (d *Device) sync(next state, ckData []byte) error {
 		return err
 	}
 	d.state, d.vault = next, view
-	return nil
+	return d.settlePending(ck, held)
 }
 
 // verify checks the layout of commit, the master's key and the device's

@@ -130,7 +130,7 @@ It creates the sample vault with the Go tests first (`testdata/README.md`). The 
 - run the JVM unit tests with `passmesh.testdata` and `passmesh.sample`, failing if either is missing;
 - keep the boundaries of section 2, checked by a Go test of `mobile`'s imports and a JUnit test of the Kotlin imports.
 
-Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone. The A8 delayed SSH read runs through `scripts/check-android-delay.sh` against a local sshd.
+Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`, and are listed in each milestone. The A8 delayed SSH read and the A28 use of a local version run through `scripts/check-android-delay.sh` against a local sshd.
 
 For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
 
@@ -167,7 +167,7 @@ For manual tests, `make android-emulator` creates an Android 13 emulator without
 | A27 | Records without a local copy load, show as waiting and resolve as before. |
 | A28 | Local values clear on lock, background and timeout `0`, and never appear in logs, errors, backups or unencrypted files. |
 
-A1–A6 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. `TestAndroidWriter` in `cmd/passmesh` covers a mobile-generated proposal round trip through the master CLI and local SSH server, including consumption of the applied outcome. Android JVM tests cover proposal unlock cancellation and exact outcome classification. `WriterSecurityTest` checks the read/write gate and clearing a secret buffer; its APK compiles, but it has not been run on a device or emulator. Full writer UI interaction and lifecycle tests for A14 and A17 are still needed. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
+A1–A6, A19–A27 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. `TestAndroidWriter` in `cmd/passmesh` covers a mobile-generated proposal round trip through the master CLI and local SSH server, including consumption of the applied outcome. Android JVM tests cover proposal unlock cancellation, the version shown for each entry and the actions of each pending state. `WriterSecurityTest` checks the read/write gate and clearing a secret buffer, and `PendingChangeTest` sends a change over SSH, reads its local version and checks that its values clear (A28); both ran on an Android 13 emulator on 22 December 2026. Full writer UI interaction and lifecycle tests for A14 and A17 are still needed. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
 
 ## 7. Milestones
 

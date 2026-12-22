@@ -225,6 +225,27 @@ func OpenProposal(ciphertext []byte, master *PrivateKey, writer *PublicKey, maxS
 	return openSignedBy(ciphertext, master, writer, writer, maxSize)
 }
 
+// OpenOwn decrypts a message that this device wrote for itself: encrypted to
+// key and with exactly one signature, made by key. It is for local records
+// only. Files from the repository are always opened with Open, which rejects
+// the device's own signatures.
+func OpenOwn(ciphertext []byte, key *PrivateKey, maxSize int) ([]byte, error) {
+	own, err := key.Public()
+	if err != nil {
+		return nil, fmt.Errorf("own key: %w", err)
+	}
+	return openSignedBy(ciphertext, key, own, own, maxSize)
+}
+
+// SealOwn writes a message that only OpenOwn with the same key accepts.
+func SealOwn(plaintext []byte, key *PrivateKey) ([]byte, error) {
+	own, err := key.Public()
+	if err != nil {
+		return nil, fmt.Errorf("own key: %w", err)
+	}
+	return Seal(plaintext, key, []*PublicKey{own})
+}
+
 func openSignedBy(ciphertext []byte, key *PrivateKey, verifier, expected *PublicKey, maxSize int) ([]byte, error) {
 	handle, err := pgp.PGP().Decryption().
 		DecryptionKey(key.key).
