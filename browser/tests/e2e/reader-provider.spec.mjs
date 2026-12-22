@@ -1,5 +1,7 @@
 // End-to-end synthetic Go-vault integration through the real production provider.
 import {
+  ALPHA,
+  ALPHA_OTHER_PORT,
   clickIndicator,
   decorated,
   expect,
@@ -18,9 +20,6 @@ import {
 } from '../support/vault.mjs';
 
 test.use({ variant: 'reader-test' });
-
-const ALPHA = 'https://alpha.localhost:8443';
-const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
 
 /** Clicks the page's indicator and opens the popup on the resulting fill request. */
 async function requestFill(context, extensionId, worker, page, count) {

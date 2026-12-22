@@ -2,7 +2,16 @@ import { isUuid } from '../shared/guards.js';
 import { CIPHER_OVERHEAD, MAX_CATALOG_BYTES, MAX_ENTRY_BYTES, MAX_VAULT_BYTES } from './format.js';
 
 declare const __PASSMESH_GITHUB_API__: string;
+declare const __PASSMESH_FIXTURE__: boolean;
 const API = typeof __PASSMESH_GITHUB_API__ === 'string' ? __PASSMESH_GITHUB_API__ : 'https://api.github.com';
+
+function apiBase(): string {
+  if (typeof __PASSMESH_FIXTURE__ === 'boolean' && __PASSMESH_FIXTURE__) {
+    const override = (globalThis as { __passmeshGithubApi?: unknown }).__passmeshGithubApi;
+    if (typeof override === 'string') return override;
+  }
+  return API;
+}
 const API_VERSION = '2022-11-28';
 
 export type Repository = { owner: string; name: string };
@@ -96,7 +105,7 @@ function isVaultPath(path: string): boolean {
 }
 
 function validRequestInput(url: URL, token: string): boolean {
-  if (url.origin !== API) return false;
+  if (url.origin !== apiBase()) return false;
   if (!token) return false;
   return !/[\r\n]/.test(token);
 }
@@ -210,7 +219,7 @@ export class GitHubReader {
     private readonly repository: Repository,
     private readonly token: string,
   ) {
-    this.base = `${API}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
+    this.base = `${apiBase()}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
   }
 
   async sync(deviceId: string): Promise<SyncSnapshot> {
@@ -351,7 +360,7 @@ async function fetchJson(
 }
 
 function validateJsonRequest(url: URL, token: string): void {
-  if (url.origin !== API || !token || /[\r\n]/.test(token)) throw new GitHubError('invalid-response');
+  if (url.origin !== apiBase() || !token || /[\r\n]/.test(token)) throw new GitHubError('invalid-response');
 }
 
 function isMissingJsonResponse(response: Response, missingOk: boolean): boolean {

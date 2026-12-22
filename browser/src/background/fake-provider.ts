@@ -42,11 +42,29 @@ export class FakeProvider {
   // How many times secret values were released. Tests assert that nothing is
   // resolved before the user selects an entry in the trusted popup.
   resolved = 0;
+  private port = 8443;
 
   constructor(private readonly entries: readonly FakeEntry[]) {}
 
+  setPort(port: number): void {
+    this.port = port;
+  }
+
   private forOrigin(origin: string): FakeEntry[] {
-    return this.entries.filter((entry) => entry.origins.includes(origin));
+    let wanted: URL;
+    try {
+      wanted = new URL(origin);
+    } catch {
+      return [];
+    }
+    const wantedPort = wanted.port || (wanted.protocol === 'https:' ? '443' : '80');
+    if (wantedPort !== String(this.port)) return [];
+    return this.entries.filter((entry) =>
+      entry.origins.some((entryOrigin) => {
+        const parsed = new URL(entryOrigin);
+        return parsed.protocol === wanted.protocol && parsed.hostname === wanted.hostname;
+      }),
+    );
   }
 
   availability(origin: string): Availability {

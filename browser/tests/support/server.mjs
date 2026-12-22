@@ -12,8 +12,19 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'site');
-export const PORTS = [8443, 8444];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' };
+
+function configuredPort(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a port number`);
+  const port = Number(raw);
+  if (port < 1 || port > 65535) throw new Error(`${name} must be between 1 and 65535`);
+  return port;
+}
+
+export const PORTS = [configuredPort('PASSMESH_E2E_PORT', 8443), configuredPort('PASSMESH_E2E_ALT_PORT', 8444)];
+if (PORTS[0] === PORTS[1]) throw new Error('PASSMESH_E2E_PORT and PASSMESH_E2E_ALT_PORT must differ');
 
 async function throwawayCertificate() {
   const dir = await mkdtemp(join(tmpdir(), 'passmesh-spike-tls-'));
@@ -46,6 +57,15 @@ async function throwawayCertificate() {
   return { ...pair, spki: createHash('sha256').update(spki).digest('base64') };
 }
 
+function requestPort(request) {
+  try {
+    const host = request.headers.host ?? '';
+    return new URL(`https://${host}`).port || '443';
+  } catch {
+    return String(PORTS[0]);
+  }
+}
+
 async function serve(request, response) {
   const path = new URL(request.url ?? '/', 'https://fixture').pathname;
   if (path === '/favicon.ico') {
@@ -58,7 +78,11 @@ async function serve(request, response) {
     return;
   }
   try {
-    const body = await readFile(file);
+    const data = await readFile(file);
+    const body =
+      extname(file) === '.html'
+        ? data.toString('utf8').replaceAll('__PASSMESH_E2E_PORT__', requestPort(request))
+        : data;
     response.writeHead(200, {
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'cache-control': 'no-store',

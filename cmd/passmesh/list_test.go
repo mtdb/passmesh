@@ -12,6 +12,7 @@ func newListMachine(t *testing.T) *machine {
 }
 
 func TestListTree(t *testing.T) {
+	t.Parallel()
 	m := newListMachine(t)
 	equal(t, "empty tree", m.ok("ls", "--tree"), "Vault\n")
 	for _, path := range []string{
@@ -49,6 +50,7 @@ func TestListTree(t *testing.T) {
 }
 
 func TestListTreeVisibility(t *testing.T) {
+	t.Parallel()
 	master, reader := newTestReader(t)
 	master.insert("dev/private", "x")
 	equal(t, "master tree", master.ok("ls", "--tree"),
@@ -58,6 +60,7 @@ func TestListTreeVisibility(t *testing.T) {
 }
 
 func TestListTerminalDefault(t *testing.T) {
+	t.Parallel()
 	m := newListMachine(t)
 	m.insert("dev/github", "x")
 	m.insert("dev/aws/root", "x")
@@ -81,6 +84,7 @@ func TestListTerminalDefault(t *testing.T) {
 }
 
 func TestListFlagConflicts(t *testing.T) {
+	t.Parallel()
 	m := newListMachine(t)
 	for _, flags := range [][]string{{"--tree", "--flat"}, {"--json", "--tree"}, {"--json", "--flat"}} {
 		m.fails(exitUsage, append([]string{"ls"}, flags...)...)

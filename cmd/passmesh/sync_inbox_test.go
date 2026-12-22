@@ -8,6 +8,7 @@ import (
 )
 
 func TestSyncReviewsAndAppliesInboxAfterConfirmation(t *testing.T) {
+	t.Parallel()
 	device, master, ck, phone := enrollAndroidWriter(t)
 	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
 	defer key.Wipe()
@@ -24,6 +25,7 @@ func TestSyncReviewsAndAppliesInboxAfterConfirmation(t *testing.T) {
 }
 
 func TestSyncNoPromptLeavesInboxPendingAndApplyFlagProcessesIt(t *testing.T) {
+	t.Parallel()
 	device, master, ck, phone := enrollAndroidWriter(t)
 	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
 	defer key.Wipe()

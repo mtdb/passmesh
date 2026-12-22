@@ -80,6 +80,7 @@ func hook(t *testing.T, remote, name, script string) {
 // Test 5: an interrupted or conflicting publish never leaves a mixed or lost
 // state.
 func TestInterruptedPublish(t *testing.T) {
+	t.Parallel()
 	remote, m, _ := newVault(t)
 	m.insert("one", "1")
 	tip := func() string { return gitRun(t, "-C", remote, "rev-parse", "main") }
@@ -143,6 +144,7 @@ func TestInterruptedPublish(t *testing.T) {
 }
 
 func TestUnreachableRemote(t *testing.T) {
+	t.Parallel()
 	remote, m, _ := newVault(t)
 	// The server stores the commit and then breaks, so that the push fails
 	// and its result cannot be checked.
@@ -159,6 +161,7 @@ func TestUnreachableRemote(t *testing.T) {
 }
 
 func TestInterruptedInit(t *testing.T) {
+	t.Parallel()
 	remote, m := newRemote(t), newMachine(t)
 	hook(t, remote, "pre-receive", "exit 1")
 	if _, code := m.runWith("", []string{masterPass, masterPass}, "init", "--backup", "backup", remote); code != exitNetwork {
@@ -182,6 +185,7 @@ func TestInterruptedInit(t *testing.T) {
 // Test 6: a backup restores on a clean machine, and existing readers accept
 // its next publication.
 func TestRestore(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	master.insert("one", "1", "work")
@@ -240,6 +244,7 @@ func (m *machine) okURL(url string) {
 // Test 7: standard gpg can decrypt and verify the policy and an entry from a
 // backup.
 func TestGnuPG(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("gpg"); err != nil {
 		t.Skip("gpg is not installed")
 	}

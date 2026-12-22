@@ -58,6 +58,8 @@ if (!productionCode.includes('https://api.github.com'))
   fail('production GitHub API endpoint is not fixed to api.github.com');
 if (productionCode.includes('https://api.localhost')) fail('production contains the test GitHub API endpoint');
 if (productionCode.includes('__passmeshStats')) fail('production exposes the test broker counters');
+if (productionCode.includes('__passmeshFixture') || productionCode.includes('__passmeshGithubApi'))
+  fail('production contains fixture configuration');
 
 // 2. Forbidden constructs in the production bundles.
 const forbidden = [

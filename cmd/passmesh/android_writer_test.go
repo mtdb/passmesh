@@ -9,6 +9,7 @@ import (
 )
 
 func TestAndroidWriter(t *testing.T) {
+	t.Parallel()
 	device, master, ck, phone := enrollAndroidWriter(t)
 	key := must[*mobile.SecretKey](t)(mobile.UnlockSecretKey(phone, []byte("p")))
 	defer key.Wipe()
@@ -97,6 +98,7 @@ func assertAndroidWriterOutcome(t *testing.T, device *mobile.Device, ck []byte, 
 // in mobile's TestEnrollmentErrors. It enrolls the app's Go core through the CLI: the request
 // as text, the deploy key, the join code, and the first catalog over SSH.
 func TestDeployKeyAccessInstructions(t *testing.T) {
+	t.Parallel()
 	read := strings.Join(deployKeyAccessInstructions("read"), " ")
 	write := strings.Join(deployKeyAccessInstructions("write"), " ")
 	if !strings.Contains(read, "read-only access") || strings.Contains(read, "deploy key with write access") {
@@ -110,6 +112,7 @@ func TestDeployKeyAccessInstructions(t *testing.T) {
 // Answering yes to the write question grants write access without --access,
 // and the deploy-key step asks for a key with write access.
 func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
+	t.Parallel()
 	server := newSSHServer(t)
 	master, url, fingerprint := newSSHVault(t, server)
 	phone := t.TempDir()
@@ -136,6 +139,7 @@ func TestDeviceAddGrantsApprovedWriteAccess(t *testing.T) {
 // Answering no to the write question publishes nothing and hands out no
 // master fingerprint.
 func TestDeviceAddDeclinedWriteAccessChangesNothing(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	before := gitRun(t, "ls-remote", remote, "main")
 	enrollment := must[*mobile.Enrollment](t)(mobile.EnrollWithAccess(t.TempDir(), "Writer Pixel", "work", "write", []byte("p")))

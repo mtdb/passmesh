@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -52,15 +52,12 @@ test('browser key generation and enrollment request interoperate with Go format'
     assert.equal(JSON.parse(writerRequest.json).access, 'write');
     const requestPath = join(work, 'request.json');
     await writeFile(requestPath, request.bytes);
-    const cache = join(work, 'gocache');
-    await mkdir(cache);
     const root = resolve(new URL('../..', import.meta.url).pathname);
-    const result = spawnSync('go', ['test', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
+    const result = spawnSync('go', ['test', '-count=1', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
       cwd: root,
       encoding: 'utf8',
       env: {
         ...process.env,
-        GOCACHE: cache,
         PASSMESH_BROWSER_REQUEST_FILE: requestPath,
         PASSMESH_BROWSER_REQUEST_CODE: request.code,
       },
@@ -105,15 +102,12 @@ test('browser-generated proposal decrypts and verifies in Go', async () => {
     const writerPath = join(work, 'writer-public.asc');
     await writeFile(proposalPath, ciphertext);
     await writeFile(writerPath, writer.skPublicKey);
-    const cache = join(work, 'gocache');
-    await mkdir(cache);
     const root = resolve(new URL('../..', import.meta.url).pathname);
-    const result = spawnSync('go', ['test', './internal/format', '-run', 'TestBrowserProposalInterop'], {
+    const result = spawnSync('go', ['test', '-count=1', './internal/format', '-run', 'TestBrowserProposalInterop'], {
       cwd: root,
       encoding: 'utf8',
       env: {
         ...process.env,
-        GOCACHE: cache,
         PASSMESH_BROWSER_PROPOSAL_FILE: proposalPath,
         PASSMESH_BROWSER_WRITER_PUBLIC_FILE: writerPath,
         PASSMESH_BROWSER_MASTER_KEY_FILE: join(vault.work, 'sample/keys/master-sk.asc'),

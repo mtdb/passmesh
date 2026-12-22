@@ -56,6 +56,7 @@ function tokenApi(expectedToken) {
 async function seedAndLink(context, extensionId) {
   const options = await openOptions(context, extensionId);
   await seedEnrollment(options, vault, { token: 'synthetic-old-token' });
+  await options.reload();
   await options.getByRole('button', { name: 'Check for approval' }).click();
   await expect(options.getByText(/^Catalog verified · \d+ entr/)).toBeVisible();
   await options.getByRole('textbox', { name: 'Exact HTTPS origin' }).fill(ALPHA);

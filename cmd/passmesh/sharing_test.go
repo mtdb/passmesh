@@ -8,6 +8,7 @@ import (
 )
 
 func TestReaders(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	master.ok("group", "add", "home")
@@ -59,6 +60,7 @@ func TestReaders(t *testing.T) {
 }
 
 func TestShareFolder(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "mobile")
 	master.insert("social/github", "github-secret")
@@ -80,6 +82,7 @@ func TestShareFolder(t *testing.T) {
 }
 
 func TestDeviceAddRejects(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	reader := enroll(t, remote, master, fingerprint, "laptop", "work")
@@ -111,6 +114,7 @@ func regexpLines(text string) string {
 }
 
 func TestJoinRejectsOtherMaster(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	reader := newMachine(t)
 	reader.okWith("", []string{"p", "p"}, "init", "--reader", "--name", "r", remote)
@@ -126,6 +130,7 @@ func TestJoinRejectsOtherMaster(t *testing.T) {
 
 // Test 8: an older catalog is rejected, including after "cache clear".
 func TestRollback(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	master.insert("one", "1", "work")
@@ -155,6 +160,7 @@ func TestRollback(t *testing.T) {
 // Test 9: a revoked device cannot open anything published afterwards, and the
 // list of exposed entries is correct.
 func TestRevoke(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	master.insert("now", "1", "work")
@@ -200,6 +206,7 @@ func TestRevoke(t *testing.T) {
 }
 
 func TestStatusLocation(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	reader := enroll(t, remote, master, fingerprint, "laptop", "work")
@@ -221,6 +228,7 @@ func TestStatusLocation(t *testing.T) {
 
 // Test 10: reading one entry does not download the others.
 func TestLazyReads(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	master.ok("group", "add", "work")
 	for _, path := range []string{"a", "b", "c"} {
@@ -249,6 +257,7 @@ func TestLazyReads(t *testing.T) {
 }
 
 func TestServerWithoutFilter(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	reader := newMachine(t)
 	reader.okWith("", []string{"p", "p"}, "init", "--reader", "--name", "r", remote)

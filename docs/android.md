@@ -103,7 +103,7 @@ Follow Core sections 4–6 in full; they are the checklist. Fix one commit per s
 
 ## 6. Quality
 
-`scripts/quality.sh` runs the Go tests, then ktfmt, the Android unit tests and Android Lint once `android/gradlew` exists:
+`scripts/quality.sh` runs the Go tests, and ktfmt, the Android unit tests and Android Lint once `android/gradlew` exists:
 
 ```sh
 android/gradlew --project-dir android ktfmtCheck testDebugUnitTest lintDebug \

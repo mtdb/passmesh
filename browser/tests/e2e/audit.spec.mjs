@@ -28,7 +28,8 @@ test('a full flow makes no requests beyond the local fixtures', async ({ context
   await decorated(page.locator('#otp'));
   await page.waitForTimeout(500);
 
-  const unexpected = [...hosts].filter((host) => !/^(alpha|beta)\.localhost:8443$/.test(host) && host !== extensionId);
+  const allowed = new Set([new URL(ALPHA).host, new URL(BETA).host]);
+  const unexpected = [...hosts].filter((host) => !allowed.has(host) && host !== extensionId);
   expect(unexpected).toEqual([]);
   expect(context.errors).toEqual([]);
 });

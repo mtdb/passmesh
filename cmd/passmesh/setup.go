@@ -229,7 +229,8 @@ func (a *app) abandonSetup(cause error) error {
 }
 
 func (a *app) initReader(url, name string) error {
-	if found, err := exists(requestFile); err != nil {
+	requestPath := a.resolve(requestFile)
+	if found, err := exists(requestPath); err != nil {
 		return err
 	} else if found {
 		return errors.New("request.json already exists in this directory")
@@ -247,7 +248,7 @@ func (a *app) initReader(url, name string) error {
 	if err != nil {
 		return a.abandonSetup(err)
 	}
-	if err := keys.WriteFile(requestFile, request); err != nil {
+	if err := keys.WriteFile(requestPath, request); err != nil {
 		return err
 	}
 	if err := a.setupSSH(url, "without write access"); err != nil {
@@ -354,6 +355,7 @@ func (a *app) backUpAndFinish(c *call, m *vault.Master) error {
 				return errors.New("the backup location is missing; run \"passmesh init\" again")
 			}
 		}
+		dir = a.resolve(dir)
 		if err := m.Backup(dir); err != nil {
 			return fmt.Errorf("the backup failed; run \"passmesh init\" again: %w", err)
 		}
@@ -427,7 +429,7 @@ func openBackup(dir string) (backupSource, error) {
 // restore rebuilds the master from a backup. See "Backup and recovery" in
 // docs/linux-cli.md.
 func (a *app) restore(c *call, url string) error {
-	backup, err := openBackup(c.value("restore"))
+	backup, err := openBackup(a.resolve(c.value("restore")))
 	if err != nil {
 		return err
 	}

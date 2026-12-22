@@ -110,6 +110,7 @@ func (s *sshServer) trustKey(m *machine, knownHosts string) {
 // TestSSH uses real SSH connections: the device's own key only, strict host
 // keys, and lazy reads through a key that cannot write.
 func TestSSH(t *testing.T) {
+	t.Parallel()
 	server := newSSHServer(t)
 	remote := newRemote(t)
 	me, err := user.Current()
@@ -169,6 +170,7 @@ func TestSSH(t *testing.T) {
 // TestRemoteAddSSH publishes a local vault over SSH. The key is created by
 // the first attempt, which has no access yet.
 func TestRemoteAddSSH(t *testing.T) {
+	t.Parallel()
 	server := newSSHServer(t)
 	remote := newRemote(t)
 	me, err := user.Current()

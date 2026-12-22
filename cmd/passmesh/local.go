@@ -39,6 +39,14 @@ type dirs struct {
 
 func (d dirs) vault() vault.Dirs { return vault.Dirs{Data: d.data, Cache: d.cache} }
 
+// resolve returns path relative to the app's working directory, if set.
+func (a *app) resolve(path string) string {
+	if a.dir == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(a.dir, path)
+}
+
 func defaultDirs() (dirs, error) {
 	var missing error
 	dir := func(env, fallback string) string {
@@ -106,7 +114,11 @@ func (a *app) lock() (release func(), err error) {
 	if err := os.MkdirAll(a.dirs.data, 0o700); err != nil {
 		return nil, err
 	}
-	return keys.LockFile(a.dirs.vault().Lock())
+	lock := a.lockFile
+	if lock == nil {
+		lock = keys.LockFile
+	}
+	return lock(a.dirs.vault().Lock())
 }
 
 // cached returns a key from the kernel keyring, or asks for its passphrase

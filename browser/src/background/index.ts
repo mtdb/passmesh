@@ -6,6 +6,7 @@ import { LOGIN_FIELDS } from '../shared/messages.js';
 import { startBroker } from './broker.js';
 import { initializeEnrollmentStorage } from './enrollment-store.js';
 import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
+import { setupFixture } from './fixture.js';
 import { requestEpoch } from './lifecycle.js';
 import { OriginMappingStore } from './origin-mappings.js';
 import { PassmeshCredentialProvider } from './passmesh-provider.js';
@@ -14,20 +15,34 @@ import { expireSecretSession, readEntry, syncedCatalog } from './sync.js';
 import { TrustedPages, trustedPageHandler } from './trusted-pages.js';
 
 declare const __PASSMESH_TEST__: boolean;
+declare const __PASSMESH_FIXTURE__: boolean;
 declare const __PASSMESH_STATS_GLOBAL__: string;
 
 void initializeEnrollmentStorage();
 const mappings = new OriginMappingStore();
 const readerProvider = new PassmeshCredentialProvider({ syncedCatalog, readEntry }, mappings);
 const pages = new TrustedPages(readerProvider, mappings);
+const fixtureProvider = __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : null;
+const fixtureReady =
+  typeof __PASSMESH_FIXTURE__ === 'boolean' && __PASSMESH_FIXTURE__
+    ? setupFixture({
+        setPort: (port) => fixtureProvider?.setPort(port),
+        setApiBase: (apiBase) => {
+          (globalThis as Record<string, unknown>).__passmeshGithubApi = apiBase;
+        },
+      })
+    : Promise.resolve();
 // Chrome stops an idle worker; a new one restores the verified catalog cache
 // and any timed unlock before it answers fill requests.
-const ready = pages.restore(requestEpoch()).then(
-  () => undefined,
-  () => undefined,
-);
+const ready = Promise.all([
+  pages.restore(requestEpoch()).then(
+    () => undefined,
+    () => undefined,
+  ),
+  fixtureReady,
+]).then(() => undefined);
 const stats = startBroker({
-  provider: __PASSMESH_TEST__ ? new FakeProvider(LOGIN_ENTRIES) : readerProvider,
+  provider: fixtureProvider ?? readerProvider,
   fields: LOGIN_FIELDS,
   ready,
   linkPending: (origin, entryId) => pages.linkPending(origin, entryId),

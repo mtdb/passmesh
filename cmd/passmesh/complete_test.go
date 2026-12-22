@@ -113,6 +113,7 @@ var masterCompletions = []struct {
 
 // Test 14, for the choice of candidates.
 func TestCompletion(t *testing.T) {
+	t.Parallel()
 	master, reader := completionVault(t)
 	for _, c := range masterCompletions {
 		if got := master.complete(c.words...); got != c.want {
@@ -140,6 +141,7 @@ func (m *machine) offersNothing(what string, words ...string) {
 // Test 15: completion offers nothing, prints nothing and never prompts when a
 // key is locked or a file is missing, altered or not signed by the master.
 func TestCompletionWithLockedKey(t *testing.T) {
+	t.Parallel()
 	master, _ := completionVault(t)
 	master.secrets.locked = true
 	master.offersNothing("locked CK", "show", "")
@@ -151,6 +153,7 @@ func TestCompletionWithLockedKey(t *testing.T) {
 
 // Test 15 for the master's names file.
 func TestCompletionWithoutTrustedNames(t *testing.T) {
+	t.Parallel()
 	master, _ := completionVault(t)
 	path := filepath.Join(master.dirs.data, "names.pgp")
 	genuine, err := os.ReadFile(path)
@@ -178,6 +181,7 @@ func TestCompletionWithoutTrustedNames(t *testing.T) {
 
 // Test 15 for the reader's catalog.
 func TestCompletionWithoutTrustedCatalog(t *testing.T) {
+	t.Parallel()
 	_, reader := completionVault(t)
 	state := reader.state()
 	reader.setState(bytes.Replace(state, []byte(`"catalog_sha256":"`), []byte(`"catalog_sha256":"0`), 1))
@@ -228,6 +232,7 @@ func replaceFile(t *testing.T, path string, data []byte) {
 }
 
 func TestSplitLine(t *testing.T) {
+	t.Parallel()
 	const breaks = " \t\n\"'@><=;|&(:"
 	for _, c := range []struct {
 		line  string

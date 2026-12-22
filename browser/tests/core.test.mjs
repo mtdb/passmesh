@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -455,13 +455,16 @@ test('GitHub transport rejects unsafe paths, redirects, authorization failures a
 async function createVaultFixture(work) {
   const temp = join(work, 'sample');
   const root = resolve(new URL('../..', import.meta.url).pathname);
-  const gocache = join(work, 'gocache');
-  await mkdir(gocache);
-  const generated = spawnSync('go', ['test', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', temp], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, GOCACHE: gocache },
-  });
+  // Use the normal Go build cache, already warmed by the Go checks; -count=1
+  // still runs the test every time.
+  const generated = spawnSync(
+    'go',
+    ['test', '-count=1', './internal/vault', '-run', 'TestSampleVault', '-args', '-sample', temp],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  );
   assert.equal(generated.status, 0, generated.stderr || generated.stdout);
   const cryptoDir = await mkdtemp(join(new URL('.', import.meta.url).pathname, '.core-test-'));
   const cryptoFile = join(cryptoDir, 'crypto.mjs');
@@ -1061,11 +1064,10 @@ test('Go accepts browser-generated OpenPGP v4 enrollment keys', async () => {
     const requestPath = join(temp, 'request.json');
     await writeFile(requestPath, JSON.stringify(request));
     const root = resolve(new URL('../..', import.meta.url).pathname);
-    await mkdir(join(temp, 'gocache'));
-    const result = spawnSync('go', ['test', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
+    const result = spawnSync('go', ['test', '-count=1', './internal/format', '-run', 'TestBrowserGeneratedRequest'], {
       cwd: root,
       encoding: 'utf8',
-      env: { ...process.env, GOCACHE: join(temp, 'gocache'), PASSMESH_BROWSER_REQUEST_FILE: requestPath },
+      env: { ...process.env, PASSMESH_BROWSER_REQUEST_FILE: requestPath },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
   } finally {

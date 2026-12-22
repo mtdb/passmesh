@@ -116,6 +116,7 @@ async function bundle(entry, outfile, metafile, variant) {
     target: 'chrome127',
     define: {
       __PASSMESH_TEST__: variant === 'test' ? 'true' : 'false',
+      __PASSMESH_FIXTURE__: variant === 'extension' ? 'false' : 'true',
       // Global name of the broker counters for end-to-end tests; empty, and so
       // absent from the bundle, in the production build.
       __PASSMESH_STATS_GLOBAL__: JSON.stringify(variant === 'extension' ? '' : '__passmeshStats'),
@@ -125,6 +126,7 @@ async function bundle(entry, outfile, metafile, variant) {
     },
     legalComments: 'eof',
     charset: 'utf8',
+    minifySyntax: true,
     metafile: true,
     logLevel: 'warning',
     plugins: [stripZodValidators, passmeshFieldIcon, remoteConfigStubs],

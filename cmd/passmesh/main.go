@@ -67,6 +67,10 @@ type app struct {
 	now      func() time.Time
 	terminal bool // out is a terminal
 	noPrompt bool
+	// dir is the working directory for relative paths, if set.
+	dir string
+	// lockFile replaces keys.LockFile in tests, if set.
+	lockFile func(string) (func(), error)
 }
 
 // run runs one command and returns the exit code.

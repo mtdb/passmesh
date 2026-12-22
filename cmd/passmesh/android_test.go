@@ -13,6 +13,7 @@ import (
 
 // TestAndroidWriter exercises the gomobile-bound writer API against the real master CLI and local SSH server.
 func TestAndroidEnrollment(t *testing.T) {
+	t.Parallel()
 	server := newSSHServer(t)
 	master, url, fingerprint := newSSHVault(t, server)
 	existingGroupEnrollment, err := mobile.Enroll(t.TempDir(), "Other Pixel", "work", []byte("p"))
@@ -105,6 +106,7 @@ func newSSHVault(t *testing.T, server *sshServer) (master *machine, url, fingerp
 }
 
 func TestDeviceCodeWithoutRemote(t *testing.T) {
+	t.Parallel()
 	master := newMachine(t)
 	master.okWith("", []string{masterPass, masterPass}, "init", "--name", "desk", "--backup", "backup")
 	master.passphrase = masterPass
@@ -113,6 +115,7 @@ func TestDeviceCodeWithoutRemote(t *testing.T) {
 }
 
 func TestRequestAsText(t *testing.T) {
+	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	reader := newMachine(t)
 	reader.okWith("", []string{"p", "p"}, "init", "--reader", "--name", "r", remote)
@@ -127,6 +130,7 @@ func TestRequestAsText(t *testing.T) {
 }
 
 func TestDeployKeyPage(t *testing.T) {
+	t.Parallel()
 	for url, want := range map[string]string{
 		"git@github.com:OWNER/vault.git":        "https://github.com/OWNER/vault/settings/keys/new",
 		"ssh://git@github.com/OWNER/vault":      "https://github.com/OWNER/vault/settings/keys/new",
@@ -143,6 +147,7 @@ func TestDeployKeyPage(t *testing.T) {
 }
 
 func TestQRText(t *testing.T) {
+	t.Parallel()
 	code := must[string](t)(qrText("passmesh-join:abc"))
 	lines := strings.Split(strings.TrimSuffix(code, "\n"), "\n")
 	// Version 1 has 21 modules, plus the quiet zone on both sides.

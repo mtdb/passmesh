@@ -6,16 +6,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test as base, chromium, expect } from '@playwright/test';
-import { startServer } from './server.mjs';
+import { PORTS, startServer } from './server.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const ALPHA = 'https://alpha.localhost:8443';
-export const BETA = 'https://beta.localhost:8443';
-export const EVIL = 'https://evil.localhost:8443';
-export const ALPHA_OTHER_PORT = 'https://alpha.localhost:8444';
-export const ALPHA_SUBDOMAIN = 'https://sub.alpha.localhost:8443';
-export const ALPHA_SUFFIX = 'https://evil-alpha.localhost:8443';
-export const ALPHA_PREFIX_HOST = 'https://alpha.localhost.evil.localhost:8443';
+const [PORT, ALT_PORT] = PORTS;
+export const ALPHA = `https://alpha.localhost:${PORT}`;
+export const BETA = `https://beta.localhost:${PORT}`;
+export const EVIL = `https://evil.localhost:${PORT}`;
+export const ALPHA_OTHER_PORT = `https://alpha.localhost:${ALT_PORT}`;
+export const ALPHA_SUBDOMAIN = `https://sub.alpha.localhost:${PORT}`;
+export const ALPHA_SUFFIX = `https://evil-alpha.localhost:${PORT}`;
+export const ALPHA_PREFIX_HOST = `https://alpha.localhost.evil.localhost:${PORT}`;
 
 export const test = base.extend({
   variant: ['test', { option: true }],
@@ -55,6 +56,13 @@ export const test = base.extend({
     worker.on('console', (message) => {
       if (message.type() === 'error') context.errors.push(`worker: ${message.text()}`);
     });
+    await worker.evaluate(
+      async ({ port, apiBase }) => {
+        const fixture = globalThis.__passmeshFixture;
+        if (fixture) await fixture.configure({ port, apiBase });
+      },
+      { port: PORT, apiBase: `https://api.localhost:${PORT}` },
+    );
     await use(worker);
   },
   extensionId: async ({ worker }, use) => {

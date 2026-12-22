@@ -13,6 +13,7 @@ import (
 )
 
 func TestEntryCommands(t *testing.T) {
+	t.Parallel()
 	_, m, fingerprint := newVault(t)
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(fingerprint) {
 		t.Fatalf("fingerprint = %q", fingerprint)
@@ -71,6 +72,7 @@ func TestEntryCommands(t *testing.T) {
 }
 
 func TestImplicitShow(t *testing.T) {
+	t.Parallel()
 	_, m, _ := newVault(t)
 	m.insert("dev/github", "hunter2")
 	m.insert("sync", "shadowed")
@@ -87,6 +89,7 @@ func TestImplicitShow(t *testing.T) {
 }
 
 func TestMetadata(t *testing.T) {
+	t.Parallel()
 	remote, m, fingerprint := newVault(t)
 	m.ok("group", "add", "work")
 	m.insert("dev/github", "hunter2", "work")
@@ -124,6 +127,7 @@ func TestMetadata(t *testing.T) {
 }
 
 func TestArguments(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	for _, args := range [][]string{
 		{}, {"group"}, {"group", "unknown"}, {"a", "b", "c"}, {"a", "--unknown"}, {"show"},
@@ -148,6 +152,7 @@ func TestArguments(t *testing.T) {
 }
 
 func TestSKTimeout(t *testing.T) {
+	t.Parallel()
 	_, m, _ := newVault(t)
 	m.passphrase = ""
 	setTimeout := func(value string) {
@@ -186,6 +191,7 @@ func TestSKTimeout(t *testing.T) {
 }
 
 func TestWithoutSecretService(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.secrets.unavailable = true
 	remote := newRemote(t)
@@ -202,6 +208,7 @@ func TestWithoutSecretService(t *testing.T) {
 }
 
 func TestLockedSecretService(t *testing.T) {
+	t.Parallel()
 	_, m, _ := newVault(t)
 	m.secrets.locked = true
 	m.fails(exitLocked, "--no-prompt", "ls")
@@ -244,6 +251,7 @@ func TestDefaultDirs(t *testing.T) {
 }
 
 func TestWithPassword(t *testing.T) {
+	t.Parallel()
 	user, old := format.Field{Name: "user", Value: "u"}, format.Field{Name: format.PasswordField, Value: "old"}
 	fresh := format.Field{Name: format.PasswordField, Value: "new"}
 	for _, c := range []struct{ fields, want []format.Field }{

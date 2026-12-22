@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,6 +116,30 @@ type machine struct {
 	stderr string
 }
 
+// testLocks replaces flock in tests that run in parallel: a forked git process
+// briefly inherits the open lock file of another test before exec closes it.
+var testLocks struct {
+	sync.Mutex
+	held map[string]bool
+}
+
+func lockTestFile(path string) (func(), error) {
+	testLocks.Lock()
+	defer testLocks.Unlock()
+	if testLocks.held == nil {
+		testLocks.held = map[string]bool{}
+	}
+	if testLocks.held[path] {
+		return nil, errors.New("another passmesh command is running")
+	}
+	testLocks.held[path] = true
+	return func() {
+		testLocks.Lock()
+		defer testLocks.Unlock()
+		delete(testLocks.held, path)
+	}, nil
+}
+
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	home := t.TempDir()
@@ -128,8 +153,8 @@ func (m *machine) runWith(stdin string, answers []string, args ...string) (strin
 	var out, stderr bytes.Buffer
 	m.prompt = &script{answers: answers, passphrase: m.passphrase}
 	a := &app{in: strings.NewReader(stdin), out: &out, err: &stderr, prompt: m.prompt,
-		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now}
-	m.t.Chdir(m.home)
+		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now, dir: m.home,
+		lockFile: lockTestFile}
 	code := a.run(args)
 	m.stderr = stderr.String()
 	return out.String(), code

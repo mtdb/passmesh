@@ -9,12 +9,13 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
 cd "$ROOT" || exit 2
 
 MODE=fast
+STAGED=0
 BASE=${BASE:-main}
 REPORT_DIR="$ROOT/.quality/last"
 
 usage() {
-  cat <<'EOF'
-Usage: scripts/quality.sh [--fast|--full] [--base REF]
+  cat <<'USAGE'
+Usage: scripts/quality.sh [--fast|--full] [--staged] [--base REF]
 
   --fast   Score policy tests, gofmt, go vet and go test (default).
            Go checks are skipped until go.mod exists. The ktfmt check,
@@ -22,6 +23,9 @@ Usage: scripts/quality.sh [--fast|--full] [--base REF]
            Browser Biome lint/format, typecheck, unit tests, build, bundle audit and Chromium
            E2E run once browser/package.json exists; E2E is skipped when no
            Chromium binary is found.
+  --staged With --fast, run only checks affected by staged files; if no files
+           are staged, run the full fast gate. A manual --fast always runs all
+           fast checks.
   --full   Also run go test -race and Repowise health, security and doc-drift gates
            and the Go and browser TS/JS file score policy against REF...HEAD, plus an
            informational change-risk score.
@@ -29,13 +33,14 @@ Usage: scripts/quality.sh [--fast|--full] [--base REF]
 Environment:
   BASE     Base revision for --full (default: main). The installed pre-push
            hook supplies the actual advertised remote tip explicitly.
-EOF
+USAGE
 }
 
 while (($#)); do
   case $1 in
     --fast) MODE=fast ;;
     --full) MODE=full ;;
+    --staged) STAGED=1 ;;
     --base)
       shift
       BASE=${1:?--base needs a revision}
@@ -53,7 +58,54 @@ while (($#)); do
   shift
 done
 
+if [[ $MODE == full && $STAGED == 1 ]]; then
+  echo "quality: --staged is only available with --fast" >&2
+  exit 2
+fi
+
+if [[ $MODE == full ]]; then
+  if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+    printf 'FAIL %-14s unknown base %s\n' "base" "$BASE"
+    exit 2
+  fi
+  base_sha=$(git merge-base "$BASE" HEAD) || {
+    printf 'FAIL %-14s no merge base with %s\n' "base" "$BASE"
+    exit 2
+  }
+  if [[ -n $(git status --porcelain) ]]; then
+    printf 'FAIL %-14s commit all changes before the full gate\n' "worktree"
+    exit 2
+  fi
+  if [[ $base_sha == $(git rev-parse HEAD) ]]; then
+    printf 'FAIL %-14s no commits ahead of %s; diff gates cannot run\n' "base" "$BASE"
+    exit 2
+  fi
+fi
+
+run_scripts=1
+run_go=1
+run_android=1
+run_browser=1
+if [[ $STAGED == 1 ]]; then
+  staged_files=$(git diff --cached --name-only --no-renames)
+  if [[ -z $staged_files ]]; then
+    printf 'quality: no staged files; running full fast checks\n'
+  else
+    run_scripts=0
+    run_go=0
+    run_android=0
+    run_browser=0
+    matches() { grep -Eq "$1" <<<"$staged_files"; }
+    if matches '^scripts/|^\.pre-commit-config\.yaml$'; then run_scripts=1; fi
+    if matches '(\.go$|^go\.(mod|sum)$|^testdata/)'; then run_go=1; fi
+    if matches '^(android/|mobile/|internal/|testdata/)|^go\.(mod|sum)$'; then run_android=1; fi
+    if matches '^(browser/|internal/|testdata/)|^go\.(mod|sum)$'; then run_browser=1; fi
+  fi
+fi
+
 mkdir -p "$REPORT_DIR"
+STATUS_DIR=$(mktemp -d) || exit 2
+trap 'rm -rf "$STATUS_DIR"' EXIT
 
 failures=0
 checks=0
@@ -70,16 +122,55 @@ record_fail() {
   printf 'FAIL %-14s\n' "$1"
 }
 
-run_text() {
+declare -A PIDS=()
+
+start_text() {
   local name=$1
   shift
   local log="$REPORT_DIR/$name.log"
-  if "$@" >"$log" 2>&1; then
-    record_ok "$name"
-  else
-    record_fail "$name"
-    sed -n '1,6p' "$log" | sed 's/^/     /'
-    printf '     full output: %s\n' "${log#"$ROOT"/}"
+  (
+    if "$@" >"$log" 2>&1; then
+      printf 'ok\n' >"$STATUS_DIR/$name"
+    else
+      printf 'fail\n' >"$STATUS_DIR/$name"
+    fi
+  ) &
+  PIDS[$name]=$!
+}
+
+start_json() {
+  local name=$1
+  shift
+  local json="$REPORT_DIR/$name.json"
+  local log="$REPORT_DIR/$name.log"
+  (
+    if "$@" >"$json" 2>"$log"; then
+      printf 'ok\n' >"$STATUS_DIR/$name"
+    else
+      printf 'fail\n' >"$STATUS_DIR/$name"
+    fi
+  ) &
+  PIDS[$name]=$!
+}
+
+start_risk() {
+  local target=$1
+  local json="$REPORT_DIR/risk.json"
+  local log="$REPORT_DIR/risk.log"
+  (
+    if repowise risk "$target" --format json >"$json" 2>"$log"; then
+      printf 'ok\n' >"$STATUS_DIR/risk"
+    else
+      printf 'unavailable\n' >"$STATUS_DIR/risk"
+    fi
+  ) &
+  PIDS[risk]=$!
+}
+
+wait_for() {
+  local name=$1
+  if [[ -n ${PIDS[$name]:-} ]]; then
+    wait "${PIDS[$name]}"
   fi
 }
 
@@ -140,23 +231,51 @@ if len(rows) > 5:
 PY
 }
 
-run_json() {
+report_text() {
   local name=$1
-  shift
-  local json="$REPORT_DIR/$name.json"
-  local log="$REPORT_DIR/$name.log"
-  if "$@" >"$json" 2>"$log"; then
+  local status_file="$STATUS_DIR/$name"
+  if [[ -f $status_file && $(<"$status_file") == ok ]]; then
     record_ok "$name"
   else
     record_fail "$name"
-    summarize_json "$name" "$json"
-    printf '     full report: %s\n' "${json#"$ROOT"/}"
+    local log="$REPORT_DIR/$name.log"
+    if [[ -f $log ]]; then
+      sed -n '1,6p' "$log" | sed 's/^/     /'
+    fi
+    printf '     full output: %s\n' "${log#"$ROOT"/}"
+  fi
+}
+
+report_json() {
+  local name=$1
+  local status_file="$STATUS_DIR/$name"
+  if [[ -f $status_file && $(<"$status_file") == ok ]]; then
+    record_ok "$name"
+  else
+    record_fail "$name"
+    summarize_json "$name" "$REPORT_DIR/$name.json"
+    printf '     full report: %s\n' "${REPORT_DIR#"$ROOT"/}/$name.json"
+  fi
+}
+
+report_risk() {
+  local status_file="$STATUS_DIR/risk"
+  if [[ ! -f $status_file ]]; then
+    return
+  fi
+  if [[ $(<"$status_file") == ok ]]; then
+    printf 'info %-14s\n' "risk"
+    summarize_json risk "$REPORT_DIR/risk.json"
+  else
+    printf 'info %-14s unavailable\n' "risk"
   fi
 }
 
 printf 'quality: mode=%s\n' "$MODE"
 
-run_text script-tests python3 -B -m unittest discover -s scripts -p 'test_*.py'
+if ((run_scripts)); then
+  start_text script-tests python3 -B -m unittest discover -s scripts -p 'test_*.py'
+fi
 
 check_gofmt() {
   local files
@@ -164,16 +283,16 @@ check_gofmt() {
   [[ -z $files ]] || { printf 'not formatted:\n%s\n' "$files"; return 1; }
 }
 
-if [[ -f go.mod ]]; then
-  run_text gofmt check_gofmt
-  run_text go-vet go vet ./...
+go_started=0
+if [[ -f go.mod ]] && ((run_go)); then
+  go_started=1
+  start_text gofmt check_gofmt
+  start_text go-vet go vet ./...
   if [[ $MODE == full ]]; then
-    run_text go-test-race go test -race ./...
+    start_text go-test-race go test -race ./...
   else
-    run_text go-test go test ./...
+    start_text go-test go test ./...
   fi
-else
-  printf 'skip %-14s no go.mod yet\n' "go"
 fi
 
 # The Android tests read testdata/ and a sample vault that the Go tests create,
@@ -189,59 +308,103 @@ check_android() {
   return "$status"
 }
 
+android_started=0
+if [[ -x android/gradlew ]] && ((run_android)); then
+  android_started=1
+  start_text android check_android
+fi
+
+browser_started=0
+if [[ -f browser/package.json ]] && ((run_browser)); then
+  browser_started=1
+  start_text browser-lint pnpm --dir browser run lint
+  start_text browser-types pnpm --dir browser run typecheck
+  start_text browser-unit pnpm --dir browser run test:core
+  start_text browser-build pnpm --dir browser run build
+fi
+
+health_started=0
+if [[ $MODE == full ]]; then
+  health_started=1
+  start_json health repowise health check "$BASE...HEAD" --fail-on worsened --fail-at medium --format json
+  start_json security repowise security check "$BASE...HEAD" --fail-on high --format json
+  start_json doc-drift repowise doc-drift --check --since "$BASE" --format json
+  start_risk "$BASE...HEAD"
+fi
+
+if ((browser_started)); then
+  wait_for browser-build
+  start_text browser-audit pnpm --dir browser run audit:bundle
+  # The E2E fixtures launch this binary; see browser/README.md.
+  if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
+    start_text browser-e2e pnpm --dir browser run test:e2e
+  fi
+fi
+
+if ((health_started)); then
+  wait_for health
+  start_text health-scores python3 -B scripts/check_health_scores.py "$REPORT_DIR/health.json" "$BASE"
+fi
+
+wait
+
+if ((run_scripts)); then
+  report_text script-tests
+else
+  printf 'skip %-14s unchanged staged paths\n' "script-tests"
+fi
+
+if [[ -f go.mod ]]; then
+  if ((go_started)); then
+    report_text gofmt
+    report_text go-vet
+    if [[ $MODE == full ]]; then
+      report_text go-test-race
+    else
+      report_text go-test
+    fi
+  else
+    printf 'skip %-14s unchanged staged paths\n' "go"
+  fi
+else
+  printf 'skip %-14s no go.mod yet\n' "go"
+fi
+
 if [[ -x android/gradlew ]]; then
-  run_text android check_android
+  if ((android_started)); then
+    report_text android
+  else
+    printf 'skip %-14s unchanged staged paths\n' "android"
+  fi
 else
   printf 'skip %-14s no android/gradlew yet\n' "android"
 fi
 
 if [[ -f browser/package.json ]]; then
-  run_text browser-lint pnpm --dir browser run lint
-  run_text browser-types pnpm --dir browser run typecheck
-  run_text browser-unit pnpm --dir browser run test:core
-  run_text browser-build pnpm --dir browser run build
-  run_text browser-audit pnpm --dir browser run audit:bundle
-  # The E2E fixtures launch this binary; see browser/README.md.
-  if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
-    run_text browser-e2e pnpm --dir browser run test:e2e
+  if ((browser_started)); then
+    report_text browser-lint
+    report_text browser-types
+    report_text browser-unit
+    report_text browser-build
+    report_text browser-audit
+    if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
+      report_text browser-e2e
+    else
+      printf 'skip %-14s no Chromium; set PASSMESH_CHROMIUM to run browser E2E\n' "browser-e2e"
+    fi
   else
-    printf 'skip %-14s no Chromium; set PASSMESH_CHROMIUM to run browser E2E\n' "browser-e2e"
+    printf 'skip %-14s unchanged staged paths\n' "browser"
   fi
 else
   printf 'skip %-14s no browser/package.json\n' "browser"
 fi
 
 if [[ $MODE == full ]]; then
-  if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
-    printf 'FAIL %-14s unknown base %s\n' "base" "$BASE"
-    exit 2
-  fi
-  base_sha=$(git merge-base "$BASE" HEAD) || {
-    printf 'FAIL %-14s no merge base with %s\n' "base" "$BASE"
-    exit 2
-  }
-  if [[ -n $(git status --porcelain) ]]; then
-    printf 'FAIL %-14s commit all changes before the full gate\n' "worktree"
-    exit 2
-  fi
-  if [[ $base_sha == $(git rev-parse HEAD) ]]; then
-    printf 'FAIL %-14s no commits ahead of %s; diff gates cannot run\n' "base" "$BASE"
-    exit 2
-  else
-    run_json health repowise health check "$BASE...HEAD" --fail-on worsened --fail-at medium --format json
-    run_text health-scores python3 -B scripts/check_health_scores.py "$REPORT_DIR/health.json" "$BASE"
-    run_json security repowise security check "$BASE...HEAD" --fail-on high --format json
-    risk_target=("$BASE...HEAD")
-  fi
-  run_json doc-drift repowise doc-drift --check --since "$BASE" --format json
-
-  risk_json="$REPORT_DIR/risk.json"
-  if repowise risk "${risk_target[@]}" --format json >"$risk_json" 2>"$REPORT_DIR/risk.log"; then
-    printf 'info %-14s\n' "risk"
-    summarize_json risk "$risk_json"
-  else
-    printf 'info %-14s unavailable\n' "risk"
-  fi
+  report_json health
+  report_text health-scores
+  report_json security
+  report_json doc-drift
+  report_risk
 fi
 
 elapsed=$(($(date +%s) - started))

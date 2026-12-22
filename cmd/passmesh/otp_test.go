@@ -24,6 +24,7 @@ func newOTPMachine(t *testing.T) *machine {
 }
 
 func TestOTP(t *testing.T) {
+	t.Parallel()
 	m := newOTPMachine(t)
 	equal(t, "meta", m.ok("meta", "a", "otp"), "287082\n")
 	equal(t, "show", m.ok("show", "a", "otp"), "287082\n")

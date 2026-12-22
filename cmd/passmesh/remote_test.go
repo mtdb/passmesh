@@ -24,6 +24,7 @@ func (m *machine) setConfig(text string) {
 }
 
 func TestVaultWithoutRemote(t *testing.T) {
+	t.Parallel()
 	m, fingerprint := newLocalVault(t)
 	m.ok("group", "add", "work")
 	m.insert("one", "1", "work")
@@ -74,6 +75,7 @@ func TestVaultWithoutRemote(t *testing.T) {
 // The push of "remote add" arrived, but the master never learned about it and
 // the vault changed since.
 func TestInterruptedRemoteAdd(t *testing.T) {
+	t.Parallel()
 	m, _ := newLocalVault(t)
 	remote := newRemote(t)
 	before := m.state()
@@ -88,6 +90,7 @@ func TestInterruptedRemoteAdd(t *testing.T) {
 
 // A local change stopped between saving the commit and accepting it.
 func TestInterruptedLocalChange(t *testing.T) {
+	t.Parallel()
 	m, _ := newLocalVault(t)
 	position := func() string {
 		_, rest, _ := strings.Cut(string(m.state()), `"accepted":`)
@@ -101,6 +104,7 @@ func TestInterruptedLocalChange(t *testing.T) {
 }
 
 func TestInitWithoutURL(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.fails(exitUsage, "init", "--reader")
 	m.fails(exitUsage, "init", "--restore", "backup")
@@ -117,6 +121,7 @@ func TestInitWithoutURL(t *testing.T) {
 }
 
 func TestCatalogKeyNeedsOwnPassphrase(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.secrets.unavailable = true
 	m.okWith("", []string{masterPass, masterPass, masterPass, masterPass, "ck", "ck"}, "init", "--backup", "backup")

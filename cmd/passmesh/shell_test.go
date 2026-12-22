@@ -189,11 +189,13 @@ var shellCompletions = []struct{ typed, want string }{
 // Test 14: in each shell, completion inserts what the user expects, including
 // names with spaces.
 func TestShellCompletion(t *testing.T) {
+	t.Parallel()
 	m := newShellMachine(t)
 	env := installed(t, m)
 	cacheInKernel(t, m)
 	for _, shell := range interactiveShells {
 		t.Run(shell.name, func(t *testing.T) {
+			t.Parallel()
 			path, err := exec.LookPath(shell.name)
 			if err != nil {
 				t.Skipf("%s is not installed", shell.name)
@@ -250,7 +252,6 @@ func cacheInKernel(t *testing.T, m *machine) {
 func (s *session) complete(typed string) string {
 	s.t.Helper()
 	s.send("passmesh " + typed)
-	time.Sleep(300 * time.Millisecond)
 	// Run the completed line as arguments of printf.
 	s.send("\x01printf '<%s>' BEGIN \x05 END\n")
 	return strings.ReplaceAll(s.expect(`<BEGIN><passmesh>(?:<([^\r\n]*)>)<END>`), "><", "|")
@@ -285,6 +286,7 @@ func (s *session) answer(steps [][2]string) {
 
 // TestTerminal runs the real program with its real prompts and keyring.
 func TestTerminal(t *testing.T) {
+	t.Parallel()
 	remote, m := newRemote(t), newMachine(t)
 	env := installed(t, m)
 	s := startInstalled(t, m, env, "init", remote)
@@ -335,6 +337,7 @@ func runIn(home, name string, args ...string) (string, error) {
 
 // "make setup-zsh" makes a new zsh load the completion, and keeps .zshrc.
 func TestSetupZsh(t *testing.T) {
+	t.Parallel()
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh is not installed")
@@ -370,6 +373,7 @@ func TestSetupZsh(t *testing.T) {
 }
 
 func TestSetupZshNeedsInstalledCompletion(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("zsh"); err != nil {
 		t.Skip("zsh is not installed")
 	}

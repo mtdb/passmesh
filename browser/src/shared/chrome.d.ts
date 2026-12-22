@@ -38,6 +38,10 @@ declare namespace chrome {
         accessLevel: 'TRUSTED_CONTEXTS' | 'TRUSTED_AND_UNTRUSTED_CONTEXTS';
       }): Promise<void>;
     }
+    namespace sync {
+      function get(keys?: string | string[]): Promise<Record<string, unknown>>;
+      function set(items: Record<string, unknown>): Promise<void>;
+    }
     namespace local {
       function get(keys?: string | string[]): Promise<Record<string, unknown>>;
       function set(items: Record<string, unknown>): Promise<void>;

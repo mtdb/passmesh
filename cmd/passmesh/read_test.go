@@ -18,7 +18,8 @@ func newReadApp(m *machine) (*app, *bytes.Buffer, *bytes.Buffer) {
 	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
 	return &app{
 		out: out, err: stderr, prompt: &script{passphrase: m.passphrase},
-		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now,
+		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now, dir: m.home,
+		lockFile: lockTestFile,
 	}, out, stderr
 }
 
@@ -31,6 +32,7 @@ func newCall(args []string, flags ...string) *call {
 }
 
 func TestFieldIndex(t *testing.T) {
+	t.Parallel()
 	names := []string{"password", "username"}
 	for _, test := range []struct {
 		name string
@@ -43,6 +45,7 @@ func TestFieldIndex(t *testing.T) {
 }
 
 func TestDirSize(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if size, err := dirSize(dir); err != nil || size != 0 {
 		t.Errorf("dirSize(empty) = %d, %v", size, err)
@@ -66,6 +69,7 @@ func TestDirSize(t *testing.T) {
 }
 
 func TestPrintStatus(t *testing.T) {
+	t.Parallel()
 	out := new(bytes.Buffer)
 	a := &app{out: out}
 	last := time.Date(2026, 12, 14, 10, 30, 0, 0, time.UTC)
@@ -98,6 +102,7 @@ func TestPrintStatus(t *testing.T) {
 }
 
 func TestPrintFields(t *testing.T) {
+	t.Parallel()
 	out := new(bytes.Buffer)
 	a := &app{out: out}
 	entry := &format.Entry{Path: "dev/github", Fields: []format.Field{
@@ -131,6 +136,7 @@ func TestPrintFields(t *testing.T) {
 }
 
 func TestReadHandlers(t *testing.T) {
+	t.Parallel()
 	_, m, _ := newVault(t)
 	m.insert("dev/github", "hunter2")
 	m.insert("dev/aws/root", "typed")
@@ -200,6 +206,7 @@ func newTestReader(t *testing.T) (master, reader *machine) {
 }
 
 func TestReaderSync(t *testing.T) {
+	t.Parallel()
 	master, reader := newTestReader(t)
 	a, _, stderr := newReadApp(reader)
 	master.insert("dev/gitlab", "hunter3", "work")
@@ -211,6 +218,7 @@ func TestReaderSync(t *testing.T) {
 }
 
 func TestReaderStatus(t *testing.T) {
+	t.Parallel()
 	_, reader := newTestReader(t)
 	a, out, _ := newReadApp(reader)
 	client, err := vault.Load(a.dirs.vault())
@@ -234,6 +242,7 @@ func TestReaderStatus(t *testing.T) {
 }
 
 func TestReaderCacheClear(t *testing.T) {
+	t.Parallel()
 	_, reader := newTestReader(t)
 	a, _, stderr := newReadApp(reader)
 	if err := a.cacheClear(newCall(nil)); err != nil {

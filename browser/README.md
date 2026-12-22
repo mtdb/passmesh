@@ -70,15 +70,21 @@ pnpm run typecheck
 pnpm run build                   # dist/extension, plus dist/test, dist/reader-test and dist/harness (TEST ONLY)
 pnpm run audit:bundle            # import boundaries, forbidden APIs, manifest
 pnpm run test:core               # Node unit tests
-pnpm run test:e2e                # headless Chromium E2E tests with the unpacked extension
+pnpm run test:e2e                # headless Chromium E2E tests in parallel shards
 pnpm run check                   # all of the above
 pnpm run demo                    # headed demo with synthetic fixtures
 ```
 
 Tests use `/usr/bin/chromium`; set `PASSMESH_CHROMIUM` to another binary if needed.
-They bind ports 8443 and 8444 on 127.0.0.1 and serve fixtures on
-`https://alpha.localhost:8443`, `https://beta.localhost:8443` and
-`https://evil.localhost:8443`. Chromium accepts only the run's throwaway certificate.
+`pnpm run test:e2e` runs four Playwright shards in parallel by default, each with
+its own fixture port pair (8443–8450). Set `PASSMESH_E2E_SHARDS` to change the
+shard count or `PASSMESH_E2E_PORT` to change the first port; the alternate port is
+the next one. Running `playwright test` directly uses a single worker on ports
+8443 and 8444, overridable with `PASSMESH_E2E_PORT` and `PASSMESH_E2E_ALT_PORT`.
+Fixtures are served on `https://alpha.localhost:<port>`,
+`https://beta.localhost:<port>`, `https://evil.localhost:<port>` and the synthetic
+GitHub API on `https://api.localhost:<port>`. Chromium accepts only the run's
+throwaway certificate.
 
 Brand assets live in `src/brand`. Chrome does not accept SVG extension icons,
 so the PNGs in `src/brand/icons` are committed. After changing
