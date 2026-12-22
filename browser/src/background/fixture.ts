@@ -14,22 +14,25 @@ type FixtureConfig = {
 
 const KEY = 'passmesh.fixture.v1';
 
+function parsePort(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error('invalid fixture port');
+  if (value < 1 || value > 65535) throw new Error('invalid fixture port');
+  return value;
+}
+
+function parseApiBase(value: unknown): string {
+  if (typeof value !== 'string' || !/^https:\/\/api\.localhost:\d+$/.test(value)) {
+    throw new Error('invalid fixture API base');
+  }
+  return value;
+}
+
 function parseConfig(value: unknown): FixtureConfig {
   if (value === null || typeof value !== 'object') return {};
   const raw = value as Record<string, unknown>;
   const config: FixtureConfig = {};
-  if (raw.port !== undefined) {
-    if (typeof raw.port !== 'number' || !Number.isInteger(raw.port) || raw.port < 1 || raw.port > 65535) {
-      throw new Error('invalid fixture port');
-    }
-    config.port = raw.port;
-  }
-  if (raw.apiBase !== undefined) {
-    if (typeof raw.apiBase !== 'string' || !/^https:\/\/api\.localhost:\d+$/.test(raw.apiBase)) {
-      throw new Error('invalid fixture API base');
-    }
-    config.apiBase = raw.apiBase;
-  }
+  if (raw.port !== undefined) config.port = parsePort(raw.port);
+  if (raw.apiBase !== undefined) config.apiBase = parseApiBase(raw.apiBase);
   return config;
 }
 

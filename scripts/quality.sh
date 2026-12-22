@@ -335,10 +335,6 @@ fi
 if ((browser_started)); then
   wait_for browser-build
   start_text browser-audit pnpm --dir browser run audit:bundle
-  # The E2E fixtures launch this binary; see browser/README.md.
-  if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
-    start_text browser-e2e pnpm --dir browser run test:e2e
-  fi
 fi
 
 if ((health_started)); then
@@ -346,7 +342,14 @@ if ((health_started)); then
   start_text health-scores python3 -B scripts/check_health_scores.py "$REPORT_DIR/health.json" "$BASE"
 fi
 
+# Run Chromium E2E after the other checks: its timing assertions are not
+# meaningful while Go race tests, Gradle and the unit tests compete for CPU.
 wait
+if ((browser_started)) && [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
+  # The E2E fixtures launch this binary; see browser/README.md.
+  start_text browser-e2e pnpm --dir browser run test:e2e
+  wait
+fi
 
 if ((run_scripts)); then
   report_text script-tests
