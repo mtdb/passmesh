@@ -2,6 +2,13 @@ module passmesh
 
 go 1.27.5
 
+// These hold no Go packages, and other tools rewrite their build output while
+// the Go checks run.
+ignore (
+	./android
+	./browser
+)
+
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/ProtonMail/gopenpgp/v3 v3.5.2

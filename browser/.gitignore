@@ -2,3 +2,5 @@ node_modules/
 dist/
 test-results/
 playwright-report/
+# Bundles that the unit tests write while other checks scan this folder.
+tests/.*

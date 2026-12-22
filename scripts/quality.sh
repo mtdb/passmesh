@@ -111,15 +111,26 @@ failures=0
 checks=0
 started=$(date +%s)
 
+# Records a check's result and how long it ran. Runs in the check's own subshell.
+finish() {
+  printf '%ds\n' "$((SECONDS - $3))" >"$STATUS_DIR/$1.time"
+  printf '%s\n' "$2" >"$STATUS_DIR/$1"
+}
+
+duration() {
+  local file="$STATUS_DIR/$1.time"
+  if [[ -f $file ]]; then printf '%s' "$(<"$file")"; fi
+}
+
 record_ok() {
   checks=$((checks + 1))
-  printf 'ok   %-14s\n' "$1"
+  printf 'ok   %-14s %s\n' "$1" "$(duration "$1")"
 }
 
 record_fail() {
   checks=$((checks + 1))
   failures=$((failures + 1))
-  printf 'FAIL %-14s\n' "$1"
+  printf 'FAIL %-14s %s\n' "$1" "$(duration "$1")"
 }
 
 declare -A PIDS=()
@@ -129,11 +140,9 @@ start_text() {
   shift
   local log="$REPORT_DIR/$name.log"
   (
-    if "$@" >"$log" 2>&1; then
-      printf 'ok\n' >"$STATUS_DIR/$name"
-    else
-      printf 'fail\n' >"$STATUS_DIR/$name"
-    fi
+    begun=$SECONDS
+    if "$@" >"$log" 2>&1; then result=ok; else result=fail; fi
+    finish "$name" "$result" "$begun"
   ) &
   PIDS[$name]=$!
 }
@@ -144,11 +153,9 @@ start_json() {
   local json="$REPORT_DIR/$name.json"
   local log="$REPORT_DIR/$name.log"
   (
-    if "$@" >"$json" 2>"$log"; then
-      printf 'ok\n' >"$STATUS_DIR/$name"
-    else
-      printf 'fail\n' >"$STATUS_DIR/$name"
-    fi
+    begun=$SECONDS
+    if "$@" >"$json" 2>"$log"; then result=ok; else result=fail; fi
+    finish "$name" "$result" "$begun"
   ) &
   PIDS[$name]=$!
 }
@@ -277,9 +284,18 @@ if ((run_scripts)); then
   start_text script-tests python3 -B -m unittest discover -s scripts -p 'test_*.py'
 fi
 
+# Checks only the Go files that Git knows or would add. Walking the whole tree
+# would also enter build output, which other checks rewrite at the same time.
 check_gofmt() {
-  local files
-  files=$(gofmt -l .) || return 1
+  local path files
+  local -a sources=()
+  while IFS= read -r -d '' path; do
+    # A deleted file stays in the index until it is staged.
+    if [[ -f $path ]]; then sources+=("$path"); fi
+  done < <(git ls-files -z --cached --others --exclude-standard -- '*.go')
+  # Without arguments, gofmt would format standard input instead.
+  ((${#sources[@]})) || { echo 'no Go files found'; return 1; }
+  files=$(gofmt -l "${sources[@]}") || return 1
   [[ -z $files ]] || { printf 'not formatted:\n%s\n' "$files"; return 1; }
 }
 
@@ -287,6 +303,7 @@ go_started=0
 if [[ -f go.mod ]] && ((run_go)); then
   go_started=1
   start_text gofmt check_gofmt
+  # go.mod ignores android/ and browser/, so ./... does not enter their build output.
   start_text go-vet go vet ./...
   if [[ $MODE == full ]]; then
     start_text go-test-race go test -race ./...
