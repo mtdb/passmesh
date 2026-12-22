@@ -5,12 +5,18 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -20,9 +26,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -51,16 +61,7 @@ internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, String, By
         label = { Text(stringResource(R.string.device_name)) },
         modifier = Modifier.fillMaxWidth(),
     )
-    Text(stringResource(R.string.device_access))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { access = "read" }, enabled = access != "read") {
-            Text(stringResource(R.string.read_only))
-        }
-        TextButton(onClick = { access = "write" }, enabled = access != "write") {
-            Text(stringResource(R.string.read_write))
-        }
-    }
-    if (access == "write") Text(stringResource(R.string.write_access_consequence))
+    AccessChoice(access) { access = it }
     OutlinedTextField(
         group,
         { group = it },
@@ -81,6 +82,46 @@ internal fun EnrollmentForm(busy: Boolean, onEnroll: (String, String, String, By
             !busy && group.isNotBlank() && passphrase.isNotEmpty() && passphrase == confirmation,
     ) {
         Text(stringResource(R.string.create_request))
+    }
+}
+
+/** A labelled radio group for the requested access level; each whole row is the touch target. */
+@Composable
+private fun AccessChoice(access: String, onAccess: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        Text(
+            stringResource(R.string.device_access),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.semantics { heading() },
+        )
+        AccessOption(access == "read", R.string.read_only, R.string.read_only_consequence) {
+            onAccess("read")
+        }
+        AccessOption(access == "write", R.string.read_write, R.string.write_access_consequence) {
+            onAccess("write")
+        }
+    }
+}
+
+@Composable
+private fun AccessOption(selected: Boolean, label: Int, description: Int, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column {
+            Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

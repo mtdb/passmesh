@@ -8,6 +8,7 @@
     <string name="join_intro">Create an enrollment request for this phone.</string>
     <string name="device_access">Access</string>
     <string name="read_only">Read only</string>
+    <string name="read_only_consequence">This phone can view and copy entries it can read.</string>
     <string name="read_write">Read and write</string>
     <string name="write_access_consequence">This phone can add, change and delete entries it can read.</string>
     <string name="device_name">Device name</string>
