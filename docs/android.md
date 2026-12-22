@@ -6,7 +6,7 @@
 
 Build a small, fast native Android client for a passmesh vault, with a pleasant interface for navigating entries by folder. The app has its own device ID, CK, SK and repository credential. The master controls which groups and entries it can access. Share only the entries needed on the phone.
 
-The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval. It works without Google Play Services.
+The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval, and can use their own creates and updates on this phone before the master applies them. It works without Google Play Services.
 
 Out of scope: sharing changes, renames, autofill in other apps or browsers, background synchronization and notifications, multiple vaults, and downloading every entry for offline use.
 
@@ -23,7 +23,7 @@ Out of scope: sharing changes, renames, autofill in other apps or browsers, back
 | --- | --- |
 | `mobile` (Go) | The API bound for Kotlin: enrollment, verified reads and writer proposals. It uses `internal/format`, `internal/crypto`, `internal/otp`, `internal/git/fetch` and `internal/git/inbox`, never `internal/vault`, `internal/git` or `internal/keys`. |
 | `internal/git/fetch` (Go) | Fetch-only go-git access for reading the vault. |
-| `internal/git/inbox` (Go) | Pushes proposals only to this device's `inbox/<device-id>` branch. |
+| `internal/git/inbox` (Go) | Pushes proposals only to this device's `inbox/<device-id>` branch, and lists the proposals on it. |
 | `core` (Kotlin) | The only package that calls the Go core |
 | `ui` (Kotlin) | Screens, navigation, QR scanning and clipboard |
 | `keys` (Kotlin) | Keystore, biometric unlock and key files |
@@ -69,6 +69,8 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 
 **Storage.** Keys, the pinned fingerprint, host keys, the highest accepted generation and catalog hash, and the Git cache are kept in `noBackupFilesDir`, so Android does not evict them. The app turns off Auto Backup and device transfer (`allowBackup="false"` and `dataExtractionRules` that exclude everything): a restored backup could bring back an older saved generation, and it would copy keys off the device.
 
+**Pending changes.** Each proposal has a record in `pending/`, beside the keys and outside the Git cache ([Core section 7](core.md#pending-changes)): `<id>.pgp` holds the metadata, signed by CK and encrypted to it, because a sync changes the state without SK; `<id>.local` the local copy; and `<id>.out` the outgoing copy. The metadata is written last. Records from older versions, whose metadata is signed by SK, are still read. *Clear cache* keeps all of them.
+
 **Screen content.** The app window uses `FLAG_SECURE`, which blocks screenshots, screen recording and previews in the recent apps screen.
 
 ## 5. Reading and user experience
@@ -77,13 +79,23 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 - The system back button retraces the on-screen steps one at a time: it closes a dialog, menu or QR scanner, then the repository move form, the status screen, an open entry (which locks SK, like its Back button), the search, and each folder level. It leaves the app only from the top of the catalog, the enrollment form, the enrollment request or the sync-required screen. On the review of a join code it returns to editing the code.
 - When the accepted catalog has no entries, explain how to add or share one from the master CLI and ask the user to sync again.
 - Show field names in entry details. Reveal a value only after an explicit action and successful SK unlock; offer hide and copy actions.
-- Entry details use the local entry name, canonical path breadcrumbs (the same row as the folder view, ending with the entry name), a field count, and a compact field list with visibility and copy icon actions beside each value. Writers can edit an entry or submit a confirmed delete from the overflow menu. For writers, the catalog has a floating *New entry* button at its bottom end, which prefills the path with the open folder. Proposals show Waiting for master until a synced catalog contains an exact per-sequence outcome. Catalogs retain at most 100 outcomes per device; a missing outcome after `proposals_through` is shown as unknown and never inferred from entry presence or hashes. A new proposal is refused while 100 earlier ones await the master (Core section 7). Applied outcomes clear silently; conflict, rejected and unknown outcomes display a one-time not-applied notice. Outcome records are removed from encrypted local pending state after the UI consumes them. Values stay in memory and clear when the app locks or backgrounds. Hidden values use a fixed mask; copying a hidden field still requires the existing SK authorization flow. The overflow menu also offers Show as stored, Copy entry path, Hide all fields, and the existing biometric enrollment or disable action.
+- Entry details use the local entry name, canonical path breadcrumbs (the same row as the folder view, ending with the entry name), a field count, and a compact field list with visibility and copy icon actions beside each value. Writers can edit an entry or submit a confirmed delete from the overflow menu. For writers, the catalog has a floating *New entry* button at its bottom end, which prefills the path with the open folder. *Your own pending changes*, below, describes what happens until the master applies a change. Values stay in memory and clear when the app locks or backgrounds. Hidden values use a fixed mask; copying a hidden field still requires the existing SK authorization flow. The overflow menu also offers Show as stored, Copy entry path, Hide all fields, and the existing biometric enrollment or disable action.
 - For an `otp` field, show and copy the current code with the time left until it changes, following [Core](core.md#one-time-codes). Revealing the field shows the code, never the seed.
 - *Show as stored* reveals the whole entry in the CLI's `edit` format: the password on the first line, then one `name: value` per line. This is the only view that shows an `otp` seed. It needs the same unlock and has its own explicit action.
 - Writers create and edit an entry as text in the same format, in a full-screen editor with Close and Save in its app bar. The path can be edited only when creating. The text shows values in clear text, in a monospaced field whose keyboard is asked not to suggest or learn (password type and `IME_FLAG_NO_PERSONALIZED_LEARNING`); a collapsible *Format* summary explains it. As the user types, the Go core checks the text with the CLI's parser and the editor lists the field names it reads, or the first line that does not parse; messages name lines, never their content. Save sends the text to the Go core, which parses it again, so the app and the CLI agree on every entry. Editing first loads the entry's current text, which needs SK like *Show as stored*; an entry with a value that has a line break cannot be shown as text and does not open. Save asks to unlock SK when needed, over the editor. If sending fails, the editor stays open with its text and the error. Closing an edited draft asks to discard it. The editor closes on lock, like other values.
 - The raw view is presented as a separate state within the entry route. It shows the original stored text in monospace after the explicit Show as stored action, with a copy icon in the app bar that copies the whole text as a secret. Returning to the inspector hides the raw view; leaving the entry or locking clears it. Biometric enrollment remains on the entry screen because this release has no global Security/Settings destination; it continues to use the existing enrollment dialog and SK passphrase.
 - Sync manually and show progress, last successful sync and actionable verification or network errors. Never silently fall back to another commit after verification fails. After a sync the app stays in the open folder, or its nearest ancestor that still exists, and keeps the search.
 - The status screen shows the device name and ID, accepted generation, last sync, repository address, master fingerprint, lock state and cache size. The user reads the generation from here when restoring the master (Core section 8), and can identify the old device ID to revoke after re-enrollment.
+
+### Your own pending changes
+
+[Core section 7](core.md#pending-changes) defines the states and when they change.
+
+- A saved create is a normal row in folders, folder counts and search, and opens an entry screen. An entry with a waiting update opens its local version, and *Show approved version* switches; switching hides revealed values. Reads name their source, so an approved entry that fails verification is an error and never shows the local version.
+- Rows and entry details say the state in words: *Delivery not confirmed*, *Waiting for master* or *Deletion pending*. The entry screen adds that other devices do not have the change yet, and warns when a create will be rejected because its path is taken, or an update will conflict because the approved entry changed.
+- Reveal, copy, *Show as stored* and one-time codes of a local version use the same SK flow as an approved entry, and its values clear in the same places.
+- An entry with a pending change has no Edit or Delete. *Unapplied changes*, opened from the overflow menu or the notice, lists changes that were not applied, whose result is unknown, or whose delivery is not confirmed. A change that was not applied offers *View*, *Edit again* and *Discard*; an unconfirmed one *Try again* and *Discard*. Discard asks for confirmation. Status shows how many there are, and so does the confirmation to create a new device.
+- If the connection fails during a push, the change is saved, the editor closes and the app says that delivery is not confirmed. A new change is refused until that one is delivered or discarded. If the push is refused, the editor stays open with its text.
 
 ### Clipboard
 
@@ -144,6 +156,16 @@ For manual tests, `make android-emulator` creates an Android 13 emulator without
 | A16 | A conflicting update or delete is reported as not applied after sync. |
 | A17 | Values do not appear in logs, errors, unencrypted pending state, backups or screenshots; editor values clear on lock, background and timeout `0`. |
 | A18 | `mobile` imports `internal/git/inbox` but not `internal/vault`, `internal/git` or `internal/keys`; inbox transport refuses other refs. |
+| A19 | After a create or update, the local version can be read with SK, and after an app restart. CK alone cannot open it. |
+| A20 | A local copy is rejected if it is altered, moved to another record, signed by the master, CK or another device, or has two signatures. |
+| A21 | A repository entry or catalog signed by the device's own SK or CK is still rejected, and an approved entry that fails verification never shows the local version. |
+| A22 | Stopping before the save, before the push, after the push and before the final save each leaves a state that reconciles correctly, with at most one applied change. |
+| A23 | An uncertain push that arrived becomes `waiting`. One that did not arrive can be resent with the same ID, sequence and bytes, without SK. |
+| A24 | Conflict, rejected and unknown changes survive sync and restart, and leave only by discard or replacement. A waiting proposal that the master deleted without an outcome becomes unknown. |
+| A25 | A second change to a pending entry, and a new change while another is unconfirmed and undelivered, are refused. |
+| A26 | A path collision, a changed base and a missing approved entry behave as in Core section 7. |
+| A27 | Records without a local copy load, show as waiting and resolve as before. |
+| A28 | Local values clear on lock, background and timeout `0`, and never appear in logs, errors, backups or unencrypted files. |
 
 A1–A6 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. `TestAndroidWriter` in `cmd/passmesh` covers a mobile-generated proposal round trip through the master CLI and local SSH server, including consumption of the applied outcome. Android JVM tests cover proposal unlock cancellation and exact outcome classification. `WriterSecurityTest` checks the read/write gate and clearing a secret buffer; its APK compiles, but it has not been run on a device or emulator. Full writer UI interaction and lifecycle tests for A14 and A17 are still needed. A7 is the CLI's `TestAndroidEnrollment`, which enrolls `mobile` through `device add` and the join code over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections.
 
@@ -156,7 +178,7 @@ Develop these milestones alongside, not after, the Linux CLI:
 | 1 Feasibility (done) | OpenPGP, Git/SSH and QR scanning libraries; build setup | The libraries are approved, the sample vault's catalog and entry are read with the CLI's profile, `two-signatures` and the device's own signatures are rejected, lazy retrieval is measured, and the quality gate runs |
 | 2 Reader core (done) | Format, verification, rollback state, cached reads, one-time codes | Tests A1–A5 pass |
 | 3 Enrollment and sync (done) | Keys, request, join code, SSH with pinned host keys, sync and lazy reads | Tests A6 and A7 pass, with the CLI's Android enrollment items |
-| 4 App experience | Navigation, search, unlocking, biometric unlock, fields, writer editor and delete, pending state, clipboard and status | Tests A8–A18 pass |
+| 4 App experience | Navigation, search, unlocking, biometric unlock, fields, writer editor and delete, pending state, clipboard and status | Tests A8–A28 pass |
 | 5 Release | A signed APK in the project's GitHub releases | The signed APK is verified and published, and a security review is done |
 
 Distribution on F-Droid is later work. The dependency rule in section 2 keeps it possible.

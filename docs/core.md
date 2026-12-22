@@ -23,6 +23,7 @@ MUST marks a requirement. Everything here is decided.
 - **Entry.** One secret item with one or more fields, stored as one encrypted file. It is the smallest unit of sharing.
 - **Group.** A label that connects devices to entries. A device can read an entry if they have at least one group in common. An entry with no group is readable only by the master.
 - **Catalog.** One encrypted file per device that lists the names of the entries it can read. It contains no secret values.
+- **Local change.** A writer's own create or update, kept on the device that made it so that it can be used before the master applies it. It is not part of the vault, and is always shown as not yet approved ([Pending changes](#pending-changes)).
 
 ### Not in scope
 
@@ -63,6 +64,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 | A device's SK | Every entry version ever encrypted to that device. |
 | The master SK | Everything. |
 | A writer's SK and passphrase | Propose creating entries in that device's groups, or editing and deleting entries it can read. The master must apply the proposal. |
+| A writer's local storage and CK | The names of its pending changes, and the ability to delete a pending change, restore an older one or change its recorded state. Values need SK, and content cannot be forged or moved to another record. |
 | A writer's Git credential | Repository write access, including pushing to `main` or deleting branches. The master detects unexpected changes to `main`. |
 
 ### Limits that always apply
@@ -97,6 +99,19 @@ A client MUST reject a file, and release none of its content, unless:
 **Check 3 must be explicit.** In GopenPGP v3.5.2, `SignatureError()` also returns nil when the message was signed by the key used to decrypt it, even if only the master was given as the verification key. Without check 3, a stolen CK could be used to forge that device's catalog. OpenPGP.js does not have this problem when the master is the only verification key and `expectSigned` is set. In GopenPGP, compare the fingerprint of `SignedByKey()` with the pinned one. Do not use `SignedByFingerprint()`, which can return a value taken from the signature itself.
 
 A client MAY accept keys and signatures dated up to 5 minutes in the future, because device clocks differ. Old signatures are valid: the generation, not the date, protects against old files.
+
+### Local changes
+
+A local change is a separate source with its own rules. The rules above do not change for anything read from the repository: a repository file signed by one of the device's own keys MUST still be rejected.
+
+A client reads local changes only from its pending store, through a function used for nothing else, and MUST release no content unless:
+
+1. decryption with the device's SK and the integrity check succeed;
+2. the message has exactly one valid signature, made by this device's SK, compared by fingerprint in GopenPGP and with SK as the only verification key and `expectSigned` in OpenPGP.js;
+3. the content is a valid create or update proposal (section 5); and
+4. its proposal ID, device ID, sequence, operation, entry ID, path, base hash and field names match the record it is stored under.
+
+A file signed by the master, by CK or by another device is therefore rejected as a local change. If an approved entry fails verification, that is an error: a client MUST NOT show or use the local version in its place. A local change says nothing about approval, or about who can read the entry.
 
 ## 5. Repository format
 
@@ -280,6 +295,53 @@ A new vault may have no remote yet. The master then skips the fetch and the push
 If the push is rejected, stop. Never merge, rebase or force-push. If the result is unclear, fetch and check whether the commit arrived before trying again.
 
 Before a change that affects access, show which devices gain or lose which entries.
+
+### Pending changes
+
+A writer keeps one record for each of its proposals, outside the Git cache, from before the push until the change is applied or the user discards it. The record never leaves the device.
+
+| Part | Protection | Kept |
+| --- | --- | --- |
+| Metadata: version, state, proposal ID, operation, entry ID, path, sequence, base hash and field names | CK | Until the record is removed |
+| Local copy, for a create or update: the proposal JSON | Signed by and encrypted to the device's SK | Until the record is removed |
+| Outgoing copy: the exact bytes to push | Signed by SK, encrypted to the master | Until delivery is confirmed |
+
+Names, including field names, can be listed without SK, as in the catalog. Values cannot. Metadata is written last, or in one atomic write with the rest; parts without metadata are leftovers to remove. Records written before local copies existed have only metadata. They count as waiting and offer no values.
+
+| State | Meaning | Default version | Actions |
+| --- | --- | --- | --- |
+| `sending` | Saved, delivery not confirmed | Local | Try again, discard |
+| `waiting` | Delivered, no outcome yet | Local | None that change the entry |
+| `conflict`, `rejected`, `unknown` | Not applied, or the result cannot be known | Approved, if there is one | View the local version, edit again, discard |
+
+An applied change has no state: its record is removed. An unapplied one is never removed by age, because it may hold the only copy of a new password; only discarding it, submitting a replacement or removing the enrollment removes it.
+
+**Submitting.** In this order:
+
+1. Check write access, the size limits and the limit of 100 proposals, where `sending` and `waiting` both count. An entry can have only one `sending` or `waiting` change, and so can the path of a pending create.
+2. If another record is `sending`, reconcile first. If it is still undelivered, refuse the new change: the master could process a higher sequence first and refuse the older one as a replay.
+3. Reserve the sequence, create both copies and save the record as `sending`. If that fails, push nothing.
+4. Push. If delivery is confirmed, change to `waiting` and delete the outgoing copy. If the push was definitely refused, that is, it failed before the branch update was sent or the server explicitly refused the update, remove the record and keep the user's text in the editor. After any other result stay `sending` and say that delivery is not confirmed.
+
+The base hash of an update or delete is that of the version the user saw, not that of a catalog accepted since.
+
+**Reconciling.** On every sync and before a resend, in this order:
+
+1. If a record is `sending` or `waiting`, read the device's own inbox branch. A proposal found there is `waiting`.
+2. Sync and verify the catalog. The master publishes before it deletes the branch, so the opposite order could miss a processed proposal.
+3. If `proposals_through` has reached the sequence, use its exact outcome. A missing outcome is `unknown`.
+4. If the proposal is in neither place, a `sending` record is undelivered and can be resent. A `waiting` record becomes `unknown`, because the master deletes unreadable proposals and refused branches without an outcome.
+
+If the inbox could not be read, step 4 changes nothing. An outcome that appears later replaces `unknown`. A resend happens only when the user asks, and pushes the same bytes without SK. If the first push arrives late, the master ignores the repeated sequence and keeps the original outcome. A refused resend keeps the record, because no editor holds its text. Discarding a `sending` record cannot recall a push that arrives later, and the confirmation MUST say so.
+
+**Showing.** Key everything by entry ID and source, not by path.
+
+- While an update waits, the entry shows the local version, with an action to show the approved one. While a delete waits, the approved entry stays readable and is labelled. Editing and deleting are blocked in both cases.
+- A pending create can have the path of an approved entry. Show both, and say that the create will be rejected.
+- If the approved entry's hash is no longer the base hash, say that the change will conflict and show the approved version by default.
+- If the approved entry has left the catalog, keep the local version only in the list of unapplied changes. Do not browse, search or fill it.
+- Editing an unapplied change again opens its text. For an entry in the catalog it uses the current hash as its new base and warns that saving replaces the approved version; otherwise it becomes a new entry. The old record is hidden when its replacement is saved and deleted once that is not refused, so a refusal never loses it.
+- Losing write access keeps the records. Removing the enrollment deletes them, so its confirmation gives the number of unapplied changes.
 
 ## 8. Devices
 
