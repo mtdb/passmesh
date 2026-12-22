@@ -186,67 +186,70 @@ export function login(password) {
   ];
 }
 
-/** GitHub's Data API for one vault. `hooks.publish` may drop the final request or its answer. */
-function githubApi(vault, hooks) {
+const json = (value, status = 200) => Response.json(value, { status });
+const missing = () => new Response('', { status: 404 });
+const commitRef = (id) => (id === null ? missing() : json({ object: { type: 'commit', sha: id } }));
+
+/** Creates Git objects, and publishes them on the inbox branch unless `hooks.publish` answers itself. */
+function writeRoutes(vault, hooks, inboxRef) {
   const { git } = vault;
-  const { blobs, trees, commits } = git;
-  const json = (value, status = 200) => Response.json(value, { status });
-  const missing = () => new Response('', { status: 404 });
-  const inboxRef = `inbox/${vault.deviceId}`;
-  const saveTree = (files) => {
+  const add = (objects, value) => {
     const id = sha();
-    trees.set(id, files);
-    return id;
-  };
-  const headCommit = () => {
-    if (vault.inbox === null) git.head = null;
-    return git.head;
+    objects.set(id, value);
+    return json({ sha: id });
   };
   const publish = async (body) => {
     const apply = () => {
       git.head = body.sha;
-      vault.inbox = trees.get(commits.get(body.sha));
+      vault.inbox = git.trees.get(git.commits.get(body.sha));
     };
     const answer = await hooks.publish?.(apply);
     if (answer !== undefined) return answer;
     apply();
     return json({ ref: `refs/heads/${inboxRef}`, object: { type: 'commit', sha: body.sha } }, 201);
   };
-  const routes = {
-    'GET /git/ref/heads/main': () => json({ object: { type: 'commit', sha: vault.commit } }),
-    [`GET /git/ref/heads/${inboxRef}`]: () =>
-      headCommit() === null ? missing() : json({ object: { type: 'commit', sha: git.head } }),
-    'POST /git/blobs': (body) => {
-      const id = sha();
-      blobs.set(id, new Uint8Array(Buffer.from(body.content, 'base64')));
-      return json({ sha: id });
-    },
+  return {
+    'POST /git/blobs': (body) => add(git.blobs, new Uint8Array(Buffer.from(body.content, 'base64'))),
     'POST /git/trees': (body) => {
-      const files = new Map(body.base_tree === undefined ? [] : trees.get(body.base_tree));
-      for (const file of body.tree) files.set(file.path, blobs.get(file.sha));
-      return json({ sha: saveTree(files) });
+      const changed = body.tree.map((file) => [file.path, git.blobs.get(file.sha)]);
+      return add(git.trees, new Map([...(git.trees.get(body.base_tree) ?? []), ...changed]));
     },
-    'POST /git/commits': (body) => {
-      const id = sha();
-      commits.set(id, body.tree);
-      return json({ sha: id });
-    },
+    'POST /git/commits': (body) => add(git.commits, body.tree),
     'POST /git/refs': publish,
     [`PATCH /git/refs/heads/${inboxRef}`]: publish,
   };
+}
+
+/** Reads one Git object or one file of the vault. */
+function readObject(vault, path) {
+  const { trees, commits } = vault.git;
+  const [, kind, id] = /^\/(git\/commits|git\/trees|contents)\/(.+)$/.exec(path) ?? [];
+  const read = {
+    'git/commits': [commits, (tree) => json({ tree: { sha: tree } })],
+    'git/trees': [
+      trees,
+      (files) => json({ tree: [...files.keys()].map((name) => ({ path: name })), truncated: false }),
+    ],
+    contents: [vault.files, (file) => new Response(file)],
+  }[kind];
+  return read?.[0].has(id) ? read[1](read[0].get(id)) : missing();
+}
+
+/** GitHub's Data API for one vault. `hooks.publish` may drop the final request or its answer. */
+function githubApi(vault, hooks) {
+  const inboxRef = `inbox/${vault.deviceId}`;
+  const routes = {
+    'GET /git/ref/heads/main': () => commitRef(vault.commit),
+    // The master deletes the branch, and with it the head.
+    [`GET /git/ref/heads/${inboxRef}`]: () => commitRef(vault.inbox === null ? null : vault.git.head),
+    ...writeRoutes(vault, hooks, inboxRef),
+  };
   return async (input, { method = 'GET', body } = {}) => {
-    const url = new URL(input);
-    const path = url.pathname.slice(API.length);
+    const path = new URL(input).pathname.slice(API.length);
     vault.requests.push(`${method} ${path}`);
     await hooks.beforeRequest?.(method, path);
     const route = routes[`${method} ${path}`];
-    if (route !== undefined) return route(body === undefined ? undefined : JSON.parse(body));
-    const [, kind, id] = /^\/(git\/commits|git\/trees|contents)\/(.+)$/.exec(path) ?? [];
-    if (kind === 'git/commits' && commits.has(id)) return json({ tree: { sha: commits.get(id) } });
-    if (kind === 'git/trees' && trees.has(id))
-      return json({ tree: [...trees.get(id).keys()].map((name) => ({ path: name })), truncated: false });
-    if (kind === 'contents' && vault.files.has(id)) return new Response(vault.files.get(id));
-    return missing();
+    return route === undefined ? readObject(vault, path) : route(body === undefined ? undefined : JSON.parse(body));
   };
 }
 

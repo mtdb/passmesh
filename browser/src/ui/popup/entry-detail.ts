@@ -203,15 +203,18 @@ export async function loadText(
   const type = 'entryId' in source ? 'passmesh:read-entry-for-edit' : 'passmesh:read-local-for-edit';
   const result = await send({ type, ...source, passphrase: grant.passphrase }).catch(() => null);
   if (grant.passphrase !== null) announceSessionChange();
-  if (!isRecord(result) || result.ok !== true || !Array.isArray(result.fields)) {
-    status.textContent = 'Could not load this entry. Check the passphrase and try again.';
-    return null;
-  }
+  const loaded = parseLoadedText(result);
+  if (typeof loaded !== 'string') return loaded;
+  status.textContent = loaded;
+  return null;
+}
+
+/** The text and its hash, or why there is none. */
+function parseLoadedText(result: unknown): { text: string; baseSha256: string | null } | string {
+  if (!isRecord(result) || result.ok !== true || !Array.isArray(result.fields))
+    return 'Could not load this entry. Check the passphrase and try again.';
   const text = storedText(result.fields.filter(isTextField));
-  if (text === null) {
-    status.textContent = 'This entry has a value with a line break, so it cannot be edited as text.';
-    return null;
-  }
+  if (text === null) return 'This entry has a value with a line break, so it cannot be edited as text.';
   return { text, baseSha256: typeof result.baseSha256 === 'string' ? result.baseSha256 : null };
 }
 

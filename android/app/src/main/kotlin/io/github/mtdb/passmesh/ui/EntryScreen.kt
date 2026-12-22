@@ -104,15 +104,12 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
         ActionIcon(R.drawable.ic_more_vert, R.string.more_options, !home.busy) { expanded = true }
         DropdownMenu(expanded = expanded, onDismissRequest = close) {
             if (rawVisible) MenuItem(R.string.hide, close, onClick = onHideRaw)
-            else if (change == null || selected.localChange == null || change.hasLocal) {
+            else if (hasText(selected, change)) {
                 MenuItem(R.string.show_as_stored, close) { home.request(SecretAction.ShowStored) }
             }
             MenuItem(R.string.copy_entry_path, close, onClick = home::copyEntryPath)
-            if (writerCanPropose(home.accessLevel) && selected != null && change == null) {
-                MenuItem(R.string.edit_entry, close) {
-                    home.request(SecretAction.LoadForEdit(selected))
-                }
-                MenuItem(R.string.delete_entry, close) { confirmDelete = true }
+            if (selected != null && change == null) {
+                WriterMenuItems(home, selected, close) { confirmDelete = true }
             }
             MenuItem(R.string.hide_all_fields, close, home.revealed.isNotEmpty(), home::hideAll)
             if (home.biometricEnabled) {
@@ -123,27 +120,43 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
         }
     }
     if (confirmDelete && selected != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.delete_entry)) },
-            text = { Text(stringResource(R.string.delete_entry_confirmation, selected.path)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        home.delete(selected)
-                    }
-                ) {
-                    Text(stringResource(R.string.delete_entry))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
+        DeleteDialog(selected.path, { confirmDelete = false }) { home.delete(selected) }
     }
+}
+
+/** Edit and delete, for a device that may propose changes. */
+@Composable
+private fun WriterMenuItems(
+    home: HomeState,
+    entry: CatalogEntry,
+    close: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    if (!writerCanPropose(home.accessLevel)) return
+    MenuItem(R.string.edit_entry, close) { home.request(SecretAction.LoadForEdit(entry)) }
+    MenuItem(R.string.delete_entry, close, onClick = onDelete)
+}
+
+@Composable
+private fun DeleteDialog(path: String, close: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.delete_entry)) },
+        text = { Text(stringResource(R.string.delete_entry_confirmation, path)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    close()
+                    onConfirm()
+                }
+            ) {
+                Text(stringResource(R.string.delete_entry))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = close) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable

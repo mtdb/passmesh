@@ -102,8 +102,14 @@ async function pinMaster(options) {
   ).toBeVisible();
 }
 
+const MOCK_ENTRY = {
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  sha256: 'a'.repeat(64),
+  fields: ['username', 'password'],
+};
+
 async function installRuntimeMock(popup) {
-  await popup.evaluate(() => {
+  await popup.evaluate((entry) => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime);
     window.mockState = {
       syncMessages: [],
@@ -115,6 +121,7 @@ async function installRuntimeMock(popup) {
       mappings: [],
       sessionUnlocked: false,
       catalogPath: '<img src=x onerror=alert(1)>',
+      entry,
       advanceCatalogOnSync: false,
       syncSynced: false,
     };
@@ -179,20 +186,13 @@ async function installRuntimeMock(popup) {
           ok: true,
           access: 'read',
           changes: [],
-          entries: [
-            {
-              id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-              path: state.catalogPath,
-              sha256: 'a'.repeat(64),
-              fields: ['username', 'password'],
-            },
-          ],
+          entries: [{ ...state.entry, path: state.catalogPath }],
         };
       }
       return send(message);
     };
     chrome.runtime.sendMessage = (message) => window.mockSend(message);
-  });
+  }, MOCK_ENTRY);
 }
 
 async function verifyPendingSync(options) {

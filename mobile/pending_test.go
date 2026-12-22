@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,28 +50,33 @@ func TestLocalChangeIsReadable(t *testing.T) {
 	v.sync()
 	updated := must(v.propose(&Change{Op: "update", EntryID: entryID, Base: base}, "local-update"))(t)
 	for range 2 {
-		if got := v.localPassword(created.ID); got != "local-create" {
-			t.Errorf("create = %q", got)
+		got := []string{
+			v.localPassword(created.ID), v.localPassword(updated.ID),
+			string(must(v.device.OpenEntry("work/old", v.key))(t).FieldValue(0)),
 		}
-		if got := v.localPassword(updated.ID); got != "local-update" {
-			t.Errorf("update = %q", got)
-		}
-		if got := must(v.device.OpenEntry("work/old", v.key))(t); string(got.FieldValue(0)) != "approved" {
-			t.Error("the approved version is not the approved one")
+		if want := []string{"local-create", "local-update", "approved"}; !slices.Equal(got, want) {
+			t.Errorf("versions = %q, want %q", got, want)
 		}
 		v.restart()
 	}
-	ckAsSK := must(SecretKeyFromBytes(v.ckData))(t)
-	_, err := v.device.OpenLocal(created.ID, ckAsSK, v.ckData)
-	wantCode(t, err, CodeVerify)
 	if pending := v.pending(); len(pending) != 2 || !pending[0].HasLocal || strings.Join(pending[0].Fields, " ") != "password username" {
 		t.Errorf("pending = %+v", pending)
 	}
+}
+
+// A19: CK does not open a local version, and neither does SK without a vault.
+func TestLocalChangeNeedsKeyAndVault(t *testing.T) {
+	t.Parallel()
+	v := newWriterVault(t)
+	created := v.create("work/new", "local-create")
+	ckAsSK := must(SecretKeyFromBytes(v.ckData))(t)
+	_, err := v.device.OpenLocal(created.ID, ckAsSK, v.ckData)
+	wantCode(t, err, CodeVerify)
 	// Clearing the cache keeps the records, but not access to them.
 	check(t, v.device.ClearCache())
 	_, err = v.device.OpenLocal(created.ID, v.key, v.ckData)
 	wantCode(t, err, CodeOffline)
-	if len(v.pending()) != 2 {
+	if len(v.pending()) != 1 {
 		t.Error("clearing the cache removed pending changes")
 	}
 }
@@ -139,10 +145,11 @@ func TestApprovedEntryNeverFallsBackToLocal(t *testing.T) {
 // A22: an interruption at each step leaves a state that reconciles.
 func TestInterruptedSubmission(t *testing.T) {
 	t.Parallel()
-	build := func(v *writerVault) (pendingRecord, []byte) {
+	build := func(v *writerVault) pendingRecord {
 		proposal := must(v.device.buildProposal(&Change{Op: "create", Path: "work/new"}, []byte("local")))(v.t)
-		record, outgoing := must2(v.device.saveSubmission(&proposal, "", v.key, v.ck))(v.t)
-		return record, outgoing
+		record, _, err := v.device.saveSubmission(&proposal, "", v.key, v.ck)
+		check(v.t, err)
+		return record
 	}
 	t.Run("before the save", func(t *testing.T) {
 		t.Parallel()
@@ -158,7 +165,7 @@ func TestInterruptedSubmission(t *testing.T) {
 	t.Run("before the push", func(t *testing.T) {
 		t.Parallel()
 		v := newWriterVault(t)
-		record, _ := build(v)
+		record := build(v)
 		v.restart()
 		v.sync()
 		v.only(StateSending)
@@ -172,7 +179,8 @@ func TestInterruptedSubmission(t *testing.T) {
 	t.Run("after the push", func(t *testing.T) {
 		t.Parallel()
 		v := newWriterVault(t)
-		record, outgoing := build(v)
+		record := build(v)
+		outgoing := readFile(t, v.device.pendingPath(record.Item.ID, outgoingExt))
 		remote := must(v.device.remote(v.device.state))(t)
 		check(t, inbox.Push(t.Context(), inboxRemote(remote), v.catalog.DeviceID, record.Item.ID, outgoing))
 		v.restart()
@@ -185,7 +193,7 @@ func TestInterruptedSubmission(t *testing.T) {
 	t.Run("processed before the final save", func(t *testing.T) {
 		t.Parallel()
 		v := newWriterVault(t)
-		record, _ := build(v)
+		record := build(v)
 		v.restart()
 		v.decide(record.Item.Seq, "applied")
 		if state := must(v.device.Resend(record.Item.ID, v.ckData))(t); state != "" {

@@ -356,6 +356,11 @@ async function publishInboxCommit(input: {
   } catch {
     return 'uncertain';
   }
+  return deliveryOf(response, commitSha);
+}
+
+/** A 4xx answer is a definite refusal. Anything but a clear confirmation is uncertain. */
+async function deliveryOf(response: Response, commitSha: string): Promise<Delivery> {
   if (response.status >= 400 && response.status < 500) throw responseError(response) ?? new GitHubError('http');
   if (!response.ok) return 'uncertain';
   const updated = (await response.json().catch(() => null)) as { object?: { sha?: unknown } } | null;

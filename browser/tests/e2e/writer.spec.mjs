@@ -73,6 +73,43 @@ async function fillFrom({ context, worker, extensionId }, site, path, state, req
   await popup.close();
 }
 
+/** Extension pages opened in a tab see `url` as the active tab, as the real popup would. */
+async function pretendActiveTab(context, url) {
+  await context.addInitScript((activeUrl) => {
+    if (location.protocol !== 'chrome-extension:' || !chrome?.tabs) return;
+    const originalQuery = chrome.tabs.query.bind(chrome.tabs);
+    chrome.tabs.query = (query, callback) => {
+      if (query.active === true && query.currentWindow === true) {
+        const result = [{ url: activeUrl }];
+        if (callback) {
+          callback(result);
+          return;
+        }
+        return Promise.resolve(result);
+      }
+      return originalQuery(query, callback);
+    };
+  }, url);
+}
+
+/** The new entry was sent with its link, and storage holds no value in clear text. */
+async function expectSentEntry(home, writerApi, path) {
+  await expect(home.getByText('Waiting for master. It is linked to this site.'))
+    .toBeVisible({ timeout: 30_000 })
+    .catch(() => {
+      throw new Error(
+        `proposal push failed; applied=${writerApi.applied}; Go inbox result: ${writerApi.applyFailure ?? 'no Go apply attempted'}; API: ${writerApi.requests.join(', ')}`,
+      );
+    });
+  const stored = await home.evaluate(() => chrome.storage.local.get(null));
+  expect(JSON.stringify(stored)).not.toContain('synthetic-browser-password');
+  const pending = await home.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:proposal-state' }));
+  expect(pending).toMatchObject({
+    ok: true,
+    changes: [{ op: 'create', path, state: 'waiting', hasLocal: true, origins: [ALPHA] }],
+  });
+}
+
 test('B-P13: a new site entry fills before approval, and the approved entry after the Go master applies it', async ({
   context,
   worker,
@@ -106,21 +143,7 @@ test('B-P13: a new site entry fills before approval, and the approved entry afte
       ok: true,
     });
     await popup.close();
-    await context.addInitScript((activeUrl) => {
-      if (location.protocol !== 'chrome-extension:' || !chrome?.tabs) return;
-      const originalQuery = chrome.tabs.query.bind(chrome.tabs);
-      chrome.tabs.query = (query, callback) => {
-        if (query.active === true && query.currentWindow === true) {
-          const result = [{ url: activeUrl }];
-          if (callback) {
-            callback(result);
-            return;
-          }
-          return Promise.resolve(result);
-        }
-        return originalQuery(query, callback);
-      };
-    }, `${ALPHA}/login.html`);
+    await pretendActiveTab(context, `${ALPHA}/login.html`);
     const home = await openPopup(context, extensionId);
     await home.reload();
     await home.getByRole('tab', { name: 'This site', selected: true }).waitFor();
@@ -131,20 +154,7 @@ test('B-P13: a new site entry fills before approval, and the approved entry afte
     await home.getByRole('button', { name: '+ Create entry' }).click();
     const path = `test/browser-${randomUUID().slice(0, 8)}`;
     await createEntryAsText(home, path);
-    await expect(home.getByText('Waiting for master. It is linked to this site.'))
-      .toBeVisible({ timeout: 30_000 })
-      .catch(() => {
-        throw new Error(
-          `proposal push failed; applied=${writerApi.applied}; Go inbox result: ${writerApi.applyFailure ?? 'no Go apply attempted'}; API: ${writerApi.requests.join(', ')}`,
-        );
-      });
-    const stored = await home.evaluate(() => chrome.storage.local.get(null));
-    expect(JSON.stringify(stored)).not.toContain('synthetic-browser-password');
-    const pending = await home.evaluate(() => chrome.runtime.sendMessage({ type: 'passmesh:proposal-state' }));
-    expect(pending).toMatchObject({
-      ok: true,
-      changes: [{ op: 'create', path, state: 'waiting', hasLocal: true, origins: [ALPHA] }],
-    });
+    await expectSentEntry(home, writerApi, path);
     await home.getByRole('button', { name: 'Done' }).click();
     await expect(home.locator('.row').filter({ hasText: path })).toContainText('Waiting for master');
     await expectLocalEntry(home, path);

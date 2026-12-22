@@ -298,10 +298,14 @@ func (d *Device) Resend(proposalID string, ckData []byte) (string, error) {
 	if err != nil || record.State != StateSending {
 		return record.State, err
 	}
+	return d.deliverAgain(record, ck)
+}
+
+func (d *Device) deliverAgain(record pendingRecord, ck *crypto.PrivateKey) (string, error) {
 	if err := d.checkProposalAccess(); err != nil {
 		return "", err
 	}
-	outgoing, err := os.ReadFile(d.pendingPath(proposalID, outgoingExt))
+	outgoing, err := os.ReadFile(d.pendingPath(record.Item.ID, outgoingExt))
 	if err != nil {
 		return "", failf(CodeInvalid, "the change cannot be sent again")
 	}

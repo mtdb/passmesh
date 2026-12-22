@@ -165,19 +165,22 @@ function githubWriterMock(state) {
     const url = new URL(input);
     const body = init.body ? JSON.parse(init.body) : null;
     state.requests.push({ url, init, body });
-    if (url.pathname.endsWith(`/git/ref/heads/inbox/${deviceId}`)) return inboxRefResponse(state);
-    if (url.pathname.endsWith(`/git/refs/heads/inbox/${deviceId}`)) return publishRefResponse(state, init);
-    if (url.pathname.endsWith(`/git/trees/${'b'.repeat(40)}`))
-      return Response.json({ tree: [{ path: 'proposals' }, { path: `proposals/${proposalId}.pgp` }] });
-    if (url.pathname.endsWith('/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
-      return Response.json({ tree: { sha: 'b'.repeat(40) } });
-    if (url.pathname.endsWith('/git/blobs')) return Response.json({ sha: 'c'.repeat(40) });
-    if (url.pathname.endsWith('/git/trees')) return Response.json({ sha: 'd'.repeat(40) });
-    if (url.pathname.endsWith('/git/commits')) return Response.json({ sha: 'e'.repeat(40) });
-    if (url.pathname.endsWith('/git/refs')) return publishRefResponse(state, init);
-    return new Response('', { status: 404 });
+    const path = url.pathname.slice(url.pathname.indexOf('/git/') + '/git/'.length);
+    return githubRoutes[path]?.(state, init) ?? new Response('', { status: 404 });
   };
 }
+
+const githubRoutes = {
+  [`ref/heads/inbox/${deviceId}`]: inboxRefResponse,
+  [`refs/heads/inbox/${deviceId}`]: publishRefResponse,
+  refs: publishRefResponse,
+  [`commits/${'a'.repeat(40)}`]: () => Response.json({ tree: { sha: 'b'.repeat(40) } }),
+  [`trees/${'b'.repeat(40)}`]: () =>
+    Response.json({ tree: [{ path: 'proposals' }, { path: `proposals/${proposalId}.pgp` }] }),
+  blobs: () => Response.json({ sha: 'c'.repeat(40) }),
+  trees: () => Response.json({ sha: 'd'.repeat(40) }),
+  commits: () => Response.json({ sha: 'e'.repeat(40) }),
+};
 
 function inboxRefResponse(state) {
   if (!state.branchExists) return new Response('', { status: 404 });

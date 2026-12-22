@@ -41,6 +41,23 @@ func holdsProposal(repo *git.Repository, tip plumbing.Hash, id string) (bool, er
 }
 
 func proposalIDs(repo *git.Repository, tip plumbing.Hash) (map[string]bool, error) {
+	entries, err := proposalEntries(repo, tip)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, entry := range entries {
+		id, found := strings.CutSuffix(entry.Name, ".pgp")
+		if found && entry.Mode == filemode.Regular && validID(id) {
+			ids[id] = true
+		}
+	}
+	return ids, nil
+}
+
+// proposalEntries returns the files in the proposals folder, which may not
+// exist.
+func proposalEntries(repo *git.Repository, tip plumbing.Hash) ([]object.TreeEntry, error) {
 	commit, err := repo.CommitObject(tip)
 	if err != nil {
 		return nil, err
@@ -56,12 +73,5 @@ func proposalIDs(repo *git.Repository, tip plumbing.Hash) (map[string]bool, erro
 	if err != nil {
 		return nil, err
 	}
-	ids := map[string]bool{}
-	for _, entry := range tree.Entries {
-		id, found := strings.CutSuffix(entry.Name, ".pgp")
-		if found && entry.Mode == filemode.Regular && validID(id) {
-			ids[id] = true
-		}
-	}
-	return ids, nil
+	return tree.Entries, nil
 }

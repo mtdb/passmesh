@@ -4,7 +4,7 @@
 // queue; operation epochs discard results that a sync, lock or reset made stale.
 
 import * as openpgp from 'openpgp';
-import { encryptProposal, openLocal, parsePublicKey, sealLocal, unlockPrivateKey } from '../core/crypto.js';
+import { encryptProposal, parsePublicKey, sealLocal, unlockPrivateKey } from '../core/crypto.js';
 import type { Catalog, Proposal } from '../core/format.js';
 import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
@@ -13,7 +13,8 @@ import { DEFAULT_SESSION_TIMEOUT_MS, isSessionTimeout, type SessionTimeout } fro
 import { LOCAL_KEYS } from '../shared/storage-keys.js';
 import { type PinnedEnrollment, readPinnedEnrollment } from './enrollment-store.js';
 import { runSerialized } from './lifecycle.js';
-import { currentPending, forgetPending, type PendingChange, readPendingCopy } from './proposal-state.js';
+import { openRecordedCopy } from './local-copy.js';
+import { currentPending, forgetPending } from './proposal-state.js';
 import { confirmDelivered, type HeldProposals, settlePending } from './reconcile.js';
 import { RollbackStore } from './rollback-store.js';
 import { clearStoredSecretKey, removeExpiredSecretKey, secretKeyStore } from './secret-key-store.js';
@@ -338,7 +339,7 @@ export async function readEntry(entryId: string, passphrase: string | null = nul
 
 /**
  * Opens this device's own copy of a pending change, or returns null. It is not approved content, and
- * readEntry never returns it. Every check of "Local changes" in docs/core.md comes first.
+ * readEntry never returns it.
  */
 export async function readLocalChange(
   proposalId: string,
@@ -349,33 +350,12 @@ export async function readLocalChange(
   if (!target?.catalog || change === undefined) return null;
   const session = target.session;
   try {
-    const copy = await readPendingCopy('local', proposalId);
-    if (copy === null) return null;
-    const proposal = await session.withKey(passphrase, (key) => openLocal(copy, key));
+    const { entry } = await openRecordedCopy(change, target.deviceId, (use) => session.withKey(passphrase, use));
     if (reader !== target || target.session !== session) return null;
-    return isRecordedChange(proposal, change, target.deviceId)
-      ? { id: proposal.entry.id, path: proposal.entry.path, fields: proposal.entry.fields ?? [] }
-      : null;
+    return { id: entry.id, path: entry.path, fields: entry.fields ?? [] };
   } catch {
     return null;
   }
-}
-
-/** A copy is only valid for the record it was stored under. */
-function isRecordedChange(proposal: Proposal, change: PendingChange, deviceId: string): boolean {
-  const names = (proposal.entry.fields ?? []).map((field) => field.name);
-  return (
-    proposal.op !== 'delete' &&
-    proposal.device_id === deviceId &&
-    proposal.id === change.proposalId &&
-    proposal.op === change.op &&
-    proposal.seq === change.seq &&
-    proposal.entry.id === change.entryId &&
-    proposal.entry.path === change.path &&
-    proposal.base_sha256 === change.baseSha256 &&
-    names.length === change.fields.length &&
-    names.every((name, index) => name === change.fields[index])
-  );
 }
 
 /** One field's value; an `otp` field yields the current code, never the seed. */

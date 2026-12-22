@@ -37,6 +37,10 @@ internal fun changeOf(entry: CatalogEntry, pending: List<PendingChange>): Pendin
     if (entry.localChange == null) unresolvedChange(entry, pending)
     else pending.firstOrNull { it.id == entry.localChange }
 
+/** False only for a local version whose text this phone does not have. */
+internal fun hasText(entry: CatalogEntry?, change: PendingChange?): Boolean =
+    entry?.localChange == null || change?.hasLocal == true
+
 /** The changes that the user has to look at: not applied, not confirmed, or without an entry. */
 internal fun unappliedChanges(pending: List<PendingChange>): List<PendingChange> = pending.filter {
     it.state != PendingState.WAITING || it.note == PendingNote.MISSING

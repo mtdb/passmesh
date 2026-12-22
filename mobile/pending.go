@@ -194,9 +194,7 @@ func (d *Device) removeLeftovers(files []os.DirEntry, records []pendingRecord) e
 	}
 	for _, file := range files {
 		ext := filepath.Ext(file.Name())
-		state, exists := states[strings.TrimSuffix(file.Name(), ext)]
-		used := ext == metadataExt || exists && (ext == localExt || ext == outgoingExt && state == StateSending)
-		if used {
+		if usedPart(ext, states[strings.TrimSuffix(file.Name(), ext)]) {
 			continue
 		}
 		if err := removeFile(filepath.Join(d.dir, pendingDir, file.Name())); err != nil {
@@ -206,19 +204,29 @@ func (d *Device) removeLeftovers(files []os.DirEntry, records []pendingRecord) e
 	return nil
 }
 
+// usedPart reports whether a file belongs to a record in this state, which is
+// empty if there is no such record.
+func usedPart(ext, state string) bool {
+	switch ext {
+	case metadataExt:
+		return true
+	case localExt:
+		return state != ""
+	case outgoingExt:
+		return state == StateSending
+	}
+	return false
+}
+
 func (d *Device) readMetadata(id string, ck *crypto.PrivateKey) (pendingRecord, error) {
 	damaged := failf(CodeInvalid, "pending state is invalid")
 	data, err := os.ReadFile(d.pendingPath(id, metadataExt))
 	if err != nil {
 		return pendingRecord{}, err
 	}
-	version := pendingVersion
-	plain, err := crypto.OpenOwn(data, ck, format.MaxIndexSize)
+	plain, version, err := d.openMetadata(data, ck)
 	if err != nil {
-		version = 0
-		if plain, err = d.openOldMetadata(data, ck); err != nil {
-			return pendingRecord{}, damaged
-		}
+		return pendingRecord{}, damaged
 	}
 	var record pendingRecord
 	if json.Unmarshal(plain, &record) != nil || record.Version != version || record.Item.ID != id {
@@ -233,13 +241,18 @@ func (d *Device) readMetadata(id string, ck *crypto.PrivateKey) (pendingRecord, 
 	return record, nil
 }
 
-// openOldMetadata reads version 0, which SK signed.
-func (d *Device) openOldMetadata(data []byte, ck *crypto.PrivateKey) ([]byte, error) {
+// openMetadata returns the metadata and the version that its signer implies: SK
+// signed version 0.
+func (d *Device) openMetadata(data []byte, ck *crypto.PrivateKey) ([]byte, int, error) {
+	if plain, err := crypto.OpenOwn(data, ck, format.MaxIndexSize); err == nil {
+		return plain, pendingVersion, nil
+	}
 	sk, err := crypto.ParsePublic(d.state.SKPublic)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return crypto.Open(data, ck, sk, format.MaxIndexSize)
+	plain, err := crypto.Open(data, ck, sk, format.MaxIndexSize)
+	return plain, 0, err
 }
 
 // findPending returns the record of a proposal.

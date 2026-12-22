@@ -368,13 +368,6 @@ function createRoutes(pages: TrustedPages): Readonly<Record<string, Route>> {
     'passmesh:replace-token': { keys: ['token'], handle: (message, epoch) => pages.replaceToken(message, epoch) },
     'passmesh:sync': { keys: [], handle: (_message, epoch) => pages.sync(epoch) },
     'passmesh:catalog': { keys: [], handle: (_message, epoch) => pages.catalog(epoch) },
-    'passmesh:proposal-state': {
-      keys: [],
-      handle: async (_message, epoch) => {
-        const changes = await listChanges(syncedCatalog(), epoch);
-        return { ok: changes !== null, changes };
-      },
-    },
     'passmesh:session-state': { keys: [], handle: () => secretSessionState() },
     'passmesh:set-timeout': { keys: ['timeoutMs'], handle: (message) => setSessionTimeout(message.timeoutMs) },
     'passmesh:unlock': { keys: ['passphrase'], handle: (message) => unlock(message) },
@@ -409,6 +402,20 @@ function createRoutes(pages: TrustedPages): Readonly<Record<string, Route>> {
     'passmesh:fetch-site-icon': {
       keys: ['origin', 'entryId'],
       handle: (message, epoch) => pages.fetchSiteIcon(message, epoch),
+    },
+    ...createChangeRoutes(pages),
+  };
+}
+
+/** The routes that list, send, resend and discard this browser's own changes. */
+function createChangeRoutes(pages: TrustedPages): Readonly<Record<string, Route>> {
+  return {
+    'passmesh:proposal-state': {
+      keys: [],
+      handle: async (_message, epoch) => {
+        const changes = await listChanges(syncedCatalog(), epoch);
+        return { ok: changes !== null, changes };
+      },
     },
     'passmesh:propose-create': {
       keys: ['path', 'fields'],

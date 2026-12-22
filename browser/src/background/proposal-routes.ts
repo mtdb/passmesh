@@ -10,16 +10,21 @@ import type { ChangeRequest } from './submission.js';
 
 /** The change that a proposal message asks for, or null if it is malformed. */
 export function parseChangeRequest(op: PendingOperation, message: Record<string, unknown>): ChangeRequest | null {
-  const { path, entryId, baseSha256, fields } = message;
   const options = parseOptions(message);
-  if (options === null) return null;
-  if (op === 'create') {
-    if (typeof path !== 'string' || !isFieldList(fields)) return null;
-    return { op, entryId: null, path, fields, baseSha256: null, ...options };
-  }
-  if (!isUuid(entryId) || typeof baseSha256 !== 'string') return null;
-  if (op === 'delete') return { op, entryId, path: '', fields: null, baseSha256, ...options };
-  return isFieldList(fields) ? { op, entryId, path: '', fields, baseSha256, ...options } : null;
+  const target = op === 'create' ? parseNewEntry(message) : parseExistingEntry(message);
+  if (options === null || target === null) return null;
+  if (op === 'delete') return { op, ...target, fields: null, ...options };
+  return isFieldList(message.fields) ? { op, ...target, fields: message.fields, ...options } : null;
+}
+
+type Target = Pick<ChangeRequest, 'entryId' | 'path' | 'baseSha256'>;
+
+function parseNewEntry({ path }: Record<string, unknown>): Target | null {
+  return typeof path === 'string' ? { entryId: null, path, baseSha256: null } : null;
+}
+
+function parseExistingEntry({ entryId, baseSha256 }: Record<string, unknown>): Target | null {
+  return isUuid(entryId) && typeof baseSha256 === 'string' ? { entryId, path: '', baseSha256 } : null;
 }
 
 type Options = Pick<ChangeRequest, 'passphrase' | 'replaces' | 'origin'>;
