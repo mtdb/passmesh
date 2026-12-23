@@ -278,11 +278,16 @@ func validName(name string) bool {
 }
 
 func checkID(id string) error {
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed.String() != id || id[14] != '4' || !strings.ContainsRune("89ab", rune(id[19])) {
+	if !ValidID(id) {
 		return Invalid("an ID is not a lowercase UUIDv4")
 	}
 	return nil
+}
+
+// ValidID reports whether id is a lowercase UUIDv4.
+func ValidID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id && id[14] == '4' && strings.ContainsRune("89ab", rune(id[19]))
 }
 
 func NewID() string { return uuid.NewV4().String() }

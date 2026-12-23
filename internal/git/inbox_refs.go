@@ -2,8 +2,9 @@ package git
 
 import (
 	"errors"
-	"regexp"
 	"strings"
+
+	"passmesh/internal/format"
 )
 
 // FetchInboxes fetches inbox branches into a separate private ref namespace.
@@ -36,7 +37,7 @@ func (r *Repo) InboxTips() (map[string]string, error) {
 
 // DeleteInbox deletes a processed branch only if it still has the processed tip.
 func (r *Repo) DeleteInbox(deviceID, tip string) error {
-	if !validInboxID(deviceID) || len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
+	if !format.ValidID(deviceID) || len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
 		return errors.New("invalid inbox reference")
 	}
 	if _, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+deviceID+":"+tip,
@@ -46,7 +47,3 @@ func (r *Repo) DeleteInbox(deviceID, tip string) error {
 	_, err := r.run(nil, "update-ref", "-d", "refs/passmesh/inbox/"+deviceID, tip)
 	return err
 }
-
-var inboxIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-func validInboxID(id string) bool { return inboxIDPattern.MatchString(id) }

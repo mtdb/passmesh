@@ -7,6 +7,7 @@ import (
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
+	"passmesh/internal/git/fetch"
 	"passmesh/internal/git/inbox"
 )
 
@@ -255,11 +256,11 @@ func (d *Device) deliver(record pendingRecord, outgoing []byte, ck *crypto.Priva
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	err = d.push(ctx, inboxRemote(remote), d.state.DeviceID, record.Item.ID, outgoing)
+	err = d.push(ctx, remote, d.state.DeviceID, record.Item.ID, outgoing)
 	switch {
 	case errors.Is(err, inbox.ErrUncertain):
 		return StateSending, nil
-	case errors.Is(err, inbox.ErrHostKey):
+	case errors.Is(err, fetch.ErrHostKey):
 		return "", failf(CodeHostKey, "the server's host key is not trusted")
 	case errors.Is(err, inbox.ErrPush):
 		return "", failf(CodeNotSent, "the change was refused")

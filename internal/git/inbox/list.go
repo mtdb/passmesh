@@ -9,23 +9,18 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
+
+	"passmesh/internal/format"
+	"passmesh/internal/git/fetch"
 )
 
 // List returns the IDs of the proposals on refs/heads/inbox/<deviceID>, and
 // none if the branch does not exist. It says nothing about their content.
-func List(ctx context.Context, remote Remote, deviceID string) (map[string]bool, error) {
-	if !validID(deviceID) {
+func List(ctx context.Context, remote fetch.Remote, deviceID string) (map[string]bool, error) {
+	if !format.ValidID(deviceID) {
 		return nil, errors.New("invalid device")
 	}
-	auth, err := remoteAuth(remote)
-	if err != nil {
-		return nil, err
-	}
-	repo, refs, err := openWriterRepo(remote.URL)
-	if err != nil {
-		return nil, err
-	}
-	tip, err := fetchInboxTip(ctx, repo, refs, auth, inboxBranch(deviceID))
+	repo, tip, err := fetchInbox(ctx, remote, inboxBranch(deviceID))
 	if err != nil || tip.IsZero() {
 		return nil, err
 	}
@@ -48,7 +43,7 @@ func proposalIDs(repo *git.Repository, tip plumbing.Hash) (map[string]bool, erro
 	ids := map[string]bool{}
 	for _, entry := range entries {
 		id, found := strings.CutSuffix(entry.Name, ".pgp")
-		if found && entry.Mode == filemode.Regular && validID(id) {
+		if found && entry.Mode == filemode.Regular && format.ValidID(id) {
 			ids[id] = true
 		}
 	}

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"passmesh/internal/git/fetch"
 	"passmesh/internal/git/sshtest"
 )
 
@@ -20,11 +21,11 @@ const (
 	testProposal = "00000000-0000-4000-8000-000000000002"
 )
 
-func testRemote(t *testing.T) (*sshtest.Server, Remote) {
+func testRemote(t *testing.T) (*sshtest.Server, fetch.Remote) {
 	t.Helper()
 	server, key := sshtest.New(t), sshtest.NewKey(t)
 	server.Authorize(key.PublicKey())
-	return server, Remote{URL: server.Repository("writer", nil), Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	return server, fetch.Remote{URL: server.Repository("writer", nil), Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
 }
 
 func writeHook(t *testing.T, server *sshtest.Server, name, script string) {
@@ -38,7 +39,7 @@ func writeHook(t *testing.T, server *sshtest.Server, name, script string) {
 	}
 }
 
-func assertHeld(t *testing.T, remote Remote, device string, want ...string) {
+func assertHeld(t *testing.T, remote fetch.Remote, device string, want ...string) {
 	t.Helper()
 	held, err := List(context.Background(), remote, device)
 	if err != nil {

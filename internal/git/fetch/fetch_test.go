@@ -3,10 +3,13 @@ package fetch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -117,16 +120,29 @@ func TestSymlinkIsRejected(t *testing.T) {
 }
 
 func TestHostKey(t *testing.T) {
-	s, remote := setUp(t)
-	key, err := HostKey(remote.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(key.Marshal()) != string(s.HostKey.Marshal()) {
-		t.Error("HostKey returned another key")
+	_, remote := setUp(t)
+	remote.HostKeys = []ssh.PublicKey{must(HostKey(remote.URL))(t)}
+	if _, err := must(Open(t.TempDir()))(t).Fetch(context.Background(), remote); err != nil {
+		t.Errorf("fetch that trusts the presented key: %v", err)
 	}
 	if _, err := HostKey("ssh://git@127.0.0.1:1/vault.git"); !errors.Is(err, ErrConnect) {
 		t.Errorf("closed port: %v", err)
+	}
+}
+
+// A server that accepts the connection and then stays silent must not block.
+func TestSilentServer(t *testing.T) {
+	defer func(d time.Duration) { connectTimeout = d }(connectTimeout)
+	connectTimeout = 100 * time.Millisecond
+	listener := must(net.Listen("tcp", "127.0.0.1:0"))(t)
+	defer listener.Close()
+	url := fmt.Sprintf("ssh://git@%s/vault.git", listener.Addr())
+	if _, err := HostKey(url); !errors.Is(err, ErrConnect) {
+		t.Errorf("HostKey = %v, want ErrConnect", err)
+	}
+	remote := Remote{URL: url, Key: sshtest.NewKey(t), HostKeys: []ssh.PublicKey{sshtest.NewKey(t).PublicKey()}}
+	if _, err := must(Open(t.TempDir()))(t).Fetch(context.Background(), remote); !errors.Is(err, ErrConnect) {
+		t.Errorf("Fetch = %v, want ErrConnect", err)
 	}
 }
 

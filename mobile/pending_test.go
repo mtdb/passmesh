@@ -13,6 +13,7 @@ import (
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
+	"passmesh/internal/git/fetch"
 	"passmesh/internal/git/inbox"
 )
 
@@ -21,15 +22,15 @@ const (
 	otherID = "00000000-0000-4000-8000-0000000000bb"
 )
 
-type pushFunc = func(context.Context, inbox.Remote, string, string, []byte) error
+type pushFunc = func(context.Context, fetch.Remote, string, string, []byte) error
 
 // losePush never sends the proposal, but cannot tell.
-func losePush(context.Context, inbox.Remote, string, string, []byte) error {
+func losePush(context.Context, fetch.Remote, string, string, []byte) error {
 	return inbox.ErrUncertain
 }
 
 // arriveUnseen delivers the proposal and loses the answer.
-func arriveUnseen(ctx context.Context, remote inbox.Remote, device, id string, data []byte) error {
+func arriveUnseen(ctx context.Context, remote fetch.Remote, device, id string, data []byte) error {
 	if err := inbox.Push(ctx, remote, device, id, data); err != nil {
 		return err
 	}
@@ -182,7 +183,7 @@ func TestInterruptedSubmission(t *testing.T) {
 		record := build(v)
 		outgoing := readFile(t, v.device.pendingPath(record.Item.ID, outgoingExt))
 		remote := must(v.device.remote(v.device.state))(t)
-		check(t, inbox.Push(t.Context(), inboxRemote(remote), v.catalog.DeviceID, record.Item.ID, outgoing))
+		check(t, inbox.Push(t.Context(), remote, v.catalog.DeviceID, record.Item.ID, outgoing))
 		v.restart()
 		v.sync()
 		v.only(StateWaiting)
@@ -224,7 +225,7 @@ func TestUncertainPush(t *testing.T) {
 	before := v.only(StateSending)
 	saved := readFile(t, v.device.pendingPath(lost.ID, outgoingExt))
 	var sent []byte
-	v.device.push = func(ctx context.Context, remote inbox.Remote, device, id string, data []byte) error {
+	v.device.push = func(ctx context.Context, remote fetch.Remote, device, id string, data []byte) error {
 		sent = data
 		return inbox.Push(ctx, remote, device, id, data)
 	}
@@ -245,7 +246,7 @@ func TestUncertainPush(t *testing.T) {
 func TestRefusedPush(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
-	refuse := pushFunc(func(context.Context, inbox.Remote, string, string, []byte) error { return inbox.ErrPush })
+	refuse := pushFunc(func(context.Context, fetch.Remote, string, string, []byte) error { return inbox.ErrPush })
 	v.device.push = refuse
 	_, err := v.propose(&Change{Op: "create", Path: "work/a"}, "one")
 	wantCode(t, err, CodeNotSent)
@@ -325,7 +326,7 @@ func TestReplaceUnappliedChange(t *testing.T) {
 	v.decide(1, StateRejected)
 	v.sync()
 	push := v.device.push
-	v.device.push = func(context.Context, inbox.Remote, string, string, []byte) error { return inbox.ErrPush }
+	v.device.push = func(context.Context, fetch.Remote, string, string, []byte) error { return inbox.ErrPush }
 	_, err = v.propose(&Change{Op: "create", Path: "work/b", Replaces: old.ID}, "new text")
 	wantCode(t, err, CodeNotSent)
 	v.only(StateRejected)
@@ -523,7 +524,7 @@ func TestOversizedProposalRefused(t *testing.T) {
 func TestFailedSavePushesNothing(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
-	v.device.push = func(context.Context, inbox.Remote, string, string, []byte) error {
+	v.device.push = func(context.Context, fetch.Remote, string, string, []byte) error {
 		t.Error("pushed without a record")
 		return nil
 	}

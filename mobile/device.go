@@ -72,7 +72,7 @@ type Device struct {
 	// vault is the accepted version, once it is opened or synced.
 	vault *openVault
 	// push delivers a proposal; tests replace it to lose its result.
-	push func(ctx context.Context, remote inbox.Remote, deviceID, proposalID string, proposal []byte) error
+	push func(ctx context.Context, remote fetch.Remote, deviceID, proposalID string, proposal []byte) error
 }
 
 // Enrollment is what a new device shows: the request to copy to the master,

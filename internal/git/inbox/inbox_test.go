@@ -9,28 +9,17 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"passmesh/internal/git/fetch"
 	"passmesh/internal/git/sshtest"
 )
-
-func TestValidID(t *testing.T) {
-	for _, id := range []string{"00000000-0000-4000-8000-000000000000", "abcdefab-cdef-4abc-8def-abcdefabcdef"} {
-		if !validID(id) {
-			t.Errorf("validID(%q) = false", id)
-		}
-	}
-	for _, id := range []string{"", "../main", "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF", "00000000-0000-0000-0000-000000000000/../../main"} {
-		if validID(id) {
-			t.Errorf("validID(%q) = true", id)
-		}
-	}
-}
 
 func TestPushAddsProposalsOnOnlyOwnBranch(t *testing.T) {
 	server := sshtest.New(t)
 	key := sshtest.NewKey(t)
 	server.Authorize(key.PublicKey())
 	url := server.Repository("writer", nil)
-	remote := Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	remote := fetch.Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
 	device := "00000000-0000-4000-8000-000000000001"
 	first := "00000000-0000-4000-8000-000000000002"
 	second := "00000000-0000-4000-8000-000000000003"
@@ -60,7 +49,7 @@ func TestPushRefusesAlternateRef(t *testing.T) {
 	key := sshtest.NewKey(t)
 	server.Authorize(key.PublicKey())
 	url := server.Repository("writer", map[string][]byte{"vault": []byte("data")})
-	remote := Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	remote := fetch.Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
 	proposal := "00000000-0000-4000-8000-000000000002"
 	for _, device := range []string{
 		"main",
@@ -92,18 +81,10 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	key := sshtest.NewKey(t)
 	server.Authorize(key.PublicKey())
 	url := server.Repository("writer", nil)
-	remote := Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	remote := fetch.Remote{URL: url, Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
 	device := "00000000-0000-4000-8000-000000000001"
 	branch := inboxBranch(device)
-	auth, err := remoteAuth(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo, refs, err := openWriterRepo(remote.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent, err := fetchInboxTip(context.Background(), repo, refs, auth, branch)
+	repo, parent, err := fetchInbox(context.Background(), remote, branch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +92,7 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRepo, otherRefs, err := openWriterRepo(remote.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherParent, err := fetchInboxTip(context.Background(), otherRepo, otherRefs, auth, branch)
+	otherRepo, otherParent, err := fetchInbox(context.Background(), remote, branch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,10 +100,10 @@ func TestPushRejectsNonFastForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := publish(context.Background(), otherRepo.Storer, remote.URL, auth, update{branch, otherParent, other}); err != nil {
+	if err := publish(context.Background(), otherRepo.Storer, remote, update{branch, otherParent, other}); err != nil {
 		t.Fatal(err)
 	}
-	err = publish(context.Background(), repo.Storer, remote.URL, auth, update{branch, parent, stale})
+	err = publish(context.Background(), repo.Storer, remote, update{branch, parent, stale})
 	if !errors.Is(err, ErrPush) {
 		t.Fatalf("non-fast-forward Push error = %v, want ErrPush", err)
 	}
@@ -146,7 +123,7 @@ func TestPushNeedsNoTemporaryDirectory(t *testing.T) {
 	server := sshtest.New(t)
 	key := sshtest.NewKey(t)
 	server.Authorize(key.PublicKey())
-	remote := Remote{URL: server.Repository("writer", nil), Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
+	remote := fetch.Remote{URL: server.Repository("writer", nil), Key: key, HostKeys: []ssh.PublicKey{server.HostKey}}
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	device, proposal := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 	if err := Push(context.Background(), remote, device, proposal, []byte("ciphertext")); err != nil {

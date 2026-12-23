@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/crypto/ssh"
+	"passmesh/internal/format"
+	"passmesh/internal/git/fetch"
 )
 
 var (
-	ErrHostKey = errors.New("the server's host key is not trusted")
 	// ErrPush reports a proposal that was certainly not published: the server
 	// refused the branch update, or it was never sent.
 	ErrPush = errors.New("the proposal push was rejected")
@@ -20,39 +20,16 @@ var (
 	ErrUncertain = errors.New("the proposal push has no confirmed result")
 )
 
-// Remote contains the pinned SSH authentication material for a repository.
-type Remote struct {
-	URL      string
-	Key      ssh.Signer
-	HostKeys []ssh.PublicKey
-}
-
 // Push adds one proposal and pushes only refs/heads/inbox/<deviceID>.
 // The repository branch is created from its current remote tip, if present. A
 // branch that already holds the proposal is left as it is, and that is success.
 // Every error except ErrUncertain means that the proposal was not published.
-func Push(ctx context.Context, remote Remote, deviceID, proposalID string, proposal []byte) error {
-	if !validProposal(deviceID, proposalID, proposal) {
+func Push(ctx context.Context, remote fetch.Remote, deviceID, proposalID string, proposal []byte) error {
+	if !format.ValidID(deviceID) || !format.ValidID(proposalID) || len(proposal) == 0 {
 		return errors.New("invalid proposal")
 	}
-	return pushProposal(ctx, remote, deviceID, proposalID, proposal)
-}
-
-func validProposal(deviceID, proposalID string, proposal []byte) bool {
-	return validID(deviceID) && validID(proposalID) && len(proposal) > 0
-}
-
-func pushProposal(ctx context.Context, remote Remote, deviceID, proposalID string, proposal []byte) error {
 	branch := inboxBranch(deviceID)
-	auth, err := remoteAuth(remote)
-	if err != nil {
-		return err
-	}
-	repo, refs, err := openWriterRepo(remote.URL)
-	if err != nil {
-		return err
-	}
-	parent, err := fetchInboxTip(ctx, repo, refs, auth, branch)
+	repo, parent, err := fetchInbox(ctx, remote, branch)
 	if err != nil {
 		return err
 	}
@@ -63,5 +40,5 @@ func pushProposal(ctx context.Context, remote Remote, deviceID, proposalID strin
 	if err != nil {
 		return fmt.Errorf("prepare proposal commit: %w", err)
 	}
-	return publish(ctx, repo.Storer, remote.URL, auth, update{branch: branch, parent: parent, commit: commit})
+	return publish(ctx, repo.Storer, remote, update{branch: branch, parent: parent, commit: commit})
 }

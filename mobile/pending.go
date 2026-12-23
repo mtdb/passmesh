@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"uuid"
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
@@ -257,7 +256,7 @@ func (d *Device) openMetadata(data []byte, ck *crypto.PrivateKey) ([]byte, int, 
 
 // findPending returns the record of a proposal.
 func (d *Device) findPending(id string, ck *crypto.PrivateKey) (pendingRecord, error) {
-	if !validPendingID(id) {
+	if !format.ValidID(id) {
 		return pendingRecord{}, failf(CodeInvalid, "pending identifier is invalid")
 	}
 	records, err := d.readPending(ck)
@@ -270,9 +269,4 @@ func (d *Device) findPending(id string, ck *crypto.PrivateKey) (pendingRecord, e
 		}
 	}
 	return pendingRecord{}, failf(CodeNotFound, "the change is not pending")
-}
-
-func validPendingID(id string) bool {
-	parsed, err := uuid.Parse(id)
-	return err == nil && parsed.String() == id
 }

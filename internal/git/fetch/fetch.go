@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -24,19 +22,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/sideband"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/go-git/go-git/v5/storage/filesystem"
-	"golang.org/x/crypto/ssh"
-
-	"passmesh/internal/format"
 )
 
 const (
 	branch = "refs/heads/main"
 	// maxListing bounds the commits and trees of one fetch; 10,000 entries
 	// need about 1 MB.
-	maxListing     = 32 << 20
-	connectTimeout = 20 * time.Second
+	maxListing = 32 << 20
 )
 
 var (
@@ -61,20 +54,6 @@ var (
 	ErrUnsupported = errors.New("the server cannot send single files of the repository")
 )
 
-func init() {
-	// Never read the user's ~/.ssh/config.
-	gitssh.DefaultSSHConfig = nil
-}
-
-// Remote is how to reach the repository.
-type Remote struct {
-	URL string
-	// Key is the device's SSH key.
-	Key ssh.Signer
-	// HostKeys are the only keys the server may present.
-	HostKeys []ssh.PublicKey
-}
-
 // Cache is the local copy of what has been downloaded.
 type Cache struct {
 	storage *filesystem.Storage
@@ -96,7 +75,7 @@ func (c *Cache) Fetch(ctx context.Context, remote Remote) (string, error) {
 		return "", err
 	}
 	defer session.Close()
-	advertised, tip, err := findTip(session)
+	advertised, tip, err := findTip(ctx, session)
 	if err != nil {
 		return "", err
 	}
@@ -117,8 +96,8 @@ func (c *Cache) Fetch(ctx context.Context, remote Remote) (string, error) {
 
 // findTip returns what the server offers and the tip of the main branch. The
 // server must support lazy fetches.
-func findTip(session transport.UploadPackSession) (*packp.AdvRefs, *plumbing.Reference, error) {
-	advertised, err := session.AdvertisedReferences()
+func findTip(ctx context.Context, session transport.UploadPackSession) (*packp.AdvRefs, *plumbing.Reference, error) {
+	advertised, err := session.AdvertisedReferencesContext(ctx)
 	if err != nil {
 		return nil, nil, classify(err)
 	}
@@ -280,7 +259,7 @@ func (c *Cache) fetchBlob(ctx context.Context, remote Remote, hash plumbing.Hash
 		return err
 	}
 	defer session.Close()
-	advertised, err := session.AdvertisedReferences()
+	advertised, err := session.AdvertisedReferencesContext(ctx)
 	if err != nil {
 		return classify(err)
 	}
@@ -304,113 +283,17 @@ func (c *Cache) readBlob(hash plumbing.Hash, limit int) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(reader, int64(limit)))
 }
 
-// connect opens an upload-pack session with the device's key, accepting only
-// the trusted host keys.
+// connect opens an upload-pack session.
 func connect(remote Remote) (transport.UploadPackSession, error) {
-	if err := format.CheckSSHURL(remote.URL); err != nil {
+	endpoint, auth, err := remote.Endpoint()
+	if err != nil {
 		return nil, err
 	}
-	endpoint, err := transport.NewEndpoint(remote.URL)
-	if err != nil || endpoint.Protocol != "ssh" {
-		return nil, errors.New("the repository URL is not valid")
-	}
-	if len(remote.HostKeys) == 0 {
-		return nil, ErrHostKey
-	}
-	user := endpoint.User
-	if user == "" {
-		user = "git"
-	}
-	auth := &deviceAuth{user: user, key: remote.Key, hostKeys: remote.HostKeys}
-	session, err := gitssh.DefaultClient.NewUploadPackSession(endpoint, auth)
+	session, err := Client.NewUploadPackSession(endpoint, auth)
 	if err != nil {
 		return nil, classify(err)
 	}
 	return session, nil
-}
-
-// deviceAuth authenticates with the device's key and checks the host key.
-type deviceAuth struct {
-	user     string
-	key      ssh.Signer
-	hostKeys []ssh.PublicKey
-}
-
-func (a *deviceAuth) Name() string   { return "passmesh-device-key" }
-func (a *deviceAuth) String() string { return "the device's SSH key" }
-
-func (a *deviceAuth) ClientConfig() (*ssh.ClientConfig, error) {
-	return &ssh.ClientConfig{
-		User:              a.user,
-		Auth:              []ssh.AuthMethod{ssh.PublicKeys(a.key)},
-		HostKeyCallback:   a.checkHostKey,
-		HostKeyAlgorithms: algorithms(a.hostKeys),
-		Timeout:           connectTimeout,
-	}, nil
-}
-
-func (a *deviceAuth) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
-	if trusted(a.hostKeys, key) {
-		return nil
-	}
-	return ErrHostKey
-}
-
-func trusted(keys []ssh.PublicKey, key ssh.PublicKey) bool {
-	for _, k := range keys {
-		if k.Type() == key.Type() && string(k.Marshal()) == string(key.Marshal()) {
-			return true
-		}
-	}
-	return false
-}
-
-// algorithms lists the host key algorithms of keys, so that the server
-// presents one of them.
-func algorithms(keys []ssh.PublicKey) []string {
-	var out []string
-	for _, key := range keys {
-		if key.Type() == ssh.KeyAlgoRSA {
-			out = append(out, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256)
-			continue
-		}
-		out = append(out, key.Type())
-	}
-	return out
-}
-
-// HostKey connects to the server of url and returns the key it presents,
-// without logging in, so that the user can confirm it.
-func HostKey(url string) (ssh.PublicKey, error) {
-	if err := format.CheckSSHURL(url); err != nil {
-		return nil, err
-	}
-	endpoint, err := transport.NewEndpoint(url)
-	if err != nil || endpoint.Protocol != "ssh" {
-		return nil, errors.New("the repository URL is not valid")
-	}
-	port := endpoint.Port
-	if port == 0 {
-		port = 22
-	}
-	var presented ssh.PublicKey
-	stop := errors.New("host key received")
-	config := &ssh.ClientConfig{
-		User: "git",
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			presented = key
-			return stop
-		},
-		Timeout: connectTimeout,
-	}
-	client, _ := ssh.Dial("tcp", net.JoinHostPort(endpoint.Host, fmt.Sprint(port)), config)
-	if client != nil {
-		client.Close()
-	}
-	if presented == nil {
-		return nil, ErrConnect
-	}
-	return presented, nil
 }
 
 // classify turns transport errors into the errors of this package. Server

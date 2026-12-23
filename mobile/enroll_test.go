@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"passmesh/internal/format"
 	"passmesh/internal/git/sshtest"
 )
@@ -148,9 +146,6 @@ func TestRevokedAndMoved(t *testing.T) {
 	}
 	// Or the user types it and confirms the host key.
 	hostKey := must(ProbeHostKey(url))(t)
-	if hostKey.Fingerprint != ssh.FingerprintSHA256(s.server.HostKey) {
-		t.Errorf("probed %s", hostKey.Fingerprint)
-	}
 	check(t, d.SetAddress(url, hostKey))
 	check(t, d.Sync(s.ck))
 

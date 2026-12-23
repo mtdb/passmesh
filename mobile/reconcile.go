@@ -28,7 +28,7 @@ func (d *Device) readInbox(ctx context.Context, remote fetch.Remote, ck *crypto.
 	if !containsUnresolved(records) {
 		return inboxView{}, nil
 	}
-	held, err := inbox.List(ctx, inboxRemote(remote), d.state.DeviceID)
+	held, err := inbox.List(ctx, remote, d.state.DeviceID)
 	if err != nil {
 		return inboxView{}, nil
 	}
@@ -40,10 +40,6 @@ func (d *Device) readInbox(ctx context.Context, remote fetch.Remote, ck *crypto.
 		}
 	}
 	return inboxView{read: true, held: held}, nil
-}
-
-func inboxRemote(remote fetch.Remote) inbox.Remote {
-	return inbox.Remote{URL: remote.URL, Key: remote.Key, HostKeys: remote.HostKeys}
 }
 
 func containsUnresolved(records []pendingRecord) bool {

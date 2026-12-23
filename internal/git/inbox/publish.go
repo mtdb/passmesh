@@ -13,7 +13,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/revlist"
 	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	gogitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
+
+	"passmesh/internal/git/fetch"
 )
 
 // packWindow is Git's default delta window.
@@ -29,8 +30,8 @@ type update struct {
 // go-git's Push does not tell a refusal from a lost connection: everything
 // before the update is sent is ErrPush, and so is an explicit refusal in the
 // server's report. Any other failure is ErrUncertain.
-func publish(ctx context.Context, objects storer.EncodedObjectStorer, url string, auth *gogitssh.PublicKeys, u update) error {
-	session, request, err := prepareUpdate(ctx, objects, url, auth, u)
+func publish(ctx context.Context, objects storer.EncodedObjectStorer, remote fetch.Remote, u update) error {
+	session, request, err := prepareUpdate(ctx, objects, remote, u)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrPush, err)
 	}
@@ -60,18 +61,18 @@ func accepted(report *packp.ReportStatus, branch string) bool {
 
 // prepareUpdate connects and builds the request, without sending it. The
 // caller closes the session.
-func prepareUpdate(ctx context.Context, objects storer.EncodedObjectStorer, url string, auth *gogitssh.PublicKeys, u update) (
+func prepareUpdate(ctx context.Context, objects storer.EncodedObjectStorer, remote fetch.Remote, u update) (
 	transport.ReceivePackSession, *packp.ReferenceUpdateRequest, error,
 ) {
 	pack, err := encodePack(objects, u)
 	if err != nil {
 		return nil, nil, err
 	}
-	endpoint, err := transport.NewEndpoint(url)
+	endpoint, auth, err := remote.Endpoint()
 	if err != nil {
 		return nil, nil, err
 	}
-	session, err := gogitssh.DefaultClient.NewReceivePackSession(endpoint, auth)
+	session, err := fetch.Client.NewReceivePackSession(endpoint, auth)
 	if err != nil {
 		return nil, nil, err
 	}

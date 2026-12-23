@@ -22,7 +22,8 @@ type Server struct {
 	t    *testing.T
 	dir  string
 	port int
-	// HostKey is the key the server presents.
+	// HostKey is the key that clients trust. Like GitHub, the server also has
+	// one of another type, which clients prefer unless they ask for this one.
 	HostKey ssh.PublicKey
 }
 
@@ -34,15 +35,16 @@ func New(t *testing.T) *Server {
 	s := &Server{t: t, dir: t.TempDir()}
 	hostKey := filepath.Join(s.dir, "host")
 	s.Run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", hostKey)
+	s.Run("ssh-keygen", "-q", "-t", "ecdsa", "-N", "", "-C", "", "-f", hostKey+"-other")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.port = listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	config := fmt.Sprintf("ListenAddress 127.0.0.1\nPort %d\nHostKey %s\nAuthorizedKeysFile %s\nPidFile none\n"+
+	config := fmt.Sprintf("ListenAddress 127.0.0.1\nPort %d\nHostKey %s\nHostKey %s-other\nAuthorizedKeysFile %s\nPidFile none\n"+
 		"StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n",
-		s.port, hostKey, filepath.Join(s.dir, "authorized_keys"))
+		s.port, hostKey, hostKey, filepath.Join(s.dir, "authorized_keys"))
 	s.write(filepath.Join(s.dir, "config"), []byte(config))
 	cmd := exec.Command(sshd, "-D", "-e", "-f", filepath.Join(s.dir, "config"))
 	if err := cmd.Start(); err != nil {
@@ -139,7 +141,9 @@ func (s *Server) Repository(name string, files map[string][]byte, settings ...st
 	s.Commit(name, files)
 	bare := s.Bare(name)
 	s.Run("git", "clone", "-q", "--bare", work, bare)
-	for _, setting := range append([]string{"uploadpack.allowFilter=true", "uploadpack.allowReachableSHA1InWant=true"}, settings...) {
+	// Background maintenance after a push would race with removing the directory.
+	defaults := []string{"uploadpack.allowFilter=true", "uploadpack.allowReachableSHA1InWant=true", "receive.autogc=false"}
+	for _, setting := range append(defaults, settings...) {
 		for i := range setting {
 			if setting[i] == '=' {
 				s.Run("git", "-C", bare, "config", setting[:i], setting[i+1:])
