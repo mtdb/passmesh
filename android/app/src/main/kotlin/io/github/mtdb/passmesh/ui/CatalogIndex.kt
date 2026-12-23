@@ -43,8 +43,6 @@ class CatalogIndex(approved: List<CatalogEntry>, pending: List<PendingChange> = 
     /** The version of the entry [id] that is shown by default. */
     fun defaultEntry(id: String): CatalogEntry? = entries.firstOrNull { it.id == id }
 
-    fun withPending(pending: List<PendingChange>) = CatalogIndex(approved, pending)
-
     private val searchable =
         this.entries.map { entry ->
             entry to (listOf(entry.path) + entry.fields).map { it.lowercase() }

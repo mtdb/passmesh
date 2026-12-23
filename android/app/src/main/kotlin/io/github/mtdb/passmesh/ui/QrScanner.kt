@@ -2,8 +2,6 @@ package io.github.mtdb.passmesh.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,8 +38,8 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import io.github.mtdb.passmesh.R
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Back calls [onDismiss], so the system back button closes the scanner before leaving its screen.
@@ -76,80 +74,66 @@ fun QrScanner(onCode: (String) -> Unit, onDismiss: () -> Unit) {
 private fun CameraPreview(onCode: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-    val delivered = remember { AtomicBoolean(false) }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val activeProvider = rememberUpdatedState(provider)
     val currentOnCode = rememberUpdatedState(onCode)
-    DisposableEffect(Unit) {
+    val previewView = remember { PreviewView(context) }
+    DisposableEffect(lifecycleOwner) {
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        val cameraExecutor = Executors.newSingleThreadExecutor()
+        val analysis =
+            createAnalysis(cameraExecutor) { mainExecutor.execute { currentOnCode.value(it) } }
+        val preview =
+            Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+        var provider: ProcessCameraProvider? = null
+        var closed = false
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener(
+            {
+                // The scanner can close before the camera is ready.
+                if (!closed) {
+                    try {
+                        provider =
+                            providerFuture.get().apply {
+                                unbindAll()
+                                bindToLifecycle(
+                                    lifecycleOwner,
+                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    preview,
+                                    analysis,
+                                )
+                            }
+                    } catch (_: Exception) {
+                        // Without a camera the preview stays empty; the code can be pasted.
+                        analysis.clearAnalyzer()
+                    }
+                }
+            },
+            mainExecutor,
+        )
         onDispose {
-            activeProvider.value?.unbindAll()
+            closed = true
+            provider?.unbindAll()
             cameraExecutor.shutdown()
         }
     }
-    AndroidView(
-        factory = { viewContext ->
-            createPreview(
-                viewContext,
-                lifecycleOwner,
-                cameraExecutor,
-                delivered,
-                mainHandler,
-                { currentOnCode.value(it) },
-                onProvider = { provider = it },
-            )
-        },
-        modifier = Modifier.fillMaxWidth().height(320.dp),
-    )
+    AndroidView({ previewView }, Modifier.fillMaxWidth().height(320.dp))
 }
 
-private fun createPreview(
-    context: android.content.Context,
-    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
-    cameraExecutor: java.util.concurrent.ExecutorService,
-    delivered: AtomicBoolean,
-    mainHandler: Handler,
-    onCode: (String) -> Unit,
-    onProvider: (ProcessCameraProvider) -> Unit,
-): PreviewView {
-    val previewView = PreviewView(context)
-    val providerFuture = ProcessCameraProvider.getInstance(context)
-    providerFuture.addListener(
-        {
-            val provider = providerFuture.get()
-            onProvider(provider)
-            val preview =
-                Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            val analysis = createAnalysis(cameraExecutor, delivered, mainHandler, onCode)
-            bindCamera(provider, lifecycleOwner, preview, analysis)
-        },
-        ContextCompat.getMainExecutor(context),
-    )
-    return previewView
-}
-
-private fun createAnalysis(
-    cameraExecutor: java.util.concurrent.ExecutorService,
-    delivered: AtomicBoolean,
-    mainHandler: Handler,
-    onCode: (String) -> Unit,
-): ImageAnalysis {
+/** Reads frames until one holds a code, which goes to [onCode] once. */
+private fun createAnalysis(executor: Executor, onCode: (String) -> Unit): ImageAnalysis {
     val analysis =
         ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
     val reader = createReader()
     val frame = FrameBuffer()
-    analysis.setAnalyzer(cameraExecutor) { image ->
-        try {
-            if (!delivered.get()) {
-                decode(image, reader, frame)?.let { text ->
-                    if (delivered.compareAndSet(false, true)) mainHandler.post { onCode(text) }
-                }
+    var delivered = false
+    analysis.setAnalyzer(executor) { image ->
+        image.use {
+            val text = if (delivered) null else decode(it, reader, frame)
+            if (text != null) {
+                delivered = true
+                onCode(text)
             }
-        } finally {
-            image.close()
         }
     }
     return analysis
@@ -165,25 +149,6 @@ internal fun createReader(): MultiFormatReader =
             )
         )
     }
-
-private fun bindCamera(
-    provider: ProcessCameraProvider,
-    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
-    preview: Preview,
-    analysis: ImageAnalysis,
-) {
-    try {
-        provider.unbindAll()
-        provider.bindToLifecycle(
-            lifecycleOwner,
-            CameraSelector.DEFAULT_BACK_CAMERA,
-            preview,
-            analysis,
-        )
-    } catch (_: Exception) {
-        analysis.clearAnalyzer()
-    }
-}
 
 /** The luminance of one frame, reused for every frame on the analysis thread. */
 private class FrameBuffer {

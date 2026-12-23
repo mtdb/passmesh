@@ -70,7 +70,10 @@ fun HomeScreen() {
             when (route) {
                 HomeRoute.LOADING -> Unit
                 HomeRoute.ENROLL ->
-                    FormLayout(home) { EnrollmentForm(home.busy, onEnroll = home::enroll) }
+                    FormLayout(home) {
+                        if (home.deviceDamaged) NewEnrollmentButton(home)
+                        else EnrollmentForm(home.busy, onEnroll = home::enroll)
+                    }
                 HomeRoute.PENDING -> FormLayout(home) { PendingRoute(home) }
                 HomeRoute.SYNC_REQUIRED -> FormLayout(home) { SyncRequiredScreen(home) }
                 HomeRoute.STATUS -> FormLayout(home) { StatusRoute(home) }
@@ -153,9 +156,7 @@ internal fun HomeMessage(home: HomeState, modifier: Modifier = Modifier) {
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (message == R.string.error_revoked && home.device != null) {
-            TextButton(onClick = { home.showReenrollConfirmation = true }, enabled = !home.busy) {
-                Text(stringResource(R.string.new_enrollment))
-            }
+            NewEnrollmentButton(home)
         }
     }
 }
@@ -164,6 +165,11 @@ internal fun HomeMessage(home: HomeState, modifier: Modifier = Modifier) {
 private fun SyncRequiredScreen(home: HomeState) {
     Text(stringResource(R.string.cache_missing))
     Button(onClick = home::sync, enabled = !home.busy) { Text(stringResource(R.string.sync)) }
+    NewEnrollmentButton(home)
+}
+
+@Composable
+internal fun NewEnrollmentButton(home: HomeState) {
     TextButton(onClick = { home.showReenrollConfirmation = true }, enabled = !home.busy) {
         Text(stringResource(R.string.new_enrollment))
     }

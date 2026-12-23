@@ -23,14 +23,12 @@ const (
 
 // PendingProposal is one pending change: names and its state, never values.
 type PendingProposal struct {
-	ID         string   `json:"id"`
-	Op         string   `json:"op"`
-	EntryID    string   `json:"entry_id"`
-	Path       string   `json:"path"`
-	Seq        int64    `json:"seq"`
-	BaseSHA256 string   `json:"base_sha256,omitempty"`
-	Fields     []string `json:"fields"`
-	State      string   `json:"state"`
+	ID      string   `json:"id"`
+	Op      string   `json:"op"`
+	EntryID string   `json:"entry_id"`
+	Path    string   `json:"path"`
+	Fields  []string `json:"fields"`
+	State   string   `json:"state"`
 	// HasLocal tells whether OpenLocal can read the change's content.
 	HasLocal bool   `json:"has_local"`
 	Note     string `json:"note,omitempty"`
@@ -58,10 +56,14 @@ func (d *Device) Pending(ckData []byte) ([]byte, error) {
 	}
 	out := make([]PendingProposal, 0, len(records))
 	for i := range records {
+		if records[i].State == StateDamaged {
+			out = append(out, PendingProposal{ID: records[i].Item.ID, Fields: []string{}, State: StateDamaged})
+			continue
+		}
 		item := &records[i].Item
 		out = append(out, PendingProposal{
-			ID: item.ID, Op: item.Op, EntryID: item.EntryID, Path: item.Path, Seq: item.Seq, BaseSHA256: item.BaseSHA256,
-			Fields: append([]string{}, item.Fields...), State: records[i].State, HasLocal: d.hasPart(item.ID, localExt), Note: d.note(item),
+			ID: item.ID, Op: item.Op, EntryID: item.EntryID, Path: item.Path, Fields: append([]string{}, item.Fields...),
+			State: records[i].State, HasLocal: d.hasPart(item.ID, localExt), Note: d.note(item),
 		})
 	}
 	return json.Marshal(out, json.Deterministic(true))

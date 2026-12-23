@@ -151,6 +151,7 @@ internal fun PendingRoute(home: HomeState) {
         return
     }
     EnrollmentRequest(home.request.orEmpty(), home.requestCode.orEmpty())
+    NewEnrollmentButton(home)
     Text(stringResource(R.string.join_vault_step), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.join_vault_instructions))
     TabRow(selectedTabIndex = if (manual) 1 else 0) {

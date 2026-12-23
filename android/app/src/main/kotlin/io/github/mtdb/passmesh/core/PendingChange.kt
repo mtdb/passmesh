@@ -13,6 +13,8 @@ enum class PendingState {
     REJECTED,
     /** The result cannot be known. */
     UNKNOWN,
+    /** Its record cannot be read, so only its [PendingChange.id] is known. */
+    DAMAGED,
 }
 
 /** What the accepted catalog says about a pending change. */
@@ -75,6 +77,7 @@ internal fun pendingState(state: String): PendingState =
         "waiting" -> PendingState.WAITING
         "conflict" -> PendingState.CONFLICT
         "rejected" -> PendingState.REJECTED
+        "damaged" -> PendingState.DAMAGED
         else -> PendingState.UNKNOWN
     }
 

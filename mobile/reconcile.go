@@ -75,7 +75,7 @@ func (d *Device) settlePending(ck *crypto.PrivateKey, view inboxView) error {
 
 func settledState(record *pendingRecord, catalog *format.Catalog, view inboxView) string {
 	switch {
-	case record.State == StateConflict || record.State == StateRejected:
+	case record.State == StateConflict || record.State == StateRejected || record.State == StateDamaged:
 		return record.State
 	case record.Item.Seq <= catalog.ProposalsThrough:
 		return exactOutcome(record.Item.Seq, catalog.ProposalOutcomes)

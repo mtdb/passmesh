@@ -75,6 +75,12 @@ class UnlockedKey internal constructor(internal val native: SecretKey) {
 
 /** A field value that keeps OTP seeds inside core and only exposes generated codes. */
 class VerifiedField internal constructor(private var bytes: ByteArray, val isOtp: Boolean) {
+    /** When the code that this field was read for ends, in Unix seconds, or null without a code. */
+    val codeEnd: Long? =
+        (System.currentTimeMillis() / 1000).let { now ->
+            display(now)?.let { now + it.secondsLeft }
+        }
+
     fun storedBytes(): ByteArray = bytes.clone()
 
     fun display(nowSeconds: Long): OneTimeCode? =
@@ -216,11 +222,6 @@ class ReaderDevice internal constructor(private val native: Device) {
 
     fun join(code: JoinCandidate, ck: ByteArray) = coreCall { native.join(code.native, ck) }
 
-    fun setAddress(address: String, host: ConfirmedHost) = coreCall {
-        require(address == host.address)
-        native.setAddress(address, host.native)
-    }
-
     fun open(ck: ByteArray) = coreCall { native.open(ck) }
 
     fun sync(ck: ByteArray) = coreCall { native.sync(ck) }
@@ -254,7 +255,7 @@ class ReaderDevice internal constructor(private val native: Device) {
                 entry.path,
                 (0 until fields.toInt()).map { entry.fieldName(it.toLong()) },
                 entry.id,
-                entry.hash(),
+                entry.hash,
             )
         }
     }

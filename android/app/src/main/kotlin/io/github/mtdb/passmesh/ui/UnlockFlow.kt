@@ -92,7 +92,7 @@ internal class UnlockFlow {
         return request?.id == id && request.stage == UnlockStage.ACTIVE
     }
 
-    /** Cancels whatever was waiting and returns it. */
+    /** Cancels whatever was waiting, forgets its text and returns it. */
     fun clear(): UnlockRequest? {
         val request = current
         current = null

@@ -13,11 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 class MainActivity : ComponentActivity() {
-    companion object {
-        var isVisible: Boolean = false
-            private set
-    }
-
     /**
      * Checked on each resume. A pause, such as the share sheet or a permission dialog, keeps the
      * vault's state; SK is locked when the app stops (HomeScreen).
@@ -43,14 +38,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        isVisible = true
-        ClipboardExpiry.recover(this)
         val keyguard = getSystemService(KeyguardManager::class.java)
         secureAndUnlocked = keyguard.isDeviceSecure && !keyguard.isDeviceLocked
     }
 
-    override fun onPause() {
-        isVisible = false
-        super.onPause()
+    /** Android lets only a focused app check whether the clipboard still holds its clip. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ClipboardExpiry.recover(this)
     }
 }

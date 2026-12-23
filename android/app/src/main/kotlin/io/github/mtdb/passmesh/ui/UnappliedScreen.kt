@@ -91,12 +91,14 @@ private fun UnappliedRow(home: HomeState, change: PendingChange, onDiscard: () -
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(change.path, style = MaterialTheme.typography.titleMedium)
-        Text(
-            stringResource(operationLabel(change)),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (change.state != PendingState.DAMAGED) {
+            Text(change.path, style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(operationLabel(change)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         ChangeState(change)
         val actions = unappliedActions(change, writerCanPropose(home.accessLevel))
         FlowRow {
@@ -145,8 +147,11 @@ private fun DiscardChangeDialog(
         text = {
             Text(
                 stringResource(
-                    if (change.state == PendingState.SENDING) R.string.discard_sending_warning
-                    else R.string.discard_change_warning,
+                    when (change.state) {
+                        PendingState.SENDING -> R.string.discard_sending_warning
+                        PendingState.DAMAGED -> R.string.discard_damaged_warning
+                        else -> R.string.discard_change_warning
+                    },
                     change.path,
                 )
             )

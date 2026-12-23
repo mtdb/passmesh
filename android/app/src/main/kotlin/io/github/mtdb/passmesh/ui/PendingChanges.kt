@@ -41,7 +41,7 @@ internal fun changeOf(entry: CatalogEntry, pending: List<PendingChange>): Pendin
 internal fun hasText(entry: CatalogEntry?, change: PendingChange?): Boolean =
     entry?.localChange == null || change?.hasLocal == true
 
-/** The changes that the user has to look at: not applied, not confirmed, or without an entry. */
+/** The changes to look at: not applied, not confirmed, unreadable, or without an entry. */
 internal fun unappliedChanges(pending: List<PendingChange>): List<PendingChange> = pending.filter {
     it.state != PendingState.WAITING || it.note == PendingNote.MISSING
 }
@@ -84,6 +84,7 @@ internal fun changeLabel(change: PendingChange): Int =
         PendingState.CONFLICT -> R.string.change_conflict
         PendingState.REJECTED -> R.string.change_rejected
         PendingState.UNKNOWN -> R.string.change_unknown
+        PendingState.DAMAGED -> R.string.change_damaged
     }
 
 /** What will happen to a [change] that the catalog no longer fits, or null. */

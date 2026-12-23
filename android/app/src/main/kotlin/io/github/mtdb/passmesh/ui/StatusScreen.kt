@@ -44,9 +44,7 @@ internal fun StatusRoute(home: HomeState) {
     Button(onClick = { confirmClear = true }, enabled = !home.busy) {
         Text(stringResource(R.string.clear_cache))
     }
-    TextButton(onClick = { home.showReenrollConfirmation = true }, enabled = !home.busy) {
-        Text(stringResource(R.string.new_enrollment))
-    }
+    NewEnrollmentButton(home)
     Button(onClick = { showMove = !showMove }, enabled = !home.busy) {
         Text(stringResource(if (showMove) R.string.cancel else R.string.move_repository))
     }
@@ -146,7 +144,7 @@ private fun ManualMove(home: HomeState) {
         home.probeHost(checked) { if (address == checked) host = it }
     }
     host?.let { checked ->
-        Button(onClick = { home.moveManual(checked.address, checked) }, enabled = !home.busy) {
+        Button(onClick = { home.moveManual(checked) }, enabled = !home.busy) {
             Text(stringResource(R.string.move_and_sync))
         }
     }

@@ -347,30 +347,13 @@ private fun OtpExpiryEffect(
     onHide: (String) -> Unit,
     onTick: (Long) -> Unit,
 ) {
-    var otpDeadlines by remember {
-        mutableStateOf<Map<String, Pair<VerifiedField, Long>>>(emptyMap())
-    }
     LaunchedEffect(revealed, retentionMillis) {
-        val now = System.currentTimeMillis() / 1000
-        val deadlines =
-            otpDeadlines
-                .filter { (field, stored) -> revealed[field] === stored.first }
-                .toMutableMap()
-        revealed.forEach { (field, value) ->
-            if (value.isOtp && deadlines[field]?.first !== value) {
-                val secondsLeft = value.display(now)?.secondsLeft ?: 0
-                deadlines[field] = value to (now + secondsLeft)
-            }
-        }
-        otpDeadlines = deadlines
         while (revealed.values.any(VerifiedField::isOtp)) {
-            val current = System.currentTimeMillis() / 1000
-            onTick(current)
+            val now = System.currentTimeMillis() / 1000
+            onTick(now)
             if (retentionMillis == 0L) {
-                deadlines
-                    .filter { (field, stored) ->
-                        current >= stored.second && revealed[field] === stored.first
-                    }
+                revealed
+                    .filterValues { it.codeEnd != null && now >= it.codeEnd }
                     .keys
                     .forEach(onHide)
             }

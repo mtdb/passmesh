@@ -37,6 +37,12 @@ class DeviceFilesTest {
             second.fill(0)
             reopened.delete()
             assertFalse(reopened.exists())
+
+            // An interrupted removal can leave files without a device.
+            check(files.directory.mkdirs())
+            check(files.directory.resolve("ssh_key").createNewFile())
+            files.recover()
+            assertFalse(files.directory.exists())
         } finally {
             passphrase.fill(0)
             files.delete()

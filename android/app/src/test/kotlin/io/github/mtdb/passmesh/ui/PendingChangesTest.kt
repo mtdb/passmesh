@@ -121,6 +121,11 @@ class PendingChangesTest {
             setOf(UnappliedAction.VIEW, UnappliedAction.TRY_AGAIN, UnappliedAction.DISCARD),
             unappliedActions(update.copy(state = PendingState.SENDING), writer = true),
         )
+        // Nothing is known about a damaged record, so it can only be discarded.
+        val damaged = PendingChange("p5", "", "", "", PendingState.DAMAGED)
+        assertEquals(setOf(UnappliedAction.DISCARD), unappliedActions(damaged, writer = true))
+        assertEquals(listOf(damaged), unappliedChanges(listOf(damaged)))
+        assertEquals(listOf(approved, other), index(damaged).allEntries)
         // A delivered change cannot be taken back.
         assertEquals(setOf(UnappliedAction.VIEW), unappliedActions(update, writer = true))
     }

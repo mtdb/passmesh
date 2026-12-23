@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -222,7 +223,7 @@ func TestUncertainPush(t *testing.T) {
 	v.device.push = losePush
 	lost := v.create("work/b", "two")
 	v.sync()
-	before := v.only(StateSending)
+	before := v.item(StateSending)
 	saved := readFile(t, v.device.pendingPath(lost.ID, outgoingExt))
 	var sent []byte
 	v.device.push = func(ctx context.Context, remote fetch.Remote, device, id string, data []byte) error {
@@ -232,13 +233,20 @@ func TestUncertainPush(t *testing.T) {
 	if state := must(v.device.Resend(lost.ID, v.ckData))(t); state != StateWaiting {
 		t.Fatalf("resent state = %q", state)
 	}
-	after := v.only(StateWaiting)
+	after := v.item(StateWaiting)
 	if !bytes.Equal(sent, saved) || after.ID != before.ID || after.Seq != before.Seq {
 		t.Error("the resent change is not the same")
 	}
 	if got := v.localPassword(lost.ID); got != "two" {
 		t.Errorf("local version = %q", got)
 	}
+}
+
+// item returns the metadata of the only pending change.
+func (v *writerVault) item(state string) pendingItem {
+	v.t.Helper()
+	v.only(state)
+	return must(v.device.readPending(v.ck))(v.t)[0].Item
 }
 
 // A refused push keeps no record, and a refused resend keeps it: only then
@@ -382,8 +390,11 @@ func TestBaseIsTheVersionTheUserSaw(t *testing.T) {
 	v.publish()
 	v.sync()
 	must(v.propose(&Change{Op: "update", EntryID: entryID, Base: seen}, "mine"))(t)
-	if got := v.only(StateWaiting); got.BaseSHA256 != seen || got.Note != NoteBaseChanged {
+	if got := v.only(StateWaiting); got.Note != NoteBaseChanged {
 		t.Fatalf("pending = %+v", got)
+	}
+	if got := v.item(StateWaiting).BaseSHA256; got != seen {
+		t.Errorf("base = %s, want %s", got, seen)
 	}
 	_, err := v.propose(&Change{Op: "delete", EntryID: entryID}, "")
 	wantCode(t, err, CodeInvalid)
@@ -449,23 +460,63 @@ func (v *writerVault) writeOldRecord(item pendingItem) {
 	check(v.t, writeFile(v.device.pendingPath(item.ID, metadataExt), must(crypto.Seal(plain, v.key.key, []*crypto.PublicKey{public(v.t, v.ck)}))(v.t)))
 }
 
-// Metadata is rejected if another key signed it or if it belongs to another
-// record.
-func TestForgedMetadataRejected(t *testing.T) {
+// Metadata is rejected if another key signed it, if it belongs to another
+// record or if it cannot be read. The record then releases nothing, and its
+// files are kept.
+func TestDamagedMetadata(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
 	first, second := v.create("work/a", "one"), v.create("work/b", "two")
-	genuine := readFile(t, v.device.pendingPath(second.ID, metadataExt))
-	plain := must(crypto.OpenOwn(genuine, v.ck, format.MaxIndexSize))(t)
+	path := v.device.pendingPath(second.ID, metadataExt)
+	plain := must(crypto.OpenOwn(readFile(t, path), v.ck, format.MaxIndexSize))(t)
+	version := fmt.Sprintf(`"version":%d`, pendingVersion)
 	for name, data := range map[string][]byte{
-		"moved":     readFile(t, v.device.pendingPath(first.ID, metadataExt)),
-		"by master": must(crypto.Seal(plain, v.master, []*crypto.PublicKey{public(t, v.ck)}))(t),
-		"state":     must(crypto.SealOwn(bytes.Replace(plain, []byte(StateWaiting), []byte("applied"), 1), v.ck))(t),
+		"moved":         readFile(t, v.device.pendingPath(first.ID, metadataExt)),
+		"by master":     must(crypto.Seal(plain, v.master, []*crypto.PublicKey{public(t, v.ck)}))(t),
+		"state":         must(crypto.SealOwn(bytes.Replace(plain, []byte(StateWaiting), []byte("applied"), 1), v.ck))(t),
+		"newer version": must(crypto.SealOwn(bytes.Replace(plain, []byte(version), []byte(`"version":99`), 1), v.ck))(t),
+		"not a message": []byte("damaged"),
 	} {
-		check(t, writeFile(v.device.pendingPath(second.ID, metadataExt), data))
-		if _, err := v.device.Pending(v.ckData); code(err) != CodeInvalid {
-			t.Errorf("%s: got %v", name, err)
+		check(t, writeFile(path, data))
+		check(t, writeFile(v.device.pendingPath(second.ID, outgoingExt), []byte("outgoing")))
+		v.restart()
+		v.sync()
+		if !bytes.Equal(readFile(t, path), data) || !v.device.hasPart(second.ID, localExt) || !v.device.hasPart(second.ID, outgoingExt) {
+			t.Errorf("%s: the record was changed", name)
 		}
+		want := []PendingProposal{
+			{ID: second.ID, Fields: []string{}, State: StateDamaged},
+			{ID: first.ID, Op: "create", EntryID: v.pending()[1].EntryID, Path: "work/a", Fields: []string{"password"}, State: StateWaiting, HasLocal: true},
+		}
+		if pending := v.pending(); !reflect.DeepEqual(pending, want) {
+			t.Errorf("%s: pending = %+v", name, pending)
+		}
+		_, err := v.device.OpenLocal(second.ID, v.key, v.ckData)
+		wantCode(t, err, CodeVerify)
+	}
+}
+
+// A damaged record blocks neither approved entries nor other changes, and only
+// discarding removes it.
+func TestDamagedRecordBlocksNothing(t *testing.T) {
+	t.Parallel()
+	v := newWriterVault(t)
+	v.approve(entryID, "work/old", "approved", v.master)
+	v.publish()
+	damaged := v.create("work/a", "one")
+	check(t, writeFile(v.device.pendingPath(damaged.ID, metadataExt), []byte("damaged")))
+	v.restart()
+	v.sync()
+	must(v.device.OpenEntry("work/old", v.key))(t)
+	v.create("work/b", "two")
+	v.catalog.ProposalOutcomes = []format.ProposalOutcome{{Seq: 1, Status: "applied"}}
+	v.decide(2, "applied")
+	v.sync()
+	v.only(StateDamaged)
+	check(t, v.device.Discard(damaged.ID, v.ckData))
+	v.none()
+	if files := must(os.ReadDir(filepath.Join(v.device.dir, pendingDir)))(t); len(files) != 0 {
+		t.Errorf("discarding left %d files", len(files))
 	}
 }
 
@@ -500,6 +551,9 @@ func TestPendingLimit(t *testing.T) {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
 		v.writeOldRecord(pendingItem{ID: id, Op: "create", EntryID: id, Path: fmt.Sprint(i), Seq: int64(i + 1)})
 	}
+	// A damaged record may still be on the branch, so it counts too.
+	damaged := v.device.pendingPath(fmt.Sprintf("00000000-0000-4000-8000-%012d", maxWaitingProposals-1), metadataExt)
+	check(t, writeFile(damaged, []byte("damaged")))
 	v.device.state.NextSeq = maxWaitingProposals
 	proposal := must(v.device.buildProposal(&Change{Op: "create", Path: "work/a"}, []byte("one")))(t)
 	wantCode(t, v.device.checkPending(&proposal, "", v.ck), CodeInvalid)

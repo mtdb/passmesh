@@ -62,15 +62,11 @@ object ClipboardExpiry {
         if (preferences.getString(PREF_MARKER, null) != marker) return
 
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        if (MainActivity.isVisible) {
-            val currentMarker = clipboard.primaryClipDescription?.extras?.getString(MARKER_KEY)
-            if (currentMarker != marker) {
-                clearDeadline(preferences, marker)
-                return
-            }
+        // Null if the clipboard is empty, or if this app has no focus and may not read it.
+        val current = clipboard.primaryClipDescription
+        if (current == null || current.extras?.getString(MARKER_KEY) == marker) {
+            clipboard.clearPrimaryClip()
         }
-
-        clipboard.clearPrimaryClip()
         clearDeadline(preferences, marker)
     }
 

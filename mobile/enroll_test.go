@@ -15,7 +15,7 @@ var passphrase = []byte("correct horse")
 
 func TestEnroll(t *testing.T) {
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
+	enrollment := must(EnrollWithAccess(dir, "Pixel 9", "mobiles", "read", passphrase))(t)
 	data := must(format.FromText(format.RequestPrefix, enrollment.Request))(t)
 	request := must(format.ParseRequest(data))(t)
 	if request.Name != "Pixel 9" || request.Group != "mobiles" || request.SSHKey == "" || format.RequestCode(data) != enrollment.RequestCode {
@@ -27,7 +27,7 @@ func TestEnroll(t *testing.T) {
 	if _, err := SecretKeyFromBytes(enrollment.CK); err != nil {
 		t.Errorf("CK: %v", err)
 	}
-	if _, err := Enroll(dir, "again", "mobiles", passphrase); code(err) != CodeInvalid {
+	if _, err := EnrollWithAccess(dir, "again", "mobiles", "read", passphrase); code(err) != CodeInvalid {
 		t.Errorf("enrolling twice: %v", err)
 	}
 }
@@ -49,7 +49,7 @@ func TestEnrollAccessRequest(t *testing.T) {
 // A pending enrollment survives a restart.
 func TestPendingEnrollment(t *testing.T) {
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
+	enrollment := must(EnrollWithAccess(dir, "Pixel 9", "mobiles", "read", passphrase))(t)
 	d := must(Load(dir))(t)
 	if text := must(d.Request())(t); text != enrollment.Request {
 		t.Error("the request changed after a restart")
@@ -64,7 +64,7 @@ func TestPendingEnrollment(t *testing.T) {
 
 func TestSecretKey(t *testing.T) {
 	dir := t.TempDir()
-	must(Enroll(dir, "Pixel 9", "mobiles", passphrase))(t)
+	must(EnrollWithAccess(dir, "Pixel 9", "mobiles", "read", passphrase))(t)
 	if _, err := UnlockSecretKey(dir, []byte("wrong")); code(err) != CodePassphrase {
 		t.Errorf("wrong passphrase: %v", err)
 	}
@@ -86,14 +86,14 @@ func TestEnrollRejects(t *testing.T) {
 		"control":          {"a\tb", passphrase},
 		"empty passphrase": {"phone", nil},
 	} {
-		if _, err := Enroll(t.TempDir(), c.name, "mobiles", c.passphrase); code(err) != CodeInvalid {
+		if _, err := EnrollWithAccess(t.TempDir(), c.name, "mobiles", "read", c.passphrase); code(err) != CodeInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if IsEnrolled(t.TempDir()) {
 		t.Error("an empty directory is enrolled")
 	}
-	if _, err := Enroll(t.TempDir(), "phone", "", passphrase); code(err) != CodeInvalid {
+	if _, err := EnrollWithAccess(t.TempDir(), "phone", "", "read", passphrase); code(err) != CodeInvalid {
 		t.Errorf("empty group: %v", err)
 	}
 }
@@ -104,7 +104,7 @@ func TestEnrollmentErrors(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
 	dir := t.TempDir()
-	enrollment := must(Enroll(dir, "phone", "mobiles", passphrase))(t)
+	enrollment := must(EnrollWithAccess(dir, "phone", "mobiles", "read", passphrase))(t)
 	d := must(Load(dir))(t)
 	if err := d.Join(s.joinCode(url, s.info.MasterFingerprint), enrollment.CK); code(err) != CodeRefused {
 		t.Errorf("deploy key not registered: %v", err)
@@ -146,8 +146,17 @@ func TestRevokedAndMoved(t *testing.T) {
 	}
 	// Or the user types it and confirms the host key.
 	hostKey := must(ProbeHostKey(url))(t)
-	check(t, d.SetAddress(url, hostKey))
-	check(t, d.Sync(s.ck))
+	check(t, d.Join(must(ManualJoinCode(url, d.Status().Master, hostKey))(t), s.ck))
+	// A move that fails keeps the working address and the open vault.
+	if err := d.Join(must(ManualJoinCode(url+"-missing", d.Status().Master, hostKey))(t), s.ck); err == nil {
+		t.Error("moved to a repository that does not exist")
+	}
+	if status := d.Status(); status.URL != url {
+		t.Errorf("after a failed move: %+v", status)
+	}
+	if n := must(d.EntryCount())(t); n == 0 {
+		t.Error("a failed move closed the vault")
+	}
 
 	s.server.Commit(name, map[string][]byte{format.CatalogFile(s.info.ReaderID): nil})
 	if err := d.Sync(s.ck); code(err) != CodeRevoked {

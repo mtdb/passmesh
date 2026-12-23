@@ -26,6 +26,10 @@ const (
 	StateRejected = "rejected"
 	// StateUnknown is a change whose result cannot be known.
 	StateUnknown = "unknown"
+	// StateDamaged is a record whose metadata cannot be read, such as one of a
+	// newer version. Only its ID is known. Its files are kept until the user
+	// discards it, and it blocks no other change.
+	StateDamaged = "damaged"
 
 	outcomeApplied = "applied"
 )
@@ -64,7 +68,9 @@ type pendingRecord struct {
 }
 
 // unresolved reports whether the master may still process the change.
-func (r *pendingRecord) unresolved() bool { return r.State == StateSending || r.State == StateWaiting }
+func (r *pendingRecord) unresolved() bool {
+	return r.State == StateSending || r.State == StateWaiting || r.State == StateDamaged
+}
 
 func (d *Device) pendingPath(id, ext string) string {
 	return filepath.Join(d.dir, pendingDir, id+ext)
@@ -155,7 +161,7 @@ func (d *Device) readPending(ck *crypto.PrivateKey) ([]pendingRecord, error) {
 		}
 		record, err := d.readMetadata(id, ck)
 		if err != nil {
-			return nil, err
+			record = pendingRecord{State: StateDamaged, Item: pendingItem{ID: id}}
 		}
 		records = append(records, record)
 	}
@@ -212,11 +218,12 @@ func usedPart(ext, state string) bool {
 	case localExt:
 		return state != ""
 	case outgoingExt:
-		return state == StateSending
+		return state == StateSending || state == StateDamaged
 	}
 	return false
 }
 
+// readMetadata fails unless the metadata is genuine and complete.
 func (d *Device) readMetadata(id string, ck *crypto.PrivateKey) (pendingRecord, error) {
 	damaged := failf(CodeInvalid, "pending state is invalid")
 	data, err := os.ReadFile(d.pendingPath(id, metadataExt))

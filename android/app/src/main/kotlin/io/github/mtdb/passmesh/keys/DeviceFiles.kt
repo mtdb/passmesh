@@ -11,17 +11,19 @@ class DeviceFiles(private val root: File, private val alias: String = "passmesh.
 
     private fun catalogKey(dir: File) = CatalogKeyStore(File(dir, "ck.enc"), alias)
 
-    /** Removes incomplete work after a crash, without disturbing a committed device. */
+    /**
+     * Removes what an interrupted enrollment or removal left, without disturbing a committed
+     * device.
+     */
     fun recover() {
-        if (!directory.exists()) catalogKey(pending).delete()
-        check(!pending.exists() || pending.deleteRecursively())
+        if (exists()) check(!pending.exists() || pending.deleteRecursively()) else delete()
     }
 
     fun exists(): Boolean = Reader.isEnrolled(directory.path)
 
     /** Commit only after the CK and Go device have both been written and reopened. */
     fun enroll(name: String, group: String, access: String, passphrase: ByteArray): ReaderDevice {
-        check(!directory.exists())
+        check(!exists())
         recover()
         check(pending.mkdirs())
         try {

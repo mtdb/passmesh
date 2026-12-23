@@ -91,7 +91,7 @@ func (d *Device) checkProposalAccess() error {
 func (d *Device) buildProposal(change *Change, text []byte) (format.Proposal, error) {
 	p := format.Proposal{
 		Schema: format.Schema, Kind: "proposal", ID: format.NewID(), DeviceID: d.state.DeviceID,
-		Seq: max(d.state.NextSeq, 0) + 1, Op: change.Op,
+		Seq: d.state.NextSeq + 1, Op: change.Op,
 	}
 	if change.Op == "create" {
 		p.Entry = format.ProposalEntry{ID: format.NewID(), Path: format.NormalizePath(change.Path)}
@@ -313,8 +313,8 @@ func (d *Device) deliverAgain(record pendingRecord, ck *crypto.PrivateKey) (stri
 	return d.deliver(record, outgoing, ck)
 }
 
-// Discard deletes a change that was not applied or not confirmed. It cannot
-// recall a push that arrives later.
+// Discard deletes a change that was not applied, not confirmed or cannot be
+// read. It cannot recall a push that arrives later.
 func (d *Device) Discard(proposalID string, ckData []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

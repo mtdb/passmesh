@@ -30,7 +30,6 @@ class ClipboardExpiryTest {
             )
         assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         instrumentation.waitForIdleSync()
-        assertTrue(MainActivity.isVisible)
         val applicationInfo = context.packageManager.getApplicationInfo(context.packageName, 0)
         assertEquals(0, applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
 
@@ -70,9 +69,10 @@ class ClipboardExpiryTest {
         activity.runOnUiThread { activity.recreate() }
         instrumentation.waitForIdleSync()
         repeat(50) {
-            if (clipboard.primaryClip == null) return@repeat
-            SystemClock.sleep(100)
+            // Only the check on focus removes the marker. Before it, the clip would be null too.
+            if (preferences.getString("marker", null) != null) SystemClock.sleep(100)
         }
+        assertNull(preferences.getString("marker", null))
         assertNull(clipboard.primaryClip)
     }
 

@@ -55,13 +55,17 @@ internal fun <T> runWork(block: () -> T, done: (Result<T>) -> Unit) {
 }
 
 /** The accepted catalog and this phone's pending changes. */
-private class VaultView(val index: CatalogIndex, val pending: List<PendingChange>)
+private class VaultView(
+    val index: CatalogIndex,
+    val pending: List<PendingChange>,
+    val access: String,
+)
 
 /** Opens the accepted catalog with CK. Runs on the worker thread. */
 private fun ReaderDevice.openVault(ck: ByteArray): VaultView {
     open(ck)
     val pending = pending(ck)
-    return VaultView(CatalogIndex(catalog(), pending), pending)
+    return VaultView(CatalogIndex(catalog(), pending), pending, access())
 }
 
 /**
@@ -91,9 +95,6 @@ internal class HomeState(
     var message by mutableStateOf<Int?>(null)
         private set
 
-    var lockEpoch by mutableLongStateOf(0)
-        private set
-
     var device by mutableStateOf<ReaderDevice?>(null)
         private set
 
@@ -101,6 +102,10 @@ internal class HomeState(
         private set
 
     var accessLevel by mutableStateOf("read")
+        private set
+
+    /** The device's files are there, but cannot be loaded; only a new enrollment can follow. */
+    var deviceDamaged by mutableStateOf(false)
         private set
 
     var joined by mutableStateOf(false)
@@ -195,9 +200,9 @@ internal class HomeState(
 
     private fun showVault(view: VaultView) {
         pendingChanges = view.pending
+        accessLevel = view.access
         replaceIndex(view.index)
         navigation.keepWithin(view.index)
-        readAccess()
     }
 
     private fun closeVault() = replaceIndex(null)
@@ -207,11 +212,6 @@ internal class HomeState(
         catalogEpoch++
         downloaded.clear()
         checkingDownloads.clear()
-    }
-
-    private fun readAccess() {
-        val target = device ?: return
-        runWork({ target.access() }) { it.onSuccess { accessLevel = it }.onFailure(::showError) }
     }
 
     /**
@@ -225,9 +225,9 @@ internal class HomeState(
             result
                 .onSuccess { view ->
                     pendingChanges = view.pending
+                    accessLevel = view.access
                     if (index?.approved == view.index.approved) index = view.index
                     else replaceIndex(view.index)
-                    readAccess()
                     if (editor == null) refreshSelection(view.index)
                 }
                 .onFailure(::showError)
@@ -312,7 +312,10 @@ internal class HomeState(
                     biometricEnabled = hasBiometricCopy
                     startup?.let(::showStartup)
                 }
-                .onFailure(::showError)
+                .onFailure {
+                    deviceDamaged = files.exists()
+                    showError(it)
+                }
         }
     }
 
@@ -338,6 +341,7 @@ internal class HomeState(
             oldDeviceID
         }) { oldDeviceID ->
             device = null
+            deviceDamaged = false
             accessGroup = ""
             joined = false
             biometricEnabled = false
@@ -347,7 +351,7 @@ internal class HomeState(
             pendingChanges = emptyList()
             navigation.reset()
             retiredDeviceID = oldDeviceID
-            message = R.string.reenroll_next_steps
+            message = R.string.reenroll_next_steps.takeIf { oldDeviceID.isNotEmpty() }
         }
     }
 
@@ -437,51 +441,32 @@ internal class HomeState(
         }
     }
 
-    fun moveManual(address: String, host: ConfirmedHost) = move { target ->
-        target.setAddress(address, host)
-        withCatalogKey { ck ->
-            target.sync(ck)
-            target.openVault(ck)
-        }
+    /** Moves to an address whose host key the user confirmed, with the pinned master. */
+    fun moveManual(host: ConfirmedHost) = move { target ->
+        Reader.manualJoinCode(host.address, target.status().master, host)
     }
 
-    fun moveCode(candidate: JoinCandidate) = move { target ->
-        withCatalogKey { ck ->
-            target.join(candidate, ck)
-            target.openVault(ck)
-        }
-    }
+    fun moveCode(candidate: JoinCandidate) = move { candidate }
 
-    /** A failed move keeps the saved state, which is loaded again. */
-    private fun move(change: (ReaderDevice) -> VaultView) {
+    /** The device keeps its address and catalog unless the new repository passes every check. */
+    private fun move(candidate: (ReaderDevice) -> JoinCandidate) {
         val target = device ?: return
-        begin()
-        runWork({
-            val moved = runCatching { change(target) }
-            val current =
-                if (moved.isSuccess) target else runCatching { files.load() }.getOrDefault(target)
-            current to moved
-        }) { result ->
-            busy = false
-            result
-                .onSuccess { (current, moved) ->
-                    device = current
-                    moved
-                        .onSuccess {
-                            showVault(it)
-                            navigation.showStatus = false
-                        }
-                        .onFailure(::showError)
-                }
-                .onFailure(::showError)
+        operation({
+            withCatalogKey { ck ->
+                target.join(candidate(target), ck)
+                target.openVault(ck)
+            }
+        }) { view ->
+            showVault(view)
+            navigation.showStatus = false
         }
     }
 
     // Secrets.
 
     fun lock() {
-        lockEpoch++
         clearEditor()
+        showBiometricSetup = false
         val oldKey = unlocked
         operationEpoch.invalidate()
         clearUnlock()
@@ -502,34 +487,7 @@ internal class HomeState(
         }
         val key = activeKey(action) ?: return
         if (action is SecretAction.Copy && showRevealedCopy(action)) return
-        val target =
-            device
-                ?: run {
-                    action.forget()
-                    return
-                }
-        val entry = navigation.selected
-        val token = operationEpoch.capture()
-        begin()
-        runWork({ withCatalogKey { ck -> performSecretAction(target, entry, key, action, ck) } }) {
-            result ->
-            busy = false
-            afterAction(action, entry)
-            result
-                .onSuccess { value ->
-                    deliverIfCurrent(
-                        operationEpoch,
-                        token,
-                        {
-                            unlocked === key && session.isValid() && stillCurrent(action, entry)
-                        },
-                        value,
-                        ::showActionResult,
-                        ::forgetActionResult,
-                    )
-                }
-                .onFailure(::showError)
-        }
+        perform(action, operationEpoch.capture(), newKey = false) { key }
     }
 
     private fun writerActionBlocked(action: SecretAction): Boolean =
@@ -606,7 +564,6 @@ internal class HomeState(
 
     private fun clearUnlock() {
         val request = unlockFlow.clear()
-        request?.action?.forget()
         val cancel = cancelBiometricPrompt
         cancelBiometricPrompt = null
         cancel?.invoke()
@@ -619,17 +576,13 @@ internal class HomeState(
             passphrase.fill(0)
             return
         }
-        runUnlocked(
-            request.action,
-            operationEpoch.capture(),
-            obtainKey = {
-                try {
-                    Reader.unlock(files.directory.path, passphrase)
-                } finally {
-                    passphrase.fill(0)
-                }
-            },
-        )
+        perform(request.action, operationEpoch.capture(), newKey = true) {
+            try {
+                Reader.unlock(files.directory.path, passphrase)
+            } finally {
+                passphrase.fill(0)
+            }
+        }
     }
 
     /** Lets the user explicitly return to biometrics from the passphrase fallback. */
@@ -682,11 +635,9 @@ internal class HomeState(
         when (outcome) {
             is BiometricOutcome.Authenticated -> {
                 val request = unlockFlow.completeBiometric(requestId) ?: return
-                runUnlocked(
-                    request.action,
-                    token,
-                    { decryptBiometricCopy(outcome.cipher) },
-                )
+                perform(request.action, token, newKey = true) {
+                    decryptBiometricCopy(outcome.cipher)
+                }
             }
             BiometricOutcome.UsePassphrase,
             BiometricOutcome.Unavailable -> {
@@ -708,29 +659,33 @@ internal class HomeState(
     }
 
     /**
-     * Runs [action] on the open entry with the key from [obtainKey] on the worker. The key is kept
-     * for the retention time, or wiped at once when it is `0`.
+     * Runs [action] on the open entry with the key from [obtainKey] on the worker, and discards its
+     * result if the session ended meanwhile. A [newKey] is kept for the retention time, or wiped at
+     * once when it is `0`.
      */
-    private fun runUnlocked(
+    private fun perform(
         action: SecretAction,
         token: Long,
+        newKey: Boolean,
         obtainKey: () -> UnlockedKey,
     ) {
         val target = device
         val entry = navigation.selected
-        val keep = retentionMillis > 0
+        val keep = newKey && retentionMillis > 0
         begin()
         runWork({
-            val key = obtainKey()
             try {
-                checkNotNull(target)
-                val result = withCatalogKey { ck ->
-                    performSecretAction(target, entry, key, action, ck)
+                val key = obtainKey()
+                var wipe = newKey
+                try {
+                    val result = withCatalogKey { ck ->
+                        performSecretAction(checkNotNull(target), entry, key, action, ck)
+                    }
+                    if (keep) wipe = false
+                    UnlockedAction(key.takeIf { keep }, result)
+                } finally {
+                    if (wipe) key.wipe()
                 }
-                UnlockedAction(key.takeIf { keep }, result).also { if (!keep) key.wipe() }
-            } catch (error: Exception) {
-                key.wipe()
-                throw error
             } finally {
                 action.forget()
             }
@@ -742,7 +697,7 @@ internal class HomeState(
                     deliverIfCurrent(
                         operationEpoch,
                         token,
-                        { stillCurrent(action, entry) },
+                        { stillCurrent(action, entry) && (newKey || session.isValid()) },
                         completed,
                         deliver = {
                             adoptKey(it.key)
@@ -832,17 +787,16 @@ internal class HomeState(
         runWork({ biometricStore.delete() }) {}
     }
 
+    /** A lock cancels the setup and wipes the serialized SK. */
     fun enableBiometric(activity: Activity, passphrase: ByteArray) {
         showBiometricSetup = false
+        val token = operationEpoch.capture()
         begin()
         runWork({ prepareBiometricSetup(passphrase) }) { prepared ->
             prepared
                 .onSuccess { (cipher, serialized) ->
-                    authenticateBiometric(
-                        activity,
-                        context.getString(R.string.enable_biometric),
-                        cipher,
-                    ) { outcome ->
+                    val onOutcome = { outcome: BiometricOutcome ->
+                        cancelBiometricPrompt = null
                         if (outcome is BiometricOutcome.Authenticated) {
                             saveBiometricCopy(outcome.cipher, serialized)
                         } else {
@@ -850,6 +804,17 @@ internal class HomeState(
                             abandonBiometricSetup(null)
                         }
                     }
+                    if (!operationEpoch.isCurrent(token)) {
+                        onOutcome(BiometricOutcome.Cancelled)
+                        return@runWork
+                    }
+                    cancelBiometricPrompt =
+                        authenticateBiometric(
+                            activity,
+                            context.getString(R.string.enable_biometric),
+                            cipher,
+                            onOutcome,
+                        )
                 }
                 .onFailure(::abandonBiometricSetup)
         }

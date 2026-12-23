@@ -24,7 +24,7 @@
     <string name="approval_instructions">Copy the command and run it on the computer where you manage your vault.</string>
     <string name="compare_codes">2. Compare the codes</string>
     <string name="compare_codes_instructions">The computer will show a code. Before continuing, check that it matches this one:</string>
-    <string name="codes_do_not_match">If the codes do not match, cancel the operation.</string>
+    <string name="codes_do_not_match">If the codes do not match, do not approve the device. Create a new one.</string>
     <string name="join_vault_step">3. Join the vault</string>
     <string name="join_vault_instructions">After approving the device and registering its repository key on the computer, scan or paste the join code shown there.</string>
     <string name="show_request">Show full request</string>
@@ -70,6 +70,7 @@
     <string name="change_conflict">Not applied: the entry changed before the master reviewed it</string>
     <string name="change_rejected">Not applied: the master rejected it</string>
     <string name="change_unknown">Result unknown</string>
+    <string name="change_damaged">This saved change cannot be read. If a newer version of the app saved it, update the app.</string>
     <string name="change_will_be_rejected">Another entry now has this path, so this change will be rejected.</string>
     <string name="change_will_conflict">The approved entry changed since, so this change will conflict.</string>
     <string name="change_entry_missing">The approved entry is no longer shared with this phone.</string>
@@ -89,6 +90,7 @@
     <string name="discard_change_title">Discard this change?</string>
     <string name="discard_change_warning">Your change to %1$s will be deleted from this phone. This cannot be undone.</string>
     <string name="discard_sending_warning">Your change to %1$s will be deleted from this phone. It may already have reached the repository, so the master could still apply it.</string>
+    <string name="discard_damaged_warning">The unreadable change will be deleted from this phone. It may hold the only copy of a password, and the master could still apply it.</string>
     <string name="error_pending_change">This entry already has a change waiting for the master.</string>
     <string name="error_undelivered">An earlier change is not confirmed. Try it again or discard it in Unapplied changes first.</string>
     <string name="error_not_sent">The repository refused the change, so it was not sent.</string>

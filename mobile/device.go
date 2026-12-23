@@ -41,14 +41,13 @@ type state struct {
 	Name     string `json:"name"`
 	Group    string `json:"group,omitzero"`
 	// Master, URL and HostKeys are set when the device joins.
-	Master       string   `json:"master,omitzero"`
-	MasterPublic string   `json:"master_public,omitzero"`
-	SKPublic     string   `json:"sk_public,omitzero"`
-	NextSeq      int64    `json:"next_seq,omitzero"`
-	URL          string   `json:"url,omitzero"`
-	HostKeys     []string `json:"host_keys,omitzero"`
-	Accepted     accepted `json:"accepted,omitzero"`
-	LastSync     int64    `json:"last_sync,omitzero"`
+	Master   string   `json:"master,omitzero"`
+	SKPublic string   `json:"sk_public,omitzero"`
+	NextSeq  int64    `json:"next_seq,omitzero"`
+	URL      string   `json:"url,omitzero"`
+	HostKeys []string `json:"host_keys,omitzero"`
+	Accepted accepted `json:"accepted,omitzero"`
+	LastSync int64    `json:"last_sync,omitzero"`
 }
 
 // accepted is the version of the vault that the last sync accepted.
@@ -84,14 +83,9 @@ type Enrollment struct {
 	CK          []byte
 }
 
-// Enroll creates the device's ID, CK, SK and SSH key in dir, which must not
-// hold a device yet. SK is protected by passphrase.
-func Enroll(dir, name, group string, passphrase []byte) (*Enrollment, error) {
-	return EnrollWithAccess(dir, name, group, "read", passphrase)
-}
-
-// EnrollWithAccess creates a device request that asks the master for access.
-// The master remains authoritative and may grant a different level.
+// EnrollWithAccess creates the device's ID, CK, SK and SSH key in dir, which
+// must not hold a device yet, and a request for "read" or "write" access. SK is
+// protected by passphrase. The master may grant a different level.
 func EnrollWithAccess(dir, name, group, access string, passphrase []byte) (*Enrollment, error) {
 	name = format.NormalizePath(name)
 	group = format.NormalizePath(group)
@@ -234,10 +228,11 @@ func Load(dir string) (*Device, error) {
 	return d, nil
 }
 
-// IsEnrolled reports whether dir holds a device.
+// IsEnrolled reports whether dir holds a device. It is false only if the file
+// is certainly missing, because the app then deletes what is left in dir.
 func IsEnrolled(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, stateFile))
-	return err == nil
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // Request returns the request as text, to show again while the master has

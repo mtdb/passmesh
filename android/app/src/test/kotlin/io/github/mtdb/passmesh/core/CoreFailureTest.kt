@@ -32,6 +32,7 @@ class CoreFailureTest {
     fun anUnfamiliarStateIsUnknownAndNeverWaiting() {
         assertEquals(PendingState.WAITING, pendingState("waiting"))
         assertEquals(PendingState.SENDING, pendingState("sending"))
+        assertEquals(PendingState.DAMAGED, pendingState("damaged"))
         assertEquals(PendingState.UNKNOWN, pendingState("something new"))
         assertEquals(PendingNote.MISSING, pendingNote("missing"))
         assertNull(pendingNote(""))

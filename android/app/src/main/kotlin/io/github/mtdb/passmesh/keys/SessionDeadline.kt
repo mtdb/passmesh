@@ -9,14 +9,14 @@ class SessionDeadline(private val nowMillis: () -> Long) {
         require(timeoutMillis >= 0)
         val now = nowMillis()
         unlockedAt = now
-        deadline = addSaturated(now, timeoutMillis)
+        deadline = now + timeoutMillis
     }
 
     /** Shortening a timeout applies from the original unlock; lengthening never extends it. */
     fun tighten(timeoutMillis: Long) {
         require(timeoutMillis >= 0)
         val start = unlockedAt ?: return
-        deadline = minOf(deadline, addSaturated(start, timeoutMillis))
+        deadline = minOf(deadline, start + timeoutMillis)
     }
 
     fun isValid(): Boolean {
@@ -35,7 +35,4 @@ class SessionDeadline(private val nowMillis: () -> Long) {
         unlockedAt = null
         deadline = 0
     }
-
-    private fun addSaturated(start: Long, duration: Long): Long =
-        if (start > Long.MAX_VALUE - duration) Long.MAX_VALUE else start + duration
 }

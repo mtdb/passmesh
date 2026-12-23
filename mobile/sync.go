@@ -117,25 +117,6 @@ func (d *Device) Join(code *JoinCode, ck []byte) error {
 	return d.sync(next, ck)
 }
 
-// SetAddress changes the repository address and its host key, which the
-// user confirmed. The pinned master and the accepted generation are kept.
-// The next sync uses them.
-func (d *Device) SetAddress(url string, hostKey *HostKey) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.state.Master == "" {
-		return failf(CodeNotJoined, "this device has not joined a vault")
-	}
-	if err := format.CheckSSHURL(url); err != nil {
-		return fail(CodeInvalid, err)
-	}
-	if hostKey == nil {
-		return failf(CodeInvalid, "the host key is missing")
-	}
-	d.state.URL, d.state.HostKeys = url, []string{hostKey.line}
-	return d.save()
-}
-
 // Sync fetches the latest catalog and accepts it after verifying it with CK.
 func (d *Device) Sync(ck []byte) error {
 	d.mu.Lock()
@@ -254,9 +235,9 @@ func (d *Device) Open(ckData []byte) error {
 	if _, err := os.Stat(filepath.Join(d.dir, cacheDir)); err != nil {
 		return failf(CodeOffline, "there is no local copy of the vault; sync first")
 	}
-	ck, err := crypto.UnmarshalPrivate(ckData)
+	ck, err := openCatalogKey(ckData)
 	if err != nil {
-		return failf(CodeInvalid, "CK is not valid")
+		return err
 	}
 	defer ck.Wipe()
 	cache, err := d.openCache()
