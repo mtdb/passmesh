@@ -3,8 +3,6 @@ package git
 import (
 	"errors"
 	"strings"
-
-	"passmesh/internal/format"
 )
 
 // FetchInboxes fetches inbox branches into a separate private ref namespace.
@@ -15,7 +13,8 @@ func (r *Repo) FetchInboxes() error {
 	return err
 }
 
-// InboxTips lists fetched inbox tips as device ID to commit hash.
+// InboxTips lists the fetched inbox branches by name, normally a device ID,
+// with their commit hash.
 func (r *Repo) InboxTips() (map[string]string, error) {
 	out, err := r.run(nil, "for-each-ref", "--format=%(refname) %(objectname)", "refs/passmesh/inbox")
 	if err != nil {
@@ -35,15 +34,17 @@ func (r *Repo) InboxTips() (map[string]string, error) {
 	return tips, nil
 }
 
-// DeleteInbox deletes a processed branch only if it still has the processed tip.
-func (r *Repo) DeleteInbox(deviceID, tip string) error {
-	if !format.ValidID(deviceID) || len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
+// DeleteInbox deletes the inbox branch name, as InboxTips returned it, only if
+// it still has the processed tip. The name need not be a device ID, so that a
+// stray branch is deleted too.
+func (r *Repo) DeleteInbox(name, tip string) error {
+	if len(tip) != 40 || strings.Trim(tip, "0123456789abcdef") != "" {
 		return errors.New("invalid inbox reference")
 	}
-	if _, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+deviceID+":"+tip,
-		remote, ":refs/heads/inbox/"+deviceID); err != nil {
+	if _, _, err := r.runRemote("push", "--quiet", "--no-follow-tags", "--force-with-lease=refs/heads/inbox/"+name+":"+tip,
+		remote, ":refs/heads/inbox/"+name); err != nil {
 		return err
 	}
-	_, err := r.run(nil, "update-ref", "-d", "refs/passmesh/inbox/"+deviceID, tip)
+	_, err := r.run(nil, "update-ref", "-d", "refs/passmesh/inbox/"+name, tip)
 	return err
 }

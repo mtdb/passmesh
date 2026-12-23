@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -42,4 +43,17 @@ func TestSyncNoPromptLeavesInboxPendingAndApplyFlagProcessesIt(t *testing.T) {
 		t.Fatalf("--apply-inbox did not report applied proposal:\n%s", master.stderr)
 	}
 	master.ok("fields", "work/from-android")
+}
+
+// "status" counts the proposals of the last fetch and does not use the network.
+func TestStatusStaysOffline(t *testing.T) {
+	t.Parallel()
+	remote, master, _ := newVault(t)
+	gitRun(t, "-C", remote, "update-ref", "refs/heads/inbox/stray", "main")
+	contains(t, "before sync", master.ok("status"), "Pending proposals: 0")
+	master.ok("sync", "--no-prompt")
+	if err := os.Rename(remote, remote+".away"); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, "after sync", master.ok("status"), "Pending proposals: 1")
 }

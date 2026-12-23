@@ -399,6 +399,24 @@ func TestEditorLeavesNoSecrets(t *testing.T) {
 	checkPrivateFiles(t, m.home, all)
 }
 
+// The text typed in the editor survives a mistake in it and a refused push.
+func TestEditKeepsTypedText(t *testing.T) {
+	private := privateRuntimeDir(t)
+	remote, m, _ := newVault(t)
+	m.insert("a", "old")
+	t.Setenv("XDG_RUNTIME_DIR", private)
+	t.Setenv("VISUAL", "")
+	// The first run adds a bad line, and the second one corrects it.
+	t.Setenv("EDITOR", writeScript(t, "editor", `if grep -q bad "$1"; then sed -i 's/^bad$/note: typed/' "$1"; else echo bad >>"$1"; fi`))
+	m.fails(exitError, "edit", "a", "--no-prompt")
+	hook(t, remote, "pre-receive", `[ -e "$PWD/refused" ] || { touch "$PWD/refused"; exit 1; }`)
+	m.okWith("", []string{"y", "y"}, "edit", "a")
+	equal(t, "edited", m.ok("show", "--all", "a"), "old\nusername: someone\nnote: typed\n")
+	if left, err := os.ReadDir(private); err != nil || len(left) > 0 {
+		t.Errorf("the editor file was left behind: %v, %v", left, err)
+	}
+}
+
 // privateRuntimeDir returns a new directory in the user's runtime directory,
 // which "edit" needs because it is held in memory.
 func privateRuntimeDir(t *testing.T) string {

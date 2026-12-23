@@ -36,8 +36,8 @@ var (
 	ErrMissing = errors.New("file not found in the repository")
 	// ErrTooLarge reports a file above the caller's limit.
 	ErrTooLarge = errors.New("the repository file is too large")
-	// errNotRegular reports content that is not a regular file.
-	errNotRegular = errors.New("the repository contains something other than regular files")
+	// ErrNotRegular reports content that is not a regular file.
+	ErrNotRegular = errors.New("the repository contains something other than regular files")
 )
 
 // Repo is a bare local repository with at most one remote.
@@ -200,7 +200,8 @@ func (r *Repo) PathEverExisted(commit, path string) (bool, error) {
 	return len(bytes.TrimSpace(out)) > 0, err
 }
 
-// List returns every file in commit. Anything but a regular file is an error.
+// List returns every regular file in commit. If it holds anything else, the
+// error is ErrNotRegular, and the regular files are returned too.
 func (r *Repo) List(commit string) ([]File, error) {
 	out, err := r.run(nil, "ls-tree", "-r", "-z", "--full-tree", commit)
 	if err != nil {
@@ -211,26 +212,25 @@ func (r *Repo) List(commit string) ([]File, error) {
 		if line == "" {
 			continue
 		}
-		file, err := parseFile(line)
-		if err != nil {
-			return nil, err
+		file, ok := parseFile(line)
+		if !ok {
+			err = ErrNotRegular
+			continue
 		}
 		files = append(files, file)
 	}
-	return files, nil
+	return files, err
 }
 
-// parseFile reads one line of "ls-tree -r -z". A path never holds a tab.
-func parseFile(line string) (File, error) {
+// parseFile reads one line of "ls-tree -r -z", and reports whether it is a
+// regular file.
+func parseFile(line string) (File, bool) {
 	meta, path, ok := strings.Cut(line, "\t")
 	fields := strings.Fields(meta)
-	if !ok || len(fields) != 3 {
-		return File{}, errNotRegular
+	if !ok || len(fields) != 3 || fields[0] != "100644" || fields[1] != "blob" {
+		return File{}, false
 	}
-	if fields[0] != "100644" || fields[1] != "blob" {
-		return File{}, errNotRegular
-	}
-	return File{Path: path, OID: fields[2]}, nil
+	return File{Path: path, OID: fields[2]}, true
 }
 
 // Read returns one file of commit. In a partial repository it downloads the

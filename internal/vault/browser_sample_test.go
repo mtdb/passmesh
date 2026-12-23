@@ -29,7 +29,7 @@ func TestApplyBrowserProposalSample(t *testing.T) {
 		forceBrowserConflict(t, m, proposalCipher, masterSK, writerPub)
 	}
 	pushTestInbox(t, m.url, info.ReaderID, map[string][]byte{"proposals/" + proposalID + ".pgp": proposalCipher})
-	results := must[[]ProposalSummary](t)(m.ApplyInbox(nil))
+	results := must[[]ProposalSummary](t)(applyInbox(m))
 	assertBrowserSampleOutcome(t, m, info.ReaderID, results, forceConflict)
 	writeBrowserSampleRepository(t, m, sampleDir)
 }
@@ -61,7 +61,7 @@ func configureBrowserWriter(t *testing.T, m *Master, deviceID, writerPub string)
 		}
 		edit := must[*Edit](t)(m.Begin())
 		if device.SK != writerPub {
-			check(t, edit.SetDeviceSigningKey(deviceID, writerPub))
+			edit.next.DeviceByID(deviceID).SK = writerPub
 		}
 		if device.Access != "write" {
 			check(t, edit.SetAccess(deviceID, "write"))

@@ -240,7 +240,7 @@ func passwordLength(c *call) (int, error) {
 // withPassword sets the password in fields. A new one goes first.
 func withPassword(fields []format.Field, password string) []format.Field {
 	field := format.Field{Name: format.PasswordField, Value: password}
-	if i := fieldIndex(format.FieldNames(fields), format.PasswordField); i >= 0 {
+	if i := slices.Index(format.FieldNames(fields), format.PasswordField); i >= 0 {
 		fields[i] = field
 		return fields
 	}
@@ -295,29 +295,63 @@ func (a *app) generate(c *call) error {
 
 func (a *app) edit(c *call) error {
 	path := format.NormalizePath(c.args[0])
-	return a.change(showAccess, func(edit *vault.Edit) error {
-		old, err := edit.Fields(path)
-		if err != nil {
-			return err
-		}
-		var fields []format.Field
-		if c.has("stdin") {
-			fields, err = a.readInput()
-		} else {
-			var text string
-			if text, err = storedText(old); err != nil {
+	var original, edited []format.Field
+	publish := func() error {
+		return a.change(showAccess, func(edit *vault.Edit) error {
+			current, err := edit.Fields(path)
+			if err != nil {
 				return err
 			}
-			if text, err = a.editText(text); err != nil {
-				return err
+			if edited == nil {
+				original = current
+				if edited, err = a.editedFields(current, c.has("stdin")); err != nil {
+					return err
+				}
 			}
-			fields, err = format.ParseStoredText(text)
-		}
-		if err != nil || format.SameFields(old, fields) {
+			switch {
+			case format.SameFields(current, edited):
+				return nil
+			case !format.SameFields(current, original):
+				return errors.New("the entry has changed since it was opened; nothing was replaced")
+			}
+			return edit.SetFields(path, edited)
+		})
+	}
+	err := publish()
+	// The typed text exists only here, so it is kept until it is published or
+	// given up.
+	for err != nil && edited != nil && !c.has("stdin") {
+		again, askErr := a.confirm(fmt.Sprintf("%v\nTry again to publish your changes?", err))
+		if askErr != nil || !again {
 			return err
 		}
-		return edit.SetFields(path, fields)
-	})
+		err = publish()
+	}
+	return err
+}
+
+// editedFields reads the new fields from stdin or from the user's editor.
+func (a *app) editedFields(old []format.Field, stdin bool) ([]format.Field, error) {
+	if stdin {
+		return a.readInput()
+	}
+	text, err := format.StoredText(old)
+	if err != nil {
+		return nil, fmt.Errorf("%w; replace it with \"insert --stdin --force\"", err)
+	}
+	for {
+		if text, err = a.editText(text); err != nil {
+			return nil, err
+		}
+		fields, err := format.ParseStoredText(text)
+		if err == nil {
+			return fields, nil
+		}
+		again, askErr := a.confirm(fmt.Sprintf("%v. Edit the text again?", err))
+		if askErr != nil || !again {
+			return nil, err
+		}
+	}
 }
 
 // metadataField returns the name of a field that "append" may write. It must
@@ -365,7 +399,7 @@ func (a *app) appendField(c *call) error {
 		if err != nil {
 			return err
 		}
-		position := fieldIndex(format.FieldNames(fields), name)
+		position := slices.Index(format.FieldNames(fields), name)
 		if position >= 0 {
 			if err := a.require("The field already exists. Replace its value?", c.has("force")); err != nil {
 				return err
@@ -521,13 +555,4 @@ func (a *app) groupList(c *call) error {
 		}
 		return nil
 	})
-}
-
-// storedText returns the entry as the text that "edit" shows.
-func storedText(fields []format.Field) (string, error) {
-	text, err := format.StoredText(fields)
-	if errors.Is(err, format.ErrNotText) {
-		return "", fmt.Errorf("%w; replace it with \"insert --stdin --force\"", err)
-	}
-	return text, err
 }

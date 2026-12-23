@@ -86,7 +86,7 @@ func catalogRejections(t *testing.T, v *testVault, r *testReader, catalog format
 
 func entryRejections(t *testing.T, v *testVault, r *testReader, catalog format.Catalog, entry *format.Entry) map[string]rejection {
 	file := format.EntryFile(entry.ID)
-	// listed replaces the entry with data and lists its format.Hash in a newer catalog.
+	// listed replaces the entry with data and lists its hash in a newer catalog.
 	listed := func(reason string, data []byte) rejection {
 		c := catalog
 		c.Generation++

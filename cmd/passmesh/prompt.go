@@ -110,6 +110,18 @@ func (a *app) newPassphrase(label string) ([]byte, error) {
 	}
 }
 
+// interactive reports whether there is a user to ask.
+func (a *app) interactive() bool {
+	if t, ok := a.prompt.(terminal); ok {
+		tty, err := t.open()
+		if err != nil {
+			return false
+		}
+		tty.Close()
+	}
+	return !a.noPrompt
+}
+
 // confirm asks a yes-or-no question.
 func (a *app) confirm(question string) (bool, error) {
 	answer, err := a.prompt.line(question + " [y/N] ")

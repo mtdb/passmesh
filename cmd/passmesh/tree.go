@@ -2,7 +2,8 @@ package main
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"passmesh/internal/format"
@@ -52,11 +53,7 @@ func treeLabel(name string, node *treeNode) string {
 }
 
 func writeTreeChildren(b *strings.Builder, node *treeNode, indent string) {
-	names := make([]string, 0, len(node.children))
-	for name := range node.children {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(node.children))
 	for i, name := range names {
 		child := node.children[name]
 		branch, nextIndent := "├── ", indent+"│   "

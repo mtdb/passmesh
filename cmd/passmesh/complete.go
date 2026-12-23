@@ -206,14 +206,6 @@ func completeGroupsOfEntry(c *completion) []string {
 	return c.without(entry.Groups)
 }
 
-func completeGroupsNotOfEntry(c *completion) []string {
-	entry := c.typedEntry()
-	if entry == nil {
-		return nil
-	}
-	return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(entry.Groups, name) })
-}
-
 func completeShareGroups(c *completion) []string {
 	if entry := c.typedEntry(); entry != nil {
 		return slices.DeleteFunc(completeAllGroups(c), func(name string) bool { return slices.Contains(entry.Groups, name) })

@@ -86,8 +86,8 @@ func (v *testVault) enroll(name string, groups ...string) *testReader {
 	v.t.Helper()
 	r := &testReader{ck: must[*crypto.PrivateKey](v.t)(crypto.Generate()), sk: must[*crypto.PrivateKey](v.t)(crypto.Generate())}
 	dirs := testDirs(v.t)
-	request := must[*format.Request](v.t)(format.ParseRequest(must[[]byte](v.t)(NewReader(dirs, name, CKRef{}, r.ck, r.sk))))
-	v.change(func(e *Edit) error { return e.AddDevice(request, groups) })
+	request := must[*format.Request](v.t)(format.ParseRequest(must[[]byte](v.t)(NewReader(dirs, filepath.Join(dirs.Data, "request.json"), name, CKRef{}, r.ck, r.sk))))
+	v.change(func(e *Edit) error { return e.AddDevice(request, groups, "read") })
 	r.Client = must[*Client](v.t)(Load(dirs))
 	r.SetNetwork(true, true)
 	must[*Vault](v.t)(r.Join(v.remote, v.sk.Fingerprint(), r.ck))
@@ -281,7 +281,7 @@ func TestForgedCatalogs(t *testing.T) {
 	must[*Vault](t)(r.Sync(v.remote, r.ck))
 }
 
-// Test 3 for entries: the catalog's format.Hash, the signature and the identity of
+// Test 3 for entries: the catalog's hash, the signature and the identity of
 // the entry are each enough to reject a file.
 func TestForgedEntries(t *testing.T) {
 	v := newTestVault(t)

@@ -128,3 +128,25 @@ func TestCatalogKeyNeedsOwnPassphrase(t *testing.T) {
 	contains(t, "refusal", m.stderr, "It must differ from the passphrase of the secret key.")
 	m.okWith("", []string{"ck"}, "ls")
 }
+
+// A reader setup that cannot write its request can be repeated.
+func TestReaderSetupWithoutRequestFile(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	init := func() int {
+		_, code := m.runWith("", []string{"p", "p"}, "init", "--reader", "--name", "r", "/srv/vault.git")
+		return code
+	}
+	home := m.home
+	m.home = filepath.Join(home, "file", "x")
+	if err := os.WriteFile(filepath.Join(home, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := init(); code != exitError {
+		t.Fatalf("init without a writable directory: exit %d", code)
+	}
+	m.home = home
+	if code := init(); code != exitOK {
+		t.Fatalf("init again: exit %d\n%s", code, m.stderr)
+	}
+}

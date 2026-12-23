@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,7 +160,7 @@ func showField(c *call, listed *format.CatalogEntry) (int, error) {
 	if len(c.args) == 2 {
 		wanted = format.NormalizePath(c.args[1])
 	}
-	position := fieldIndex(listed.Fields, wanted)
+	position := slices.Index(listed.Fields, wanted)
 	if position < 0 {
 		return -1, fmt.Errorf("field %w", vault.ErrNotFound)
 	}
@@ -193,26 +194,15 @@ func (a *app) printFields(c *call, entry *format.Entry) error {
 	case c.has("clip"):
 		return a.copyToClipboard(entry.Fields[0].Value)
 	case c.has("all"):
-		for i, field := range entry.Fields {
-			if i == 0 && field.Name == format.PasswordField {
-				fmt.Fprintln(a.out, field.Value)
-			} else {
-				fmt.Fprintf(a.out, "%s: %s\n", field.Name, field.Value)
-			}
+		text, err := format.StoredText(entry.Fields)
+		if err != nil {
+			return fmt.Errorf("%w; use --json", err)
 		}
-		return nil
+		_, err = fmt.Fprint(a.out, text)
+		return err
 	}
 	_, err := fmt.Fprintln(a.out, entry.Fields[0].Value)
 	return err
-}
-
-func fieldIndex(names []string, name string) int {
-	for i, n := range names {
-		if n == name {
-			return i
-		}
-	}
-	return -1
 }
 
 func (a *app) sync(c *call) error {
@@ -237,101 +227,10 @@ func (a *app) sync(c *call) error {
 		return err
 	}
 	client.SetNetwork(true, a.noPrompt)
-	return a.syncRole(client, cfg.URL, ck, c)
-}
-
-func (a *app) syncRole(client *vault.Client, url string, ck *crypto.PrivateKey, c *call) error {
 	if client.Identity.Role == vault.RoleReader {
-		return a.syncReader(client, url, ck)
+		return a.syncReader(client, cfg.URL, ck)
 	}
-	if err := a.syncMaster(client, url, ck); err != nil {
-		return err
-	}
-	if !client.State.Local {
-		if err := a.syncMasterInbox(client, url, c); err != nil {
-			return err
-		}
-	}
-	return a.reportSynced(client, ck)
-}
-
-func (a *app) syncMasterInbox(client *vault.Client, url string, c *call) error {
-	client.SetNetwork(true, a.noPrompt)
-	proceed, err := a.confirmInboxReview(client, c)
-	if err != nil || !proceed {
-		return err
-	}
-	return a.processMasterInbox(client, url, c)
-}
-
-func (a *app) confirmInboxReview(client *vault.Client, c *call) (bool, error) {
-	if c.has("apply-inbox") {
-		return true, nil
-	}
-	count, err := client.PendingProposalCount()
-	if err != nil || count == 0 {
-		return false, err
-	}
-	interactive := !a.noPrompt
-	if t, ok := a.prompt.(terminal); ok {
-		tty, err := t.open()
-		if err != nil {
-			interactive = false
-		} else {
-			tty.Close()
-		}
-	}
-	if !interactive {
-		a.note("Pending proposals: %d. Run sync interactively or use --apply-inbox.", count)
-		return false, nil
-	}
-	return a.confirm(fmt.Sprintf("There are %d pending proposals. Review them?", count))
-}
-
-func (a *app) processMasterInbox(client *vault.Client, url string, c *call) error {
-	sk, err := a.sk(client)
-	if err != nil {
-		return err
-	}
-	defer sk.Wipe()
-	m, err := client.AsMaster(url, sk)
-	if err != nil {
-		return err
-	}
-	return a.processInbox(m, c)
-}
-
-func (a *app) processInbox(m *vault.Master, c *call) error {
-	items, err := m.Inbox()
-	if err != nil {
-		return err
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	a.noteInboxReview(items)
-	if !c.has("apply-inbox") {
-		yes, err := a.confirm("Apply valid proposals, publish changes and delete processed inbox branches?")
-		if err != nil || !yes {
-			return err
-		}
-	}
-	results, err := m.ApplyInbox(inboxExpectedTips(items))
-	if err != nil {
-		return err
-	}
-	a.noteInboxResults(results)
-	return nil
-}
-
-func (a *app) noteInboxReview(items []vault.ProposalSummary) {
-	for _, item := range items {
-		if item.Reason != "" {
-			a.note("%s: rejected (%s)", item.DeviceID, item.Reason)
-		} else {
-			a.noteInboxItem(item)
-		}
-	}
+	return a.syncMaster(client, cfg.URL, ck, c.has("apply-inbox"))
 }
 
 func (a *app) syncReader(client *vault.Client, url string, ck *crypto.PrivateKey) error {
@@ -343,8 +242,20 @@ func (a *app) syncReader(client *vault.Client, url string, ck *crypto.PrivateKey
 	return nil
 }
 
-// syncMaster accepts the remote version if it differs from the master's.
-func (a *app) syncMaster(client *vault.Client, url string, ck *crypto.PrivateKey) error {
+func (a *app) syncMaster(client *vault.Client, url string, ck *crypto.PrivateKey, applyInbox bool) error {
+	if err := a.acceptRemote(client, url, ck); err != nil {
+		return err
+	}
+	if !client.State.Local {
+		if err := a.syncInbox(client, url, applyInbox); err != nil {
+			return err
+		}
+	}
+	return a.reportSynced(client, ck)
+}
+
+// acceptRemote accepts the remote version if it differs from the master's.
+func (a *app) acceptRemote(client *vault.Client, url string, ck *crypto.PrivateKey) error {
 	changed, err := client.CheckRemote(url)
 	if err != nil || !changed {
 		return err
@@ -445,7 +356,7 @@ func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 	}
 	a.checkLocalFiles(client, &r)
 	if isMaster {
-		client.SetNetwork(true, true)
+		// Without a readable repository there is no count; Vault says why.
 		if count, err := client.PendingProposalCount(); err == nil {
 			r.PendingProposals = &count
 		}
@@ -506,6 +417,10 @@ func (a *app) printStatus(r statusReport) {
 	if r.Role != vault.RoleMaster { // the master has no cache
 		cacheSize = fmt.Sprintf("%d KiB", (r.CacheBytes+1023)/1024)
 	}
+	proposals := ""
+	if r.PendingProposals != nil {
+		proposals = fmt.Sprint(*r.PendingProposals)
+	}
 	for _, row := range [][2]string{
 		{"Device", fmt.Sprintf("%s (%s)", r.Device, r.Role)},
 		{"Location", r.Location},
@@ -516,19 +431,12 @@ func (a *app) printStatus(r statusReport) {
 		{"Catalog key", r.CatalogKey},
 		{"Secret key", r.SecretKey},
 		{"Cache size", cacheSize},
-		{"Pending proposals", fmt.Sprint(valueOrDash(r.PendingProposals))},
+		{"Pending proposals", proposals},
 	} {
 		if row[1] != "" {
 			fmt.Fprintf(a.out, "%-12s %s\n", row[0]+":", row[1])
 		}
 	}
-}
-
-func valueOrDash(n *int) string {
-	if n == nil {
-		return ""
-	}
-	return fmt.Sprint(*n)
 }
 
 func dirSize(dir string) (int64, error) {

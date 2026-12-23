@@ -45,13 +45,13 @@ func (m *Master) Begin() (*Edit, error) {
 	return &Edit{m: m, old: policy, next: policy.Clone(), contents: map[string]*format.Entry{}}, nil
 }
 
-// format.Policy returns the policy with the changes made so far.
+// Policy returns the policy with the changes made so far.
 func (e *Edit) Policy() *format.Policy { return e.next }
 
 // Local reports whether the vault has no remote.
 func (e *Edit) Local() bool { return e.m.State.Local }
 
-// format.AccessChanges lists what each device gains and loses.
+// AccessChanges lists what each device gains and loses.
 func (e *Edit) AccessChanges() []format.AccessChange { return format.AccessChanges(e.old, e.next) }
 
 func (e *Edit) findEntry(path string) (*format.PolicyEntry, error) {
@@ -200,8 +200,8 @@ func (e *Edit) RemoveGroup(name string) error {
 	return nil
 }
 
-// AddDevice approves a request.
-func (e *Edit) AddDevice(r *format.Request, groups []string) error {
+// AddDevice approves a request with the given access.
+func (e *Edit) AddDevice(r *format.Request, groups []string, access string) error {
 	ids, err := e.groupIDs(groups)
 	if err != nil {
 		return err
@@ -213,7 +213,7 @@ func (e *Edit) AddDevice(r *format.Request, groups []string) error {
 		return errors.New("an active device already has that name")
 	}
 	e.next.Devices = append(e.next.Devices, format.Device{
-		ID: r.DeviceID, Name: r.Name, Status: format.StatusActive, CK: r.CK, SK: r.SK, Groups: ids,
+		ID: r.DeviceID, Name: r.Name, Status: format.StatusActive, CK: r.CK, SK: r.SK, Groups: ids, Access: access,
 	})
 	// This also rejects keys that another device, or the master, already uses.
 	return e.next.Check()
@@ -230,14 +230,29 @@ func (e *Edit) findReader(name string) (*format.Device, error) {
 	return d, nil
 }
 
-// SetGroups replaces the groups of an active device.
-func (e *Edit) SetGroups(device string, groups []string) error {
-	d, err := e.findReader(device)
+func (e *Edit) findActiveReader(name string) (*format.Device, error) {
+	d, err := e.findReader(name)
+	if err == nil && !d.IsActive() {
+		err = errors.New("the device has been revoked")
+	}
+	return d, err
+}
+
+// SetAccess changes whether an active device may submit proposals.
+func (e *Edit) SetAccess(device, access string) error {
+	d, err := e.findActiveReader(device)
 	if err != nil {
 		return err
 	}
-	if !d.IsActive() {
-		return errors.New("the device has been revoked")
+	d.Access = access
+	return nil
+}
+
+// SetGroups replaces the groups of an active device.
+func (e *Edit) SetGroups(device string, groups []string) error {
+	d, err := e.findActiveReader(device)
+	if err != nil {
+		return err
 	}
 	d.Groups, err = e.groupIDs(groups)
 	return err

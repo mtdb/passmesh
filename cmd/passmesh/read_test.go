@@ -31,19 +31,6 @@ func newCall(args []string, flags ...string) *call {
 	return c
 }
 
-func TestFieldIndex(t *testing.T) {
-	t.Parallel()
-	names := []string{"password", "username"}
-	for _, test := range []struct {
-		name string
-		want int
-	}{{"password", 0}, {"username", 1}, {"otp", -1}} {
-		if got := fieldIndex(names, test.name); got != test.want {
-			t.Errorf("fieldIndex(%q) = %d, want %d", test.name, got, test.want)
-		}
-	}
-}
-
 func TestDirSize(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -125,7 +112,7 @@ func TestPrintFields(t *testing.T) {
 	if err := a.printFields(newCall(nil, "all"), meta); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "named field", out.String(), "url: https://example.org\n")
+	equal(t, "no password", out.String(), "\nurl: https://example.org\n")
 
 	out.Reset()
 	if err := a.printFields(newCall(nil, "json"), entry); err != nil {

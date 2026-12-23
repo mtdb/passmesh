@@ -215,14 +215,14 @@ func SealSignedBy(plaintext []byte, signers []*PrivateKey, recipients []*PublicK
 // intact and its single signature was made by master. maxSize limits the size
 // of the content.
 func Open(ciphertext []byte, key *PrivateKey, master *PublicKey, maxSize int) ([]byte, error) {
-	return openSignedBy(ciphertext, key, master, master, maxSize)
+	return openSignedBy(ciphertext, key, master, maxSize)
 }
 
 // OpenProposal decrypts a proposal with the master key and accepts exactly one
 // signature from the enrolled writer key. It returns content only after all
 // integrity and signer checks pass.
 func OpenProposal(ciphertext []byte, master *PrivateKey, writer *PublicKey, maxSize int) ([]byte, error) {
-	return openSignedBy(ciphertext, master, writer, writer, maxSize)
+	return openSignedBy(ciphertext, master, writer, maxSize)
 }
 
 // OpenOwn decrypts a message that this device wrote for itself: encrypted to
@@ -234,7 +234,7 @@ func OpenOwn(ciphertext []byte, key *PrivateKey, maxSize int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("own key: %w", err)
 	}
-	return openSignedBy(ciphertext, key, own, own, maxSize)
+	return openSignedBy(ciphertext, key, own, maxSize)
 }
 
 // SealOwn writes a message that only OpenOwn with the same key accepts.
@@ -246,10 +246,10 @@ func SealOwn(plaintext []byte, key *PrivateKey) ([]byte, error) {
 	return Seal(plaintext, key, []*PublicKey{own})
 }
 
-func openSignedBy(ciphertext []byte, key *PrivateKey, verifier, expected *PublicKey, maxSize int) ([]byte, error) {
+func openSignedBy(ciphertext []byte, key *PrivateKey, signer *PublicKey, maxSize int) ([]byte, error) {
 	handle, err := pgp.PGP().Decryption().
 		DecryptionKey(key.key).
-		VerificationKey(verifier.key).
+		VerificationKey(signer.key).
 		VerifyTime(futureLimit()).
 		MaxDecompressedMessageSize(int64(maxSize)).
 		DisableAutomaticTextSanitize().
@@ -265,10 +265,10 @@ func openSignedBy(ciphertext []byte, key *PrivateKey, verifier, expected *Public
 		return nil, fmt.Errorf("%w: the signature is missing or invalid", ErrVerify)
 	}
 	// SignatureError also accepts signatures by the decrypting key, so the
-	// key that verified the signature must be compared with the master.
+	// key that verified the signature must be compared with signer.
 	signedBy := result.SignedByKey()
 	if len(result.Signatures) != 1 || signedBy == nil ||
-		!bytes.Equal(signedBy.GetFingerprintBytes(), expected.key.GetFingerprintBytes()) {
+		!bytes.Equal(signedBy.GetFingerprintBytes(), signer.key.GetFingerprintBytes()) {
 		return nil, fmt.Errorf("%w: the file was not signed by the expected key", ErrVerify)
 	}
 	content := result.Bytes()

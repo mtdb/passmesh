@@ -88,6 +88,31 @@ func TestImplicitShow(t *testing.T) {
 	}
 }
 
+// "show --all" prints what "edit --stdin" reads, also without a password.
+func TestShowAllRoundTrip(t *testing.T) {
+	t.Parallel()
+	_, m, _ := newVault(t)
+	m.okWith("\nusername: someone\nurl: x\n", nil, "insert", "a", "--stdin")
+	all := m.ok("show", "--all", "a")
+	equal(t, "show --all", all, "\nusername: someone\nurl: x\n")
+	m.okWith(all, nil, "edit", "a", "--stdin")
+	contains(t, "round trip", m.stderr, "Nothing to change")
+}
+
+func TestSetAccess(t *testing.T) {
+	t.Parallel()
+	remote, m, fingerprint := newVault(t)
+	enroll(t, remote, m, fingerprint, "laptop")
+	m.fails(exitUsage, "device", "set-access", "laptop", "admin")
+	m.fails(exitError, "device", "set-access", "laptop", "write", "--no-prompt")
+	if _, code := m.runWith("", []string{"n"}, "device", "set-access", "laptop", "write"); code != exitError {
+		t.Errorf("declined: exit %d", code)
+	}
+	m.okWith("", []string{"y"}, "device", "set-access", "laptop", "write")
+	contains(t, "message", m.stderr, "laptop will have write access.")
+	contains(t, "message", m.stderr, "Published generation")
+}
+
 func TestMetadata(t *testing.T) {
 	t.Parallel()
 	remote, m, fingerprint := newVault(t)

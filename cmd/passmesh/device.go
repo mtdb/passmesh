@@ -18,6 +18,9 @@ func (a *app) deviceAdd(c *call) error {
 	if err != nil {
 		return err
 	}
+	if c.has("group") {
+		request.Group = "" // the master's choice replaces the suggestion
+	}
 	access, err := a.grantedAccess(c, request)
 	if err != nil {
 		return err
@@ -43,27 +46,29 @@ func (a *app) deviceAdd(c *call) error {
 		return nil
 	}
 	a.note("Give the new device this master fingerprint over a trusted channel:")
-	if _, err := fmt.Fprintln(a.out, fingerprint); err != nil {
-		return err
-	}
-	return nil
+	_, err = fmt.Fprintln(a.out, fingerprint)
+	return err
 }
 
 func (a *app) deviceSetAccess(c *call) error {
-	if c.args[1] != "read" && c.args[1] != "write" {
-		return errors.New("access must be read or write")
+	device, access := format.NormalizePath(c.args[0]), c.args[1]
+	if err := checkAccess(access); err != nil {
+		return err
 	}
-	return a.master(func(m *vault.Master) error {
-		e, err := m.Begin()
-		if err != nil {
+	return a.change(unless(c.has("force"), askAlways), func(edit *vault.Edit) error {
+		if err := edit.SetAccess(device, access); err != nil {
 			return err
 		}
-		if err = e.SetAccess(c.args[0], c.args[1]); err != nil {
-			return err
-		}
-		a.note("Set %s access to %s.", c.args[0], c.args[1])
-		return a.publish(e, unless(c.has("force"), askAccess))
+		a.note("%s will have %s access.", device, access)
+		return nil
 	})
+}
+
+func checkAccess(access string) error {
+	if access != "read" && access != "write" {
+		return fmt.Errorf("%w: access must be read or write", errUsage)
+	}
+	return nil
 }
 
 // confirmRequest reads a request and asks whether its code matches.
@@ -78,7 +83,7 @@ func (a *app) confirmRequest(arg string, force bool) (*format.Request, error) {
 	}
 	a.note("Device:       %s", request.Name)
 	if request.Group != "" {
-		a.note("Access group: %s", request.Group)
+		a.note("Group wanted: %s", request.Group)
 	}
 	a.note("Request code: %s", format.RequestCode(data))
 	if err := a.require("Does the new device show the same request code?", force); err != nil {
@@ -91,10 +96,7 @@ func (a *app) confirmRequest(arg string, force bool) (*format.Request, error) {
 // access is granted only after the user approves it, and read is the default.
 func (a *app) grantedAccess(c *call, request *format.Request) (string, error) {
 	if access := c.value("access"); access != "" {
-		if access != "read" && access != "write" {
-			return "", errors.New("access must be read or write")
-		}
-		return access, nil
+		return access, checkAccess(access)
 	}
 	if request.Access != "write" {
 		return "read", nil
@@ -113,7 +115,11 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request, access 
 	if err != nil {
 		return err
 	}
-	if err := a.addRequestedDevice(c, edit, request, access); err != nil {
+	groups, err := a.deviceGroups(c, edit, request)
+	if err != nil {
+		return err
+	}
+	if err := edit.AddDevice(request, groups, access); err != nil {
 		return err
 	}
 	if request.SSHKey != "" {
@@ -124,45 +130,31 @@ func (a *app) approve(c *call, m *vault.Master, request *format.Request, access 
 	return a.publish(edit, unless(c.has("force"), askAccess))
 }
 
-func (a *app) addRequestedDevice(c *call, edit *vault.Edit, request *format.Request, access string) error {
-	groups, err := a.deviceGroups(c, edit, request)
-	if err != nil {
-		return err
+// deviceGroups returns the groups of --group, the group that the request
+// suggests, or the answer to a question.
+func (a *app) deviceGroups(c *call, edit *vault.Edit, request *format.Request) ([]string, error) {
+	switch {
+	case request.Group != "":
+		return []string{request.Group}, a.suggestedGroup(edit, request.Group, c.has("force"))
+	case c.has("group") || c.has("force") || a.noPrompt:
+		return normalized(c.flags["group"]), nil
 	}
-	if err := edit.AddDevice(request, groups); err != nil {
-		return err
-	}
-	return edit.SetAccess(request.Name, access)
+	return a.askGroups(edit.Policy())
 }
 
-// deviceGroups returns the groups of --group, or asks for them.
-func (a *app) deviceGroups(c *call, edit *vault.Edit, request *format.Request) ([]string, error) {
-	if request.Group != "" {
-		if _, found := edit.Policy().FindGroup(request.Group); found {
-			a.note("The requested group %q already exists. This device will be able to read secrets shared with it.", request.Group)
-			if err := a.require("Add this device to the existing group?", c.has("force")); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := edit.AddGroup(request.Group); err != nil {
-				return nil, err
-			}
-			a.note("Created access group %q for this device.", request.Group)
-		}
-		return []string{request.Group}, nil
+// suggestedGroup creates the group if it is missing, and asks before a device
+// joins an existing one.
+func (a *app) suggestedGroup(edit *vault.Edit, name string, force bool) error {
+	if _, found := edit.Policy().FindGroup(name); found {
+		a.note("The requested group %q already exists. This device will be able to read secrets shared with it.", name)
+		return a.require("Add this device to the existing group?", force)
 	}
-	return a.deviceGroupsLegacy(c, edit.Policy())
+	a.note("The access group %q will be created for this device.", name)
+	return edit.AddGroup(name)
 }
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
-}
-
-func (a *app) deviceGroupsLegacy(c *call, policy *format.Policy) ([]string, error) {
-	if c.has("group") || c.has("force") || a.noPrompt {
-		return normalized(c.flags["group"]), nil
-	}
-	return a.askGroups(policy)
 }
 
 // readRequest reads a request given as text or as the path of its file.

@@ -16,7 +16,7 @@ func TestAndroidEnrollment(t *testing.T) {
 	t.Parallel()
 	server := newSSHServer(t)
 	master, url, fingerprint := newSSHVault(t, server)
-	existingGroupEnrollment, err := mobile.Enroll(t.TempDir(), "Other Pixel", "work", []byte("p"))
+	existingGroupEnrollment, err := mobile.EnrollWithAccess(t.TempDir(), "Other Pixel", "work", "read", []byte("p"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestAndroidEnrollment(t *testing.T) {
 	contains(t, "existing group warning", master.stderr, "This device will be able to read secrets shared with it.")
 	contains(t, "existing group cancellation", master.stderr, "cancelled")
 	phone := t.TempDir()
-	enrollment, err := mobile.Enroll(phone, "Pixel", "mobiles", []byte("p"))
+	enrollment, err := mobile.EnrollWithAccess(phone, "Pixel", "mobiles", "read", []byte("p"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestAndroidEnrollment(t *testing.T) {
 	out := master.okWith("", []string{"y", ""}, "device", "add", enrollment.Request)
 	equal(t, "stdout", out, "")
 	contains(t, "request code", master.stderr, enrollment.RequestCode)
-	contains(t, "created group", master.stderr, `Created access group "mobiles"`)
+	contains(t, "created group", master.stderr, `The access group "mobiles" will be created`)
 	contains(t, "deploy key", master.stderr, request.SSHKey)
 	contains(t, "QR code", master.stderr, "▀")
 	keyStep := strings.Index(master.stderr, "STEP 1 OF 2")
@@ -127,6 +127,20 @@ func TestRequestAsText(t *testing.T) {
 		t.Error("a join code was shown for a CLI reader")
 	}
 	master.fails(exitVerify, "device", "add", format.RequestPrefix+"!!", "--force")
+}
+
+// --group replaces the group that the request suggests.
+func TestDeviceAddGroupReplacesSuggestion(t *testing.T) {
+	t.Parallel()
+	_, master, _ := newVault(t)
+	master.ok("group", "add", "work")
+	master.ok("group", "add", "private")
+	enrollment, err := mobile.EnrollWithAccess(t.TempDir(), "Pixel", "private", "read", []byte("p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	master.ok("device", "add", enrollment.Request, "--group", "work", "--force")
+	contains(t, "devices", master.ok("device", "ls"), "Pixel\tactive\twork\t")
 }
 
 func TestDeployKeyPage(t *testing.T) {

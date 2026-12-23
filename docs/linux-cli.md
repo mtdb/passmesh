@@ -1,7 +1,5 @@
 # passmesh Linux CLI
 
-**Status:** 20 December 2026. First release, implemented except for the items in [section 8](#8-milestones).
-
 The CLI is both the master client and a reader client. It implements the rules in [passmesh Core](core.md), which is required reading.
 
 ## 1. Technology
@@ -14,6 +12,8 @@ The CLI is both the master client and a reader client. It implements the rules i
 | CK storage | Secret Service: GNOME Keyring, KWallet or KeePassXC, through `godbus/dbus` |
 | Temporary SK storage | Linux kernel keyring with a timeout |
 | Background process | None |
+
+`make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`.
 
 ## 2. Unlocking
 
@@ -32,10 +32,10 @@ While SK is cached, other programs running as the same user could read it. On th
 | `ls [prefix]` | List entries as a tree in a terminal, or one path per line when redirected | no |
 | `find <text>` | Search entry and field names | no |
 | `fields <path>` | List an entry's field names | no |
-| `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored and `-c` copies to the clipboard. | yes |
+| `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored, in the format of `edit`, and `-c` copies to the clipboard. | yes |
 | `meta <path> <field>` | Print one field, such as `username`, or the current code for `otp`. `-c` copies it to the clipboard. | yes |
 | `sync` | Fetch and verify the latest catalog. On a master, also lists pending inbox proposals for review, then asks before applying them. In noninteractive mode it reports pending proposals without processing them. | no |
-| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem | no |
+| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem. On a master, also the number of proposals that the last `sync` found. It does not use the network. | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
 | `--version` | Print the version, which `make build` takes from the `VERSION` file ([Releases](release.md)) | no |
@@ -61,7 +61,7 @@ While SK is cached, other programs running as the same user could read it. On th
 | `share <path> --group <name>` | Share an entry, or all existing entries under a folder ending in `/` |
 | `unshare <path> --group <name>` | Remove a group from an entry |
 | `group add`, `group rm`, `group ls` | Manage groups |
-| `device add <request> --group <name> --access read\|write` | Approve a device. Without `--access`, a request for write access asks for approval and grants it on yes; otherwise access is read. |
+| `device add <request> [--group <name>]... [--access read\|write]` | Approve a device. `--group` replaces the group that the request suggests. Without `--access`, a request for write access asks for approval and grants it on yes; otherwise access is read. |
 | `device set-access <device> read\|write` | Change whether a device may submit proposals. |
 | `sync --apply-inbox` | On the master, apply pending proposals in one publish without review or confirmation prompts. |
 | `device code` | Show the join code for the Android app again |
@@ -93,7 +93,7 @@ Vault
     └── gmail
 ```
 
-Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. Groups, device management and synchronization are part of the first release.
+Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules.
 
 `init` and `init --reader` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question, and `--generation <number>` the question that `--restore` asks.
 
@@ -101,7 +101,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 
 **Starting without a remote.** After `init` without a URL, every command works on the master's own repository, and nothing uses the network. `remote add` creates the SSH key, waits until it is registered, and pushes the complete history to an empty repository. If it fails, the vault stays as it was and the command can be run again. From then on, every change needs the remote. Readers can join only after that. `remote add` does not replace an existing remote; to change its address, edit `url` in `config.json`. `--reader` and `--restore` always need a URL.
 
-**Adding an Android device.** `device add` accepts the request as a file or as text (`passmesh-request:…`, [Core](core.md#5-repository-format)). Android requests include the user's selected group. The CLI creates it if missing; if it exists, the CLI asks before adding the device because it gains access to secrets shared with that group. Older requests without a group retain the interactive group selection. If the request has an `ssh_key`, the CLI shows it with instructions to register it on the Git server as a read-only deploy key. On GitHub it also gives a direct settings link. The user presses Enter after registering the key; only then does the CLI publish approval and show the join code ([Core](core.md#8-devices)) as a QR code and text on stderr. The enrollment instructions use blank lines to separate the two steps and their copyable values. Step headings use ANSI color only when stderr is a terminal, unless `NO_COLOR` is set or `TERM=dumb`; redirected output stays plain text. The CLI then prints the group and an example `share` command. Android enrollment writes no master fingerprint to stdout because the join code contains it. For CLI reader requests without an `ssh_key`, stdout remains the master fingerprint. The join code lists the host keys that passmesh's own `known_hosts` and `~/.ssh/known_hosts` trust for the remote, so the master must have connected to it once. `device code` shows the QR code on stderr and the text on stdout, for example after the remote moved. The QR code draws light modules as blocks, for dark terminals; the app also scans the inverted code.
+**Adding an Android device.** `device add` accepts the request as a file or as text (`passmesh-request:…`, [Core](core.md#5-repository-format)). An Android request suggests the group that its user selected. Without `--group`, the CLI creates that group if it is missing; if it exists, the CLI asks before adding the device because it gains access to secrets shared with that group. For a request without a group, the CLI asks for the groups. If the request has an `ssh_key`, the CLI shows it with instructions to register it on the Git server as a deploy key, read-only unless the device was granted write access. On GitHub it also gives a direct settings link. The user presses Enter after registering the key; only then does the CLI publish approval and show the join code ([Core](core.md#8-devices)) as a QR code and text on stderr. The enrollment instructions use blank lines to separate the two steps and their copyable values. Step headings use ANSI color only when stderr is a terminal, unless `NO_COLOR` is set or `TERM=dumb`; redirected output stays plain text. If the device joined the suggested group, the CLI then prints it with an example `share` command. Android enrollment writes no master fingerprint to stdout because the join code contains it. For CLI reader requests without an `ssh_key`, stdout remains the master fingerprint. The join code lists the host keys that passmesh's own `known_hosts` and `~/.ssh/known_hosts` trust for the remote, so the master must have connected to it once. `device code` shows the QR code on stderr and the text on stdout, for example after the remote moved. The QR code draws light modules as blocks, for dark terminals; the app also scans the inverted code.
 
 `device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated.
 
@@ -113,7 +113,8 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 - `ls`, `find` and `fields` read the version of the last `sync`, without using the network. `show` may download the entry, from that same version.
 - Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert`, `append` and `edit` accept.
 - `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line. An empty first line means that there is no password. `--stdin` reads the same format and `show --all` prints it.
-- `edit` refuses to open an entry that this format cannot hold, such as a value with line breaks.
+- `edit` and `show --all` refuse an entry that this format cannot hold, such as a value with line breaks. `show --all --json` prints it.
+- If the edited text has a mistake, or the change cannot be published, `edit` asks whether to try again and keeps the text in memory until then. It does not replace an entry that has changed since it was opened.
 - From `pass` come also `-m` and `-e` for `insert`, and `-n`, `-c` and `-i` for `generate`, whose default length is 25. `mv` keeps the entry's own name if the destination ends in `/`, and never replaces an entry.
 - `-c` clears the clipboard after 30 seconds if its content has not changed. A small process stays behind for that time. It needs `wl-clipboard` on Wayland or `xclip` on X11.
 
@@ -140,16 +141,16 @@ passmesh dev/github <TAB>       username
 | Second word after an entry | The same as `meta` |
 | `meta`, `append` | Entries, then the fields of that entry except `password` |
 | `show` | Entries, then the fields of that entry |
-| `fields`, `edit`, `rm` | Entries |
+| `fields`, `edit`, `rm`, `unshare` | Entries |
 | `ls`, `insert` | Folders |
-| `generate` | Folders and entries |
+| `generate`, `share` | Folders and entries |
 | `mv` | Entries, then folders for the destination |
 | `insert --group` | All groups |
-| `share --group`, `unshare --group` | Groups the entry is not in, groups it is in |
+| `share --group`, `unshare --group` | Groups the entry is not in, or all groups for a folder; groups it is in |
 | `group rm` | All groups |
 | `device add` | Files, then all groups for `--group` |
 | `device code` | Nothing |
-| `device set-groups`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
+| `device set-groups`, `device set-access`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
 | `join` | Nothing. The fingerprint must come from a trusted channel. |
 
 For the first word, entries are searched anywhere only if no command matches either.
@@ -200,9 +201,9 @@ passmesh ls
 ## 5. Git and GitHub
 
 - Use a private GitHub repository that contains only the vault.
-- Each device has its own SSH key, registered as a deploy key. Only the master's key has write access.
-- The master keeps a full, bare clone. Readers use a bare partial clone, fetched with `--filter=blob:none --depth=1`, and get files on demand with `git cat-file blob <commit>:<path>`.
-- Readers never check out files. If the server ignores the filter, stop with an error instead of silently downloading everything.
+- Each device has its own SSH key, registered as a deploy key. Only the master and writer devices need write access; a CLI reader never does.
+- The master keeps a full, bare clone. CLI readers use a bare partial clone, fetched with `--filter=blob:none --depth=1`, and get files on demand with `git cat-file blob <commit>:<path>`.
+- CLI readers never check out files. If the server ignores the filter, stop with an error instead of silently downloading everything.
 - Git runs its SSH program either through a shell or by path. `passmesh` gives its own path and then replaces itself with `ssh` and explicit arguments.
 - The repository URL is an SSH URL or an absolute local path. The local path is for recovery and tests.
 - Run `git` and `ssh` with explicit arguments and never through a shell. Ignore the user's Git configuration, hooks and credential helpers.
@@ -226,29 +227,14 @@ The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change the
 | `internal/format` | Format, validation, access rules and the checks before content is released; shared with the Android app |
 | `internal/vault` | Device state, reading from Git and publishing |
 | `internal/crypto` | The only package that uses GopenPGP |
-| `internal/git` | Runs `git` and `ssh` |
+| `internal/git` | Runs `git` and `ssh`. `fetch` and `inbox` use go-git instead, for the Android app |
 | `internal/keys` | Secret Service, kernel keyring and key files |
 | `internal/otp` | One-time codes from `otp` fields |
-| `testdata` | Sample vaults shared with future clients |
+| `testdata` | Format examples shared by the clients |
 
-## 8. Milestones
+## 8. Tests
 
-| Milestone | Delivers | Done when |
-| --- | --- | --- |
-| M0 Feasibility | GitHub partial clone with a deploy key; Secret Service access from Go | Lazy fetch is measured and a Secret Service library is chosen |
-| M1 Core | Format, crypto and access rules on a local repository | Tests 1–4 pass |
-| M2 Master | `init`, entry commands, publishing, initial backup and manual recovery | Tests 5–7 pass |
-| M3 Readers | Enrollment, groups, sharing, revocation, lazy reads | Tests 8–10 pass |
-| M4 Release | Completion, clipboard, packaging | Tests 11–15 pass and a security review is done |
-
-M1, M2 and M3 are done. These items remain:
-
-| Milestone | Open |
-| --- | --- |
-| M4 | The first GitHub release. `make release` builds the archives and checksums ([Releases](release.md)); `make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`. |
-| M4 | Security review |
-
-### Tests
+The comments of the Go tests refer to these numbers.
 
 | # | Must be true |
 | --- | --- |
@@ -267,6 +253,8 @@ M1, M2 and M3 are done. These items remain:
 | 13 | No secret appears in arguments, logs, Git history or files left on disk. |
 | 14 | In bash, zsh and fish, completion offers what section 3 lists for each argument, including names with spaces. |
 | 15 | Completion offers no names, prints nothing and never prompts when CK is locked or a file is missing, altered, or signed by anyone but the master, including the device's own CK. |
+
+`scripts/check-lazy-fetch.sh` measures test 10 against a real Git host. KWallet, KeePassXC and copying with a real clipboard have no automated test.
 
 ## 9. Backup and recovery
 
@@ -311,17 +299,3 @@ git -C <backup>/vault.git cat-file blob main:entries/<entry-id>.pgp | gpg --decr
 ```
 
 The policy lists the path and ID of each entry. Check that `gpg` reports a good signature from the master fingerprint.
-
-## 10. Already checked
-
-Tried on 13 December 2026 with throwaway keys, GopenPGP 3.5.2, GnuPG 2.4.9 and OpenPGP.js 6.3.3:
-
-- One file signed by the master and encrypted to two devices opens on both, and not with an unrelated key.
-- GnuPG imports the passphrase-protected master key, then decrypts and verifies that file. OpenPGP.js decrypts and verifies it too.
-- Decrypting and verifying a 1,000-entry catalog takes about 2 ms.
-- A key in the kernel keyring is readable from another session and disappears after its timeout.
-- GopenPGP accepts signatures from the decrypting key, which is why Core section 4 requires an explicit signer check.
-
-The automated tests also cover the Secret Service with GNOME Keyring, SSH with restricted keys against a local `sshd`, and completion in bash, zsh and fish.
-
-On 20 December 2026, `scripts/check-lazy-fetch.sh` passed against a private test repository on GitHub with a read-only deploy key: the partial clone left all six blobs undownloaded, and reading each of two entries fetched only that entry. This is a measurement, not a guarantee of future GitHub behavior. KWallet, KeePassXC and copying with a real clipboard remain unchecked here.

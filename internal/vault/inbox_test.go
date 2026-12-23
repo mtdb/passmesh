@@ -18,11 +18,11 @@ func TestApplyInboxSignedCreateReplayAndConflict(t *testing.T) {
 	masterPub := must[*crypto.PublicKey](t)(v.sk.Public())
 	proposals := signedOutcomeProposals(t, w, masterPub)
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, proposals)
-	results := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
 	assertInboxResults(t, results)
 	assertPublishedOutcomes(t, v, w, masterPub)
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, proposals)
-	replay := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	replay := must[[]ProposalSummary](t)(applyInbox(v.master))
 	assertInboxReplay(t, replay)
 }
 
@@ -93,7 +93,7 @@ func TestApplyInboxRejectsReadOnlyDevice(t *testing.T) {
 	pub := must[*crypto.PublicKey](t)(v.sk.Public())
 	cipher := must[[]byte](t)(crypto.Seal(plain, reader.sk, []*crypto.PublicKey{pub}))
 	pushTestInbox(t, v.remote, reader.Identity.DeviceID, map[string][]byte{"proposals/" + proposal.ID + ".pgp": cipher})
-	result := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	result := must[[]ProposalSummary](t)(applyInbox(v.master))
 	if len(result) != 1 || result[0].Reason != "device is not an active writer" {
 		t.Fatalf("result: %#v", result)
 	}
@@ -107,19 +107,41 @@ func TestApplyInboxRejectsHistoricalEntryIDReuse(t *testing.T) {
 	w := v.enroll("writer", "work")
 	v.change(func(e *Edit) error { return e.SetAccess("writer", "write") })
 	id := format.NewID()
-	v.change(func(e *Edit) error {
-		return e.SetProposalEntry(format.ProposalEntry{ID: id, Path: "work/old", Fields: []format.Field{{Name: "password", Value: "synthetic"}}}, true, []string{e.Policy().Groups[0].ID})
-	})
+	first := createProposal(w, 1, "work/old")
+	first.Entry.ID = id
+	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, first))
+	must[[]ProposalSummary](t)(applyInbox(v.master))
 	v.change(func(e *Edit) error { return e.Remove("work/old") })
-	p := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: format.NewID(), DeviceID: w.Identity.DeviceID, Seq: 1, Op: "create", Entry: format.ProposalEntry{ID: id, Path: "work/new", Fields: []format.Field{{Name: "password", Value: "synthetic"}}}}
+	p := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: format.NewID(), DeviceID: w.Identity.DeviceID, Seq: 2, Op: "create", Entry: format.ProposalEntry{ID: id, Path: "work/new", Fields: []format.Field{{Name: "password", Value: "synthetic"}}}}
 	plain := must[[]byte](t)(format.Encode(p, format.MaxEntrySize))
 	pub := must[*crypto.PublicKey](t)(v.sk.Public())
 	cipher := must[[]byte](t)(crypto.Seal(plain, w.sk, []*crypto.PublicKey{pub}))
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, map[string][]byte{"proposals/" + p.ID + ".pgp": cipher})
-	result := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	result := must[[]ProposalSummary](t)(applyInbox(v.master))
 	if len(result) != 1 || result[0].Reason != "entry ID was used before" {
 		t.Fatalf("result: %#v", result)
 	}
+}
+
+// fetchInbox reads the inbox as "sync" does.
+func fetchInbox(m *Master) ([]ProposalSummary, error) {
+	if err := m.FetchInboxes(); err != nil {
+		return nil, err
+	}
+	items, _, err := m.Inbox()
+	return items, err
+}
+
+// applyInbox applies the whole inbox without a review.
+func applyInbox(m *Master) ([]ProposalSummary, error) {
+	if err := m.FetchInboxes(); err != nil {
+		return nil, err
+	}
+	_, tips, err := m.Inbox()
+	if err != nil {
+		return nil, err
+	}
+	return m.ApplyInbox(tips)
 }
 
 func pushTestInbox(t *testing.T, remote, deviceID string, files map[string][]byte) {
@@ -131,9 +153,54 @@ func pushTestInbox(t *testing.T, remote, deviceID string, files map[string][]byt
 	for name, data := range files {
 		path := filepath.Join(work, filepath.FromSlash(name))
 		check(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		check(t, os.WriteFile(path, data, 0o600))
+		mode := os.FileMode(0o600)
+		if strings.HasSuffix(name, ".sh") {
+			mode = 0o700
+		}
+		check(t, os.WriteFile(path, data, mode))
 	}
 	runGit(t, "-C", work, "add", ".")
 	runGit(t, "-C", work, "commit", "--quiet", "-m", "test proposals")
 	runGit(t, "-C", work, "push", "--force", remote, "HEAD:refs/heads/inbox/"+deviceID)
+}
+
+func TestApplyInboxRejectsBranchWithNonProposalFile(t *testing.T) {
+	v := newTestVault(t)
+	w := v.enroll("writer", "work")
+	v.change(func(e *Edit) error { return e.SetAccess("writer", "write") })
+	p := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: format.NewID(), DeviceID: w.Identity.DeviceID, Seq: 1, Op: "create", Entry: format.ProposalEntry{ID: format.NewID(), Path: "work/should-not-appear", Fields: []format.Field{{Name: "password", Value: "synthetic"}}}}
+	plain := must[[]byte](t)(format.Encode(p, format.MaxEntrySize))
+	pub := must[*crypto.PublicKey](t)(v.sk.Public())
+	cipher := must[[]byte](t)(crypto.Seal(plain, w.sk, []*crypto.PublicKey{pub}))
+	pushTestInbox(t, v.remote, w.Identity.DeviceID, map[string][]byte{"proposals/" + p.ID + ".pgp": cipher, "unexpected.txt": []byte("synthetic")})
+	preview := must[[]ProposalSummary](t)(fetchInbox(v.master))
+	assertRejectedForUnexpectedFile(t, preview)
+	result := must[[]ProposalSummary](t)(applyInbox(v.master))
+	assertRejectedForUnexpectedFile(t, result)
+	policy := must[*format.Policy](t)(v.master.Policy())
+	if policy.FindEntry("work/should-not-appear") != nil {
+		t.Fatal("proposal from invalid branch was applied")
+	}
+	// The proposal gets an outcome, so the device's pending item resolves, and
+	// the branch is deleted, so it cannot block the inbox.
+	d := policy.DeviceByID(w.Identity.DeviceID)
+	if d.ProposalsThrough != 1 || len(d.ProposalOutcomes) != 1 || d.ProposalOutcomes[0].Status != "rejected" {
+		t.Fatalf("device outcomes = %d %#v", d.ProposalsThrough, d.ProposalOutcomes)
+	}
+	check(t, v.master.FetchInboxes())
+	if tips := must[map[string]string](t)(v.master.repo.InboxTips()); len(tips) != 0 {
+		t.Fatalf("invalid inbox branch kept: %v", tips)
+	}
+}
+
+func assertRejectedForUnexpectedFile(t *testing.T, items []ProposalSummary) {
+	t.Helper()
+	if len(items) != 2 {
+		t.Fatalf("items: %#v", items)
+	}
+	for _, item := range items {
+		if item.Reason != unexpectedFileReason {
+			t.Fatalf("items: %#v", items)
+		}
+	}
 }

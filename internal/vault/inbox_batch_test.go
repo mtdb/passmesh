@@ -56,7 +56,7 @@ func TestApplyInboxConflictsOnSameEntryInOneBatch(t *testing.T) {
 	entry := must[*format.Policy](t)(v.master.Policy()).FindEntry("work/shared")
 	pushTestInbox(t, v.remote, a.Identity.DeviceID, sealProposals(t, v, a, updateProposal(a, 1, entry, "from a")))
 	pushTestInbox(t, v.remote, b.Identity.DeviceID, sealProposals(t, v, b, updateProposal(b, 1, entry, "from b")))
-	results := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
 	statuses := map[string]int{}
 	for _, item := range results {
 		statuses[item.Status]++
@@ -75,7 +75,7 @@ func TestApplyInboxConflictsOnDeleteAfterUpdateInOneBatch(t *testing.T) {
 	remove := format.Proposal{Schema: format.Schema, Kind: "proposal", ID: format.NewID(), DeviceID: w.Identity.DeviceID, Seq: 2, Op: "delete",
 		Entry: format.ProposalEntry{ID: entry.ID, Path: entry.Path}, BaseSHA256: entry.SHA256}
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, updateProposal(w, 1, entry, "changed"), remove))
-	results := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
 	if len(results) != 2 || results[0].Status != "applied" || results[1].Status != "conflict" {
 		t.Fatalf("results: %#v", results)
 	}
@@ -92,7 +92,7 @@ func TestApplyInboxRejectsBadFileAndAppliesTheRest(t *testing.T) {
 	files := sealProposals(t, v, w, createProposal(w, 1, "work/good"))
 	files["proposals/"+format.NewID()+".pgp"] = []byte("not an OpenPGP message")
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, files)
-	results := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
 	if len(results) != 2 {
 		t.Fatalf("results: %#v", results)
 	}
@@ -111,19 +111,19 @@ func TestApplyInboxLeavesNoPendingProposals(t *testing.T) {
 	v := newTestVault(t)
 	w := newWriter(t, v, "writer")
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, createProposal(w, 1, "work/new")))
-	must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
-	if count := must[int](t)(v.master.PendingProposalCount()); count != 0 {
+	must[[]ProposalSummary](t)(applyInbox(v.master))
+	if count := must[int](t)(fetchCount(v.master)); count != 0 {
 		t.Fatalf("pending after apply = %d", count)
 	}
-	if items := must[[]ProposalSummary](t)(v.master.Inbox()); len(items) != 0 {
+	if items := must[[]ProposalSummary](t)(fetchInbox(v.master)); len(items) != 0 {
 		t.Fatalf("inbox after apply: %#v", items)
 	}
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, createProposal(w, 2, "work/other")))
-	if count := must[int](t)(v.master.PendingProposalCount()); count != 1 {
+	if count := must[int](t)(fetchCount(v.master)); count != 1 {
 		t.Fatalf("pending before external delete = %d", count)
 	}
 	runGit(t, "-C", v.remote, "update-ref", "-d", "refs/heads/inbox/"+w.Identity.DeviceID)
-	if count := must[int](t)(v.master.PendingProposalCount()); count != 0 {
+	if count := must[int](t)(fetchCount(v.master)); count != 0 {
 		t.Fatalf("pending after the branch was deleted = %d", count)
 	}
 }
@@ -135,14 +135,85 @@ func TestInboxHidesPathOfInvalidProposal(t *testing.T) {
 	w := newWriter(t, v, "writer")
 	bad := createProposal(w, 1, "work/\x1b[2Jclear")
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, bad))
-	for _, items := range [][]ProposalSummary{must[[]ProposalSummary](t)(v.master.Inbox()), must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))} {
+	for _, items := range [][]ProposalSummary{must[[]ProposalSummary](t)(fetchInbox(v.master)), must[[]ProposalSummary](t)(applyInbox(v.master))} {
 		if len(items) != 1 || items[0].Path != "" || items[0].Operation != "" || items[0].Reason != "invalid proposal" {
 			t.Fatalf("items: %#v", items)
 		}
 	}
 	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, bad))
-	replay := must[[]ProposalSummary](t)(v.master.ApplyInbox(nil))
+	replay := must[[]ProposalSummary](t)(applyInbox(v.master))
 	if len(replay) != 1 || replay[0].Path != "" || replay[0].Reason != "proposal already processed" {
 		t.Fatalf("replay: %#v", replay)
+	}
+}
+
+func fetchCount(m *Master) (int, error) {
+	if err := m.FetchInboxes(); err != nil {
+		return 0, err
+	}
+	return m.PendingProposalCount()
+}
+
+// Two creates in one batch cannot share an entry ID, which is never reused.
+func TestApplyInboxRejectsRepeatedEntryIDInOneBatch(t *testing.T) {
+	v := newTestVault(t)
+	w := newWriter(t, v, "writer")
+	first, second := createProposal(w, 1, "work/one"), createProposal(w, 2, "work/two")
+	second.Entry.ID = first.Entry.ID
+	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, first, second))
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
+	if len(results) != 2 || results[0].Status != "applied" || results[1].Reason != "entry ID was used before" {
+		t.Fatalf("results: %#v", results)
+	}
+}
+
+// A branch with a file that is not regular, a stray branch and a branch
+// without proposals are rejected and deleted. None blocks another device.
+func TestApplyInboxDeletesOddBranches(t *testing.T) {
+	v := newTestVault(t)
+	odd, good := newWriter(t, v, "odd"), newWriter(t, v, "good")
+	files := sealProposals(t, v, odd, createProposal(odd, 1, "work/odd"))
+	files["proposals/run.sh"] = []byte("#!/bin/sh\n")
+	pushTestInbox(t, v.remote, odd.Identity.DeviceID, files)
+	pushTestInbox(t, v.remote, "stray", map[string][]byte{"note": []byte("synthetic")})
+	pushTestInbox(t, v.remote, good.Identity.DeviceID, sealProposals(t, v, good, createProposal(good, 1, "work/good")))
+	if count := must[int](t)(fetchCount(v.master)); count != 3 {
+		t.Errorf("pending = %d, want 3", count)
+	}
+	results := must[[]ProposalSummary](t)(applyInbox(v.master))
+	policy := must[*format.Policy](t)(v.master.Policy())
+	if policy.FindEntry("work/good") == nil || policy.FindEntry("work/odd") != nil {
+		t.Fatalf("results: %#v", results)
+	}
+	outcomes := policy.DeviceByID(odd.Identity.DeviceID).ProposalOutcomes
+	if len(outcomes) != 1 || outcomes[0].Status != "rejected" {
+		t.Errorf("outcomes of the odd branch: %#v", outcomes)
+	}
+	if branches := remoteInboxBranches(t, v.remote); branches != "" {
+		t.Errorf("processed branches kept: %s", branches)
+	}
+}
+
+// A branch that cannot be deleted is reported together with the outcomes.
+func TestApplyInboxReportsKeptBranch(t *testing.T) {
+	v := newTestVault(t)
+	w := newWriter(t, v, "writer")
+	pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, createProposal(w, 1, "work/new")))
+	runGit(t, "-C", v.remote, "config", "receive.denyDeletes", "true")
+	results, err := applyInbox(v.master)
+	if err == nil || len(results) != 1 || results[0].Status != "applied" {
+		t.Fatalf("results: %#v, %v", results, err)
+	}
+}
+
+func TestSetAccessRefusesRevokedDevice(t *testing.T) {
+	v := newTestVault(t)
+	v.enroll("old", "work")
+	v.change(func(e *Edit) error {
+		_, err := e.Revoke("old")
+		return err
+	})
+	if err := must[*Edit](t)(v.master.Begin()).SetAccess("old", "write"); err == nil {
+		t.Fatal("the access of a revoked device was changed")
 	}
 }

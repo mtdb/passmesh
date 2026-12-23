@@ -30,7 +30,7 @@ var (
 // whether the vault has a remote.
 var errURLMismatch = errors.New("the repository URL in config.json does not match the state of the vault; run \"passmesh remote add <url>\"")
 
-// format.Names of the files in a backup directory.
+// Names of the files in a backup directory.
 const (
 	BackupKey  = "master-key.asc"
 	BackupRepo = "vault.git"
@@ -485,7 +485,7 @@ func (m *Master) verifySuccessor(commit string, ck *crypto.PrivateKey) (*format.
 	return policy, position, nil
 }
 
-// format.Policy returns the accepted policy.
+// Policy returns the accepted policy.
 func (m *Master) Policy() (*format.Policy, error) {
 	if err := m.Ready(); err != nil {
 		return nil, err
@@ -513,18 +513,11 @@ func (m *Master) openPolicy(commit string) (*format.Policy, string, error) {
 }
 
 func (m *Master) decodePolicy(data []byte) (*format.Policy, error) {
-	plain, err := crypto.Open(data, m.sk, m.pub, format.MaxIndexSize)
+	policy, err := format.Open(data, m.sk, m.pub, format.MaxIndexSize, (*format.Policy).Check)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}
-	var policy format.Policy
-	if err := format.Decode(plain, format.MaxIndexSize, &policy); err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	if err := policy.Check(); err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	return &policy, nil
+	return policy, nil
 }
 
 // listAgainst lists commit and checks that it has exactly the files of policy.

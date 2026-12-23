@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"uuid"
@@ -235,6 +234,9 @@ func (a *app) initReader(url, name string) error {
 	} else if found {
 		return errors.New("request.json already exists in this directory")
 	}
+	if err := a.setupSSH(url, "without write access"); err != nil {
+		return err
+	}
 	ck, sk, ref, err := a.createKeys()
 	if err != nil {
 		return err
@@ -244,15 +246,9 @@ func (a *app) initReader(url, name string) error {
 	if err := a.writeConfig(newConfig(url)); err != nil {
 		return a.abandonSetup(err)
 	}
-	request, err := vault.NewReader(a.dirs.vault(), name, ref, ck, sk)
+	request, err := vault.NewReader(a.dirs.vault(), requestPath, name, ref, ck, sk)
 	if err != nil {
 		return a.abandonSetup(err)
-	}
-	if err := keys.WriteFile(requestPath, request); err != nil {
-		return err
-	}
-	if err := a.setupSSH(url, "without write access"); err != nil {
-		return err
 	}
 	a.note("The request was written to request.json. Approve it on the master:")
 	a.note("  passmesh device add request.json --group <name>")
@@ -262,9 +258,9 @@ func (a *app) initReader(url, name string) error {
 }
 
 func (a *app) join(c *call) error {
-	fingerprint := strings.ToLower(strings.Join(strings.Fields(c.args[0]), ""))
-	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(fingerprint) {
-		return fmt.Errorf("%w: the fingerprint must have 40 hexadecimal digits", errUsage)
+	fingerprint, err := format.NormalizeFingerprint(c.args[0])
+	if err != nil {
+		return fmt.Errorf("%w: %v", errUsage, err)
 	}
 	release, err := a.lock()
 	if err != nil {

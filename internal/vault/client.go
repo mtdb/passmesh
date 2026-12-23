@@ -190,8 +190,9 @@ func writeJSON(path string, v any) error {
 func (c *Client) saveState() error    { return writeJSON(c.Dirs.state(), c.State) }
 func (c *Client) saveIdentity() error { return writeJSON(c.Dirs.identity(), c.Identity) }
 
-// NewReader sets up a reader device and returns its request file.
-func NewReader(dirs Dirs, name string, ckRef CKRef, ck, sk *crypto.PrivateKey) (request []byte, err error) {
+// NewReader sets up a reader device. It writes its request file to requestPath
+// before the device's identity, so that a failure can be repeated.
+func NewReader(dirs Dirs, requestPath, name string, ckRef CKRef, ck, sk *crypto.PrivateKey) (request []byte, err error) {
 	c := &Client{Dirs: dirs, Identity: Identity{
 		Schema: format.Schema, Role: RoleReader, DeviceID: format.NewID(), Name: name, CK: ckRef,
 	}}
@@ -205,7 +206,11 @@ func NewReader(dirs Dirs, name string, ckRef CKRef, ck, sk *crypto.PrivateKey) (
 	if err != nil {
 		return nil, err
 	}
-	return append(request, '\n'), c.saveIdentity()
+	request = append(request, '\n')
+	if err := keys.WriteFile(requestPath, request); err != nil {
+		return nil, err
+	}
+	return request, c.saveIdentity()
 }
 
 func newDevice(id, name string, ck, sk *crypto.PrivateKey) (*format.Device, error) {
@@ -406,7 +411,7 @@ func (v *Vault) Find(path string) (*format.CatalogEntry, error) {
 	return nil, fmt.Errorf("entry %w", ErrNotFound)
 }
 
-// format.Entry reads, verifies and decrypts one entry.
+// Entry reads, verifies and decrypts one entry.
 func (v *Vault) Entry(listed *format.CatalogEntry, sk *crypto.PrivateKey) (*format.Entry, error) {
 	return readEntry(v.client.repo, v.commit, *listed, sk, v.master)
 }
