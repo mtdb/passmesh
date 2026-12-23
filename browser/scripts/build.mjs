@@ -1,6 +1,7 @@
 // Builds the unpacked extensions:
-//   dist/extension  the production extension (login and TOTP only, no capture)
-//   dist/harness    TEST-ONLY probe of upstream capture and card filling
+//   dist/extension    the production extension
+//   dist/test         TEST-ONLY: synthetic entries on localhost fixture pages
+//   dist/reader-test  TEST-ONLY: the real reader against a local GitHub fixture
 // Upstream DuckDuckGo Autofill is bundled from its pinned source; its own build
 // is not run. Output is deterministic: no timestamps, no source maps.
 
@@ -68,13 +69,11 @@ const ICON_SIZES = [16, 32, 48, 128];
 const icons = Object.fromEntries(ICON_SIZES.map((size) => [String(size), `icons/passmesh-${size}.png`]));
 
 function manifest(variant) {
-  const harness = variant === 'harness';
-  const fixturePages = variant === 'test' || harness;
-  const test = fixturePages || variant === 'reader-test';
+  const test = variant !== 'extension';
   const readerTest = variant === 'reader-test';
   return {
     manifest_version: 3,
-    name: harness ? 'passmesh test harness (TEST ONLY)' : 'passmesh',
+    name: 'passmesh',
     version,
     description: 'Fill logins from a passmesh vault.',
     // documentId messaging: 106. checkVisibility options: 121. action.openPopup: 127.
@@ -141,20 +140,9 @@ async function buildVariant(variant) {
   await mkdir(out, { recursive: true });
   await mkdir(meta, { recursive: true });
   await mkdir(join(out, 'icons'));
-  const harness = variant === 'harness';
   await Promise.all([
-    bundle(
-      harness ? 'src/harness/content.ts' : 'src/content/index.ts',
-      join(out, 'content.js'),
-      join(meta, 'content.json'),
-      variant,
-    ),
-    bundle(
-      harness ? 'src/harness/background.ts' : 'src/background/index.ts',
-      join(out, 'background.js'),
-      join(meta, 'background.json'),
-      variant,
-    ),
+    bundle('src/content/index.ts', join(out, 'content.js'), join(meta, 'content.json'), variant),
+    bundle('src/background/index.ts', join(out, 'background.js'), join(meta, 'background.json'), variant),
     bundle('src/ui/popup.ts', join(out, 'popup.js'), join(meta, 'popup.json'), variant),
     bundle('src/ui/options.ts', join(out, 'options.js'), join(meta, 'options.json'), variant),
     copyFile(join(root, 'src/ui/popup.html'), join(out, 'popup.html')),
@@ -175,7 +163,6 @@ async function buildVariant(variant) {
 
 await rm(dist, { recursive: true, force: true });
 await buildVariant('extension');
-await buildVariant('harness');
 await buildVariant('test');
 await buildVariant('reader-test');
-console.log('built dist/extension, dist/harness, dist/test and dist/reader-test');
+console.log('built dist/extension, dist/test and dist/reader-test');

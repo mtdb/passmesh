@@ -1,8 +1,6 @@
 import { initializeEnrollmentStorage } from './enrollment-store.js';
 
-export type ResetResult =
-  | { ok: true; status: 'reset'; guidance: string }
-  | { ok: false; reason: 'confirmation-required' | 'reset-failed' };
+export type ResetResult = { ok: true; status: 'reset'; guidance: string } | { ok: false; reason: 'reset-failed' };
 
 export type ResetGuard = {
   /** Synchronously block new vault operations, invalidate grants and wait for active writes to stop. */
@@ -11,11 +9,10 @@ export type ResetGuard = {
 
 /**
  * Removes this browser's local enrollment. The caller must invoke this only
- * from a trusted extension UI after an explicit destructive-action confirm.
+ * for a trusted extension page after an explicit destructive-action confirm.
  * Quiescing is required so pending sync/enrollment work cannot recreate state.
  */
-export async function resetLocalEnrollment(confirmed: boolean, guard: ResetGuard): Promise<ResetResult> {
-  if (confirmed !== true) return { ok: false, reason: 'confirmation-required' };
+export async function resetLocalEnrollment(guard: ResetGuard): Promise<ResetResult> {
   try {
     await initializeEnrollmentStorage();
     await guard.quiesce();

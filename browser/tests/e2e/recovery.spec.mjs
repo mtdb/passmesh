@@ -1,4 +1,4 @@
-// Failure and recovery with the real production reader (plan S09): failed
+// Failure and recovery with the real production reader: failed
 // syncs, withdrawn catalogs, token replacement, cleared cache after a worker
 // restart, and missing rollback state.
 import {

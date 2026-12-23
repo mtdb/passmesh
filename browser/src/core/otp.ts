@@ -9,8 +9,9 @@ type OtpParams = {
   period: number;
 };
 
+// As in Go, an empty parameter counts as absent.
 function parseAlgorithm(value: string | null): OtpParams['algorithm'] {
-  if (value === null) return 'SHA-1';
+  if (!value) return 'SHA-1';
   const algorithm = value.toUpperCase();
   if (!Object.hasOwn(ALGORITHMS, algorithm)) throw INVALID;
   return ALGORITHMS[algorithm as keyof typeof ALGORITHMS];
@@ -23,7 +24,7 @@ function integerParam(
   bounds: readonly [number, number],
 ): number {
   const text = params.get(name);
-  if (text === null) return fallback;
+  if (!text) return fallback;
   if (!/^[0-9]+$/.test(text)) throw INVALID;
   const value = Number(text);
   if (!Number.isSafeInteger(value)) throw INVALID;
@@ -32,7 +33,10 @@ function integerParam(
 }
 
 function decodeBase32(seed: string): Uint8Array<ArrayBuffer> {
-  const compact = seed.replaceAll(' ', '').toUpperCase().replace(/=+$/, '');
+  const compact = seed
+    .replace(/[ \r\n]/g, '')
+    .toUpperCase()
+    .replace(/=+$/, '');
   if (!/^[A-Z2-7]+$/.test(compact)) throw INVALID;
   let bits = 0,
     buffer = 0;
@@ -45,8 +49,8 @@ function decodeBase32(seed: string): Uint8Array<ArrayBuffer> {
       bytes.push((buffer >>> bits) & 255);
     }
   }
+  // Trailing bits that fill no byte are ignored, as in Go: real seeds have them.
   if (bytes.length === 0) throw INVALID;
-  if (bits > 0 && (buffer & ((1 << bits) - 1)) !== 0) throw INVALID;
   return new Uint8Array(bytes);
 }
 
@@ -73,7 +77,8 @@ function parse(value: string): OtpParams {
   return decodeSecret(value, 'SHA-1', 6, 30);
 }
 
-export async function otpCode(value: string, now: Date): Promise<string> {
+/** The code at `now`, and the time in milliseconds when the next one replaces it. */
+export async function otpCode(value: string, now: Date): Promise<{ code: string; expiresAt: number }> {
   const p = parse(value);
   const counter = Math.floor(now.getTime() / 1000 / p.period);
   if (!Number.isSafeInteger(counter) || counter < 0) throw INVALID;
@@ -83,5 +88,5 @@ export async function otpCode(value: string, now: Date): Promise<string> {
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
   const offset = (mac[mac.length - 1] ?? 0) & 15;
   const number = (new DataView(mac.buffer).getUint32(offset) & 0x7fffffff) % 10 ** p.digits;
-  return String(number).padStart(p.digits, '0');
+  return { code: String(number).padStart(p.digits, '0'), expiresAt: (counter + 1) * p.period * 1000 };
 }

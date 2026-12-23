@@ -2,7 +2,6 @@
 // commands and Chrome's lifecycle events. Listeners are registered
 // synchronously, as Manifest V3 requires.
 
-import { LOGIN_FIELDS } from '../shared/messages.js';
 import { startBroker } from './broker.js';
 import { initializeEnrollmentStorage } from './enrollment-store.js';
 import { FakeProvider, LOGIN_ENTRIES } from './fake-provider.js';
@@ -46,7 +45,6 @@ const ready = Promise.all([
 ]).then(() => undefined);
 const stats = startBroker({
   provider: fixtureProvider ?? readerProvider,
-  fields: LOGIN_FIELDS,
   ready,
   linkPending: (origin, entryId) => pages.linkPending(origin, entryId),
   extra: trustedPageHandler(pages),

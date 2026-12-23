@@ -1,4 +1,4 @@
-// Local HTTPS fixture server for the spike's browser tests.
+// Local HTTPS fixture server for the browser tests.
 // A throwaway certificate is generated per run in a temporary directory and
 // deleted afterwards. Chromium is told to accept only this certificate's
 // public key (--ignore-certificate-errors-spki-list); TLS checks stay on.
@@ -27,7 +27,7 @@ export const PORTS = [configuredPort('PASSMESH_E2E_PORT', 8443), configuredPort(
 if (PORTS[0] === PORTS[1]) throw new Error('PASSMESH_E2E_PORT and PASSMESH_E2E_ALT_PORT must differ');
 
 async function throwawayCertificate() {
-  const dir = await mkdtemp(join(tmpdir(), 'passmesh-spike-tls-'));
+  const dir = await mkdtemp(join(tmpdir(), 'passmesh-tls-'));
   const key = join(dir, 'key.pem');
   const cert = join(dir, 'cert.pem');
   // Explicit arguments, no shell.
@@ -46,7 +46,7 @@ async function throwawayCertificate() {
     '-days',
     '1',
     '-subj',
-    '/CN=passmesh-spike-fixtures',
+    '/CN=passmesh-fixtures',
     '-addext',
     'subjectAltName=DNS:alpha.localhost,DNS:beta.localhost,DNS:evil.localhost,DNS:api.localhost,' +
       'DNS:sub.alpha.localhost,DNS:evil-alpha.localhost,DNS:alpha.localhost.evil.localhost',

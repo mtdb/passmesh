@@ -15,22 +15,22 @@ import {
   GetAvailableInputTypesCall,
   GetRuntimeConfigurationCall,
 } from '@duckduckgo/autofill/src/deviceApiCalls/__generated__/deviceApiCalls.js';
-import type { DataType, Form } from '@duckduckgo/autofill/src/Form/Form.js';
+import type { Form } from '@duckduckgo/autofill/src/Form/Form.js';
 import { getInputMainType, getInputSubtype, getInputVariant } from '@duckduckgo/autofill/src/Form/matching.js';
 import { Settings } from '@duckduckgo/autofill/src/Settings.js';
 import { type AttachTooltipArgs, UIController } from '@duckduckgo/autofill/src/UI/controllers/UIController.js';
 import {
-  type Availability,
   type Field,
   type FillCommand,
   type FillResult,
-  newId,
+  type FillValues,
+  LOGIN_FIELDS,
   parseFillCommand,
 } from '../../shared/messages.js';
 
 // Everything that is not needed to detect and fill a login is off.
 // Settings.defaults turns every toggle off; these are the only ones passmesh enables.
-export const READER_FEATURE_TOGGLES = {
+const FEATURE_TOGGLES = {
   autocomplete_attribute_support: false,
   credentials_saving: false,
   password_generation: false,
@@ -45,34 +45,17 @@ export const READER_FEATURE_TOGGLES = {
   password_variant_categorization: true,
   partial_form_saves: false,
 };
-export type FeatureToggles = typeof READER_FEATURE_TOGGLES;
 
 // Availability only controls whether upstream decorates a field. Always report
 // generic support so page DOM cannot reveal whether an origin has entries.
-const GENERIC_AVAILABILITY: Availability = { username: true, password: true, totp: true };
-
-export type AdapterOptions = {
-  toggles: FeatureToggles;
-  dataTypes: readonly DataType[];
-  fields: readonly Field[];
-};
-
-export const READER_OPTIONS: AdapterOptions = {
-  toggles: READER_FEATURE_TOGGLES,
-  dataTypes: ['credentials'],
-  fields: ['username', 'password', 'totp'],
-};
+const GENERIC_AVAILABILITY = { username: true, password: true, totp: true };
 
 /**
  * Answers only the two calls upstream needs to decide whether to decorate
  * fields. Everything else, including storeFormData, pixels and credential
  * retrieval, gets a typed error and no data.
  */
-export class PassmeshTransport extends DeviceApiTransport {
-  constructor(protected readonly toggles: FeatureToggles) {
-    super();
-  }
-
+class PassmeshTransport extends DeviceApiTransport {
   override async send(call: DeviceApiCall): Promise<unknown> {
     if (call instanceof GetRuntimeConfigurationCall) {
       return {
@@ -83,19 +66,15 @@ export class PassmeshTransport extends DeviceApiTransport {
           userUnprotectedDomains: [],
           userPreferences: {
             language: 'en',
-            features: { autofill: { settings: { featureToggles: this.toggles } } },
+            features: { autofill: { settings: { featureToggles: FEATURE_TOGGLES } } },
           },
         },
       };
     }
     if (call instanceof GetAvailableInputTypesCall) {
-      return { success: await this.availableInputTypes() };
+      return { success: { credentials: GENERIC_AVAILABILITY, email: false, credentialsImport: false } };
     }
     return { error: { message: 'unsupported' } };
-  }
-
-  protected async availableInputTypes(): Promise<Record<string, unknown>> {
-    return { credentials: GENERIC_AVAILABILITY, email: false, credentialsImport: false };
   }
 }
 
@@ -104,7 +83,7 @@ export class PassmeshTransport extends DeviceApiTransport {
  * trusted click on the field icon only asks the background to open the
  * trusted popup. Focus, autoprompt and synthetic events are ignored.
  */
-export class PassmeshUIController extends UIController {
+class PassmeshUIController extends UIController {
   constructor(private readonly onExplicitRequest: (form: Form, input: HTMLInputElement) => void) {
     super();
   }
@@ -123,21 +102,12 @@ export class PassmeshUIController extends UIController {
   override destroy(): void {}
 }
 
-export type Target = { form: Form; input: HTMLInputElement; dataType: DataType };
+type Target = { form: Form; input: HTMLInputElement };
 
-export class PassmeshDeviceInterface extends InterfacePrototype {
+class PassmeshDeviceInterface extends InterfacePrototype {
   // Ephemeral, one-use fill targets. Their IDs are the only thing the
   // background learns about the page's fields.
-  readonly targets = new Map<string, Target>();
-
-  constructor(
-    config: ReturnType<typeof createGlobalConfig>,
-    deviceApi: DeviceApi,
-    settings: Settings,
-    protected readonly options: AdapterOptions,
-  ) {
-    super(config, deviceApi, settings);
-  }
+  private readonly targets = new Map<string, Target>();
 
   override createUIController(): UIController {
     return new PassmeshUIController((form, input) => this.requestFill(form, input));
@@ -157,7 +127,7 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       // Only the extension's own background may command a fill; it has no tab.
       if (sender.id !== chrome.runtime.id || sender.tab !== undefined) return;
-      const command = parseFillCommand(message, this.options.fields);
+      const command = parseFillCommand(message);
       if (command === null) return;
       sendResponse(this.fill(command));
     });
@@ -165,67 +135,65 @@ export class PassmeshDeviceInterface extends InterfacePrototype {
 
   private requestFill(form: Form, input: HTMLInputElement): void {
     if (!hasSafeFormAction(form.form)) return;
-    const dataType = getInputMainType(input) as DataType;
-    if (!this.options.dataTypes.includes(dataType)) return;
-    const fields = this.visibleFields(form, dataType);
+    if (getInputMainType(input) !== 'credentials') return;
+    const fields = visibleFields(form);
     if (fields.length === 0) return;
     for (const [id, target] of this.targets) {
       if (target.input === input) this.targets.delete(id);
     }
-    const targetId = newId();
-    this.targets.set(targetId, { form, input, dataType });
+    const targetId = crypto.randomUUID();
+    this.targets.set(targetId, { form, input });
     void chrome.runtime.sendMessage({ type: 'passmesh:request-fill', targetId, fields }).catch(() => {});
   }
 
-  private visibleFields(form: Form, dataType: DataType): Field[] {
-    const fields = new Set<Field>();
-    for (const input of form.inputs[dataType]) {
-      const subtype = getInputSubtype(input) as Field;
-      if (this.options.fields.includes(subtype) && isFillable(input)) fields.add(subtype);
-    }
-    return [...fields];
-  }
-
-  protected fill(command: FillCommand): FillResult {
+  private fill(command: FillCommand): FillResult {
     const target = this.targets.get(command.targetId);
     this.targets.delete(command.targetId);
     if (target === undefined) return { ok: false, reason: 'unknown-target' };
-    const { form, input, dataType } = target;
+    const { form, input } = target;
     if (!input.isConnected || !this.scanner.forms.has(form.form)) return { ok: false, reason: 'target-disconnected' };
     if (!hasSafeFormAction(form.form)) return { ok: false, reason: 'unsafe-form-action' };
     if (!isFillable(input)) return { ok: false, reason: 'target-not-visible' };
-    return this.insert(target, command.values, dataType);
+    return insert(target, command.values);
   }
+}
 
-  /**
-   * Fills each classified field of the target's form through upstream's
-   * autofillInput, skipping fields that fail passmesh's stricter visibility
-   * check and new-password fields. autofillData is not used because it fills
-   * every same-typed field in the form and trusts a weaker visibility test.
-   */
-  protected insert(target: Target, values: FillCommand['values'], dataType: DataType): FillResult {
-    const { form, input } = target;
-    const filled = new Set<Field>();
-    let skipped = 0;
-    form.activeInput = input;
-    form.isAutofilling = true;
-    try {
-      for (const element of form.inputs[dataType]) {
-        const field = getInputSubtype(element) as Field;
-        const value = values[field];
-        if (value === undefined) continue;
-        if (getInputVariant(element) === 'new' || !isFillable(element)) {
-          skipped++;
-          continue;
-        }
-        form.autofillInput(element, value, dataType);
-        if (element.value === value) filled.add(field);
-      }
-    } finally {
-      form.isAutofilling = false;
-    }
-    return filled.size > 0 ? { ok: true, filled: [...filled], skipped } : { ok: false, reason: 'nothing-filled' };
+function visibleFields(form: Form): Field[] {
+  const fields = new Set<Field>();
+  for (const input of form.inputs.credentials) {
+    const subtype = getInputSubtype(input) as Field;
+    if (LOGIN_FIELDS.includes(subtype) && isFillable(input)) fields.add(subtype);
   }
+  return [...fields];
+}
+
+/**
+ * Fills each classified field of the target's form through upstream's
+ * autofillInput, skipping fields that fail passmesh's stricter visibility
+ * check and new-password fields. autofillData is not used because it fills
+ * every same-typed field in the form and trusts a weaker visibility test.
+ */
+function insert({ form, input }: Target, values: FillValues): FillResult {
+  const filled = new Set<Field>();
+  let skipped = 0;
+  form.activeInput = input;
+  form.isAutofilling = true;
+  try {
+    for (const element of form.inputs.credentials) {
+      const field = getInputSubtype(element) as Field;
+      const value = values[field];
+      if (value === undefined) continue;
+      if (getInputVariant(element) === 'new' || !isFillable(element)) {
+        skipped++;
+        continue;
+      }
+      form.autofillInput(element, value, 'credentials');
+      if (element.value === value) filled.add(field);
+    }
+  } finally {
+    form.isAutofilling = false;
+  }
+  return filled.size > 0 ? { ok: true, filled: [...filled], skipped } : { ok: false, reason: 'nothing-filled' };
 }
 
 // Form properties are read through the DOM prototypes: a form's named controls
@@ -269,7 +237,7 @@ function hasSafeFormAction(element: HTMLElement): boolean {
  * element's own size, own opacity and visibility. Hit testing rejects fields
  * hidden behind another element; uncertain cases fail closed.
  */
-export function isFillable(element: HTMLInputElement | HTMLSelectElement): boolean {
+function isFillable(element: HTMLInputElement | HTMLSelectElement): boolean {
   return (
     isEditable(element) && isRendered(element) && !isClipped(element) && isOnPage(element) && isHitTestable(element)
   );
@@ -351,23 +319,12 @@ function isClipped(element: Element): boolean {
   return false;
 }
 
-export function createDevice(
-  options: AdapterOptions,
-  makeTransport: (toggles: FeatureToggles) => DeviceApiTransport,
-  makeDevice: (
-    config: ReturnType<typeof createGlobalConfig>,
-    api: DeviceApi,
-    settings: Settings,
-    options: AdapterOptions,
-  ) => PassmeshDeviceInterface,
-): PassmeshDeviceInterface {
+/** Starts detection once the page is visible. */
+export function startDevice(): void {
   // isDDGDomain would enable postMessage-based DuckDuckGo sign-in flows.
   const config = createGlobalConfig({ isExtension: true, isDDGDomain: false, isDDGTestMode: false });
-  const api = new DeviceApi(makeTransport(options.toggles));
-  return makeDevice(config, api, new Settings(config, api), options);
-}
-
-export function startWhenVisible(device: PassmeshDeviceInterface): void {
+  const api = new DeviceApi(new PassmeshTransport());
+  const device = new PassmeshDeviceInterface(config, api, new Settings(config, api));
   const start = (): void => {
     if (document.visibilityState === 'visible') {
       void device.init();

@@ -7,7 +7,7 @@ import { createButton, element, labeledInput, paragraph, statusLine } from './do
 /**
  * The passphrase to send with one fill or reveal, or null when the timed
  * session is already unlocked. In timed mode the worker unlocks the session as
- * part of that operation; a separate unlock would cancel a pending fill.
+ * part of that operation.
  */
 export type SecretGrant = { passphrase: string | null };
 

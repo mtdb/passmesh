@@ -1,9 +1,10 @@
-// Synthetic stand-in for the passmesh reader core (M2). No GitHub, no
-// OpenPGP: just enough to exercise the trust boundary. Every value is invented.
+// TEST-ONLY synthetic provider. No GitHub and no OpenPGP: just enough to
+// exercise the trust boundary. Every value is invented.
 
-import type { Availability, Candidate, Field, FillValues } from '../shared/messages.js';
+import { otpCode } from '../core/otp.js';
+import type { Candidate, Field, FillValues } from '../shared/messages.js';
 
-export type FakeEntry = {
+type FakeEntry = {
   id: string;
   label: string;
   // Exact origins (scheme, host and port), never suffix matches.
@@ -12,8 +13,8 @@ export type FakeEntry = {
   totpSecret?: string;
 };
 
-export const ALPHA = 'https://alpha.localhost:8443';
-export const BETA = 'https://beta.localhost:8443';
+const ALPHA = 'https://alpha.localhost:8443';
+const BETA = 'https://beta.localhost:8443';
 
 export const LOGIN_ENTRIES: readonly FakeEntry[] = [
   {
@@ -67,15 +68,6 @@ export class FakeProvider {
     );
   }
 
-  availability(origin: string): Availability {
-    const entries = this.forOrigin(origin);
-    return {
-      username: entries.some((entry) => entry.values.username !== undefined),
-      password: entries.some((entry) => entry.values.password !== undefined),
-      totp: entries.some((entry) => entry.totpSecret !== undefined),
-    };
-  }
-
   candidates(origin: string): Candidate[] {
     return this.forOrigin(origin).map((entry) => ({ entryId: entry.id, label: entry.label }));
   }
@@ -91,7 +83,7 @@ export class FakeProvider {
     const values: FillValues = {};
     for (const field of fields) {
       if (field === 'totp') {
-        if (entry.totpSecret !== undefined) values.totp = await totp(entry.totpSecret, Date.now());
+        if (entry.totpSecret !== undefined) values.totp = (await otpCode(entry.totpSecret, new Date())).code;
       } else if (entry.values[field] !== undefined) {
         values[field] = entry.values[field];
       }
@@ -99,36 +91,4 @@ export class FakeProvider {
     this.resolved++;
     return Object.keys(values).length > 0 ? values : null;
   }
-}
-
-// RFC 6238 with SHA-1, 6 digits and 30 seconds, through Web Crypto HMAC.
-// Spike only: M2 ports internal/otp and its shared vectors.
-export async function totp(secretBase32: string, nowMs: number): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', base32(secretBase32), { name: 'HMAC', hash: 'SHA-1' }, false, [
-    'sign',
-  ]);
-  const counter = new DataView(new ArrayBuffer(8));
-  counter.setBigUint64(0, BigInt(Math.floor(nowMs / 1000 / 30)));
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, counter.buffer));
-  const offset = (mac[mac.length - 1] ?? 0) & 0x0f;
-  const code = new DataView(mac.buffer).getUint32(offset) & 0x7fffffff;
-  return String(code % 1_000_000).padStart(6, '0');
-}
-
-function base32(text: string): Uint8Array<ArrayBuffer> {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bytes: number[] = [];
-  let buffer = 0;
-  let bits = 0;
-  for (const char of text) {
-    const index = alphabet.indexOf(char);
-    if (index < 0) throw new Error('invalid base32');
-    buffer = (buffer << 5) | index;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((buffer >> bits) & 0xff);
-    }
-  }
-  return new Uint8Array(bytes);
 }

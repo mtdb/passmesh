@@ -4,7 +4,7 @@
 // queue; operation epochs discard results that a sync, lock or reset made stale.
 
 import * as openpgp from 'openpgp';
-import { encryptProposal, parsePublicKey, sealLocal, unlockPrivateKey } from '../core/crypto.js';
+import { encryptProposal, parsePublicKey, unlockPrivateKey } from '../core/crypto.js';
 import type { Catalog, Proposal } from '../core/format.js';
 import { GitHubError, GitHubReader, parseRepository } from '../core/github.js';
 import { otpCode } from '../core/otp.js';
@@ -105,10 +105,7 @@ function createCore(enrollment: PinnedEnrollment, github: GitHubReader): ReaderC
     new RollbackStore(parseRepository(enrollment.repository), enrollment.deviceId, enrollment.masterFingerprint),
     enrollment.deviceId,
     enrollment.masterFingerprint,
-    async () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
-    async () => {
-      throw new Error('secret unlock required');
-    },
+    () => openpgp.readPrivateKey({ armoredKey: enrollment.catalogPrivateKey }),
   );
 }
 
@@ -174,10 +171,10 @@ async function syncSerialized(): Promise<SyncResult> {
     await settle(target.catalog, held);
     return { ok: true, status: 'synced' };
   } catch (error) {
-    const reason = syncFailure(error);
-    // Offline, the reverified cache stays usable; any other failure fails closed.
-    if (target !== null && reason === 'github-network') await restoreCatalog(target);
-    return { ok: false, status: 'error', reason };
+    // The last verified catalog stays usable: core.sync replaces the cache only after every check, and
+    // restoring it repeats the checks. The failure is reported, never hidden.
+    if (target !== null) await restoreCatalog(target);
+    return { ok: false, status: 'error', reason: syncFailure(error) };
   }
 }
 
@@ -222,7 +219,8 @@ export async function currentWriter(): Promise<Writer | null> {
     github,
     seal: (proposal, passphrase) =>
       session.withKey(passphrase, async (key) => ({
-        local: proposal.op === 'delete' ? null : await sealLocal(proposal, key),
+        // Signed by and encrypted to SK itself, and never sent.
+        local: proposal.op === 'delete' ? null : await encryptProposal(proposal, key, key.toPublic()),
         outgoing: await encryptProposal(proposal, key, master),
       })),
   };
@@ -358,18 +356,21 @@ export async function readLocalChange(
   }
 }
 
-/** One field's value; an `otp` field yields the current code, never the seed. */
+/** One field's value; an `otp` field yields the current code and when it expires, never the seed. */
 export async function readFieldValue(
   source: { entryId: string } | { proposalId: string },
   fieldName: string,
   passphrase: string | null = null,
-): Promise<string | null> {
+): Promise<{ value: string; expiresAt?: number } | null> {
   // The caller names the source, and a failed read never falls back to the other one.
   const entry = await ('entryId' in source
     ? readEntry(source.entryId, passphrase)
     : readLocalChange(source.proposalId, passphrase));
   const field = entry?.fields.find((item) => item.name === fieldName);
   if (field === undefined) return null;
-  if (fieldName !== 'otp') return field.value;
-  return otpCode(field.value, new Date()).catch(() => null);
+  if (fieldName !== 'otp') return { value: field.value };
+  return otpCode(field.value, new Date()).then(
+    ({ code, expiresAt }) => ({ value: code, expiresAt }),
+    () => null,
+  );
 }

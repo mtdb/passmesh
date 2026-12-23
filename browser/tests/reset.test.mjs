@@ -13,7 +13,7 @@ async function load(path) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
-test('local reset requires confirmation and quiesces before removing enrollment and reader state', async () => {
+test('local reset quiesces before removing enrollment and reader state', async () => {
   const savedChrome = globalThis.chrome;
   const calls = [];
   globalThis.chrome = {
@@ -38,11 +38,7 @@ test('local reset requires confirmation and quiesces before removing enrollment 
         quiesced = true;
       },
     };
-    assert.deepEqual(await resetLocalEnrollment(false, guard), { ok: false, reason: 'confirmation-required' });
-    assert.equal(quiesced, false);
-    assert.deepEqual(calls, []);
-
-    const result = await resetLocalEnrollment(true, guard);
+    const result = await resetLocalEnrollment(guard);
     assert.equal(result.ok, true);
     assert.equal(quiesced, true);
     assert.match(result.guidance, /Revoke its device in the master vault/);
@@ -71,7 +67,7 @@ test('reset failure reports no success and leaves operations quiesced', async ()
   try {
     const { resetLocalEnrollment } = await load('../src/background/reset.ts');
     let quiesced = false;
-    const result = await resetLocalEnrollment(true, {
+    const result = await resetLocalEnrollment({
       quiesce: async () => {
         quiesced = true;
       },

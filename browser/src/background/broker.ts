@@ -2,21 +2,20 @@
 // document identity from browser metadata, never from message payloads, and
 // releases values only for a one-use request the user picked in the popup.
 
+import { isRecord, isUuid } from '../shared/guards.js';
 import {
-  type Availability,
   type Candidate,
   type Field,
   type FillRequest,
   type FillResult,
   type FillValues,
+  isPassphrase,
   isRequestedFillValues,
-  newId,
   type PendingView,
-  parseAvailabilityRequest,
   parseFillRequest,
   parseFillResult,
 } from '../shared/messages.js';
-import { dispatchTrustedRequest, linkPendingRequest } from './broker-trusted.js';
+import { hasRouteKeys, isExtensionPage } from './route-keys.js';
 
 const REQUEST_TTL_MS = 60_000;
 
@@ -37,7 +36,6 @@ export type BrokerStats = { messages: Record<string, number>; rejected: Record<s
 
 export type BrokerOptions = {
   provider: CredentialProvider;
-  fields: readonly Field[];
   linkPending?: (origin: string, entryId: string) => Promise<boolean>;
   /** Settles once worker state is restored after a restart; fill messages wait for it. */
   ready?: Promise<void>;
@@ -45,9 +43,8 @@ export type BrokerOptions = {
   extra?: (message: unknown, sender: Sender) => Promise<unknown>;
 };
 
-/** Narrow provider boundary shared by the fake M0 provider and the reader core. */
+/** Narrow provider boundary shared by the synthetic test provider and the real one. */
 export type CredentialProvider = {
-  availability(origin: string): Availability;
   candidates(origin: string): Candidate[];
   allEntries(): Candidate[];
   resolve(
@@ -70,18 +67,24 @@ class Broker {
 
   async handle(message: unknown, sender: Sender): Promise<unknown> {
     await this.options.ready;
-    if (parseAvailabilityRequest(message) !== null) return this.availability(sender);
-    const request = parseFillRequest(message, this.options.fields);
+    const request = parseFillRequest(message);
     if (request !== null) return this.requestFill(request, sender);
-    const trustedResult = dispatchTrustedRequest(message, sender, (source) => this.trusted(source), {
-      pending: () => this.pendingView(),
-      link: (requestId, entryId) => this.linkPending(requestId, entryId),
-      authorize: (requestId, entryId, passphrase) => this.authorize(requestId, entryId, passphrase),
-      reject: () => this.reject('untrusted-ui'),
-    });
-    if (trustedResult.handled) return trustedResult.value;
+    const command = this.popupCommand(message);
+    if (command !== null) return this.isPopup(sender) ? command() : this.reject('untrusted-ui');
     const value = await this.options.extra?.(message, sender);
     return value === undefined ? this.reject('unknown-message') : value;
+  }
+
+  /** The operation a well-formed popup message asks for, if any. The caller checks the sender. */
+  private popupCommand(message: unknown): (() => unknown) | null {
+    if (!isRecord(message)) return null;
+    const { type } = message;
+    if (type === 'passmesh:get-pending' && hasRouteKeys(message, [])) return () => this.pendingView();
+    const link = type === 'passmesh:link-pending' ? parseSelection(message, []) : null;
+    if (link !== null) return () => this.linkPending(link.requestId, link.entryId);
+    // The passphrase is absent while a timed unlock holds.
+    const fill = type === 'passmesh:authorize' ? parseSelection(message, ['passphrase']) : null;
+    return fill && (() => this.authorize(fill.requestId, fill.entryId, fill.passphrase));
   }
 
   private reject(reason: string): null {
@@ -100,21 +103,8 @@ class Broker {
     return context;
   }
 
-  private trusted(sender: Sender): boolean {
-    if (sender.id !== chrome.runtime.id || sender.origin !== this.extensionOrigin || sender.url === undefined)
-      return false;
-    try {
-      const url = new URL(sender.url);
-      return url.origin === this.extensionOrigin && url.pathname === '/popup.html';
-    } catch {
-      return false;
-    }
-  }
-
-  private async availability(sender: Sender): Promise<Availability> {
-    const context = this.documentContext(sender);
-    if (context === null || !(await this.hasSitePermission(context.origin))) return emptyAvailability();
-    return this.options.provider.availability(context.origin);
+  private isPopup(sender: Sender): boolean {
+    return sender.origin === this.extensionOrigin && isExtensionPage(sender, ['/popup.html']);
   }
 
   private async requestFill(request: FillRequest, sender: Sender): Promise<unknown> {
@@ -133,7 +123,7 @@ class Broker {
     }
     const created: Pending = {
       ...context,
-      requestId: newId(),
+      requestId: crypto.randomUUID(),
       targetId: request.targetId,
       fields: request.fields,
       createdAt: Date.now(),
@@ -173,14 +163,11 @@ class Broker {
   }
 
   private async linkPending(requestId: string, entryId: string): Promise<{ ok: boolean }> {
-    return linkPendingRequest(
-      this.live(),
-      requestId,
-      entryId,
-      this.options.provider.allEntries(),
-      (origin, epoch) => this.grantIsValid(origin, epoch),
-      this.options.linkPending,
-    );
+    const current = this.live();
+    const known = this.options.provider.allEntries().some((entry) => entry.entryId === entryId);
+    if (current === null || current.requestId !== requestId || !known) return { ok: false };
+    if (!(await this.grantIsValid(current.origin, current.epoch))) return { ok: false };
+    return { ok: (await this.options.linkPending?.(current.origin, entryId)) === true };
   }
 
   private async authorize(requestId: string, entryId: string, passphrase: string | null): Promise<FillResult> {
@@ -194,7 +181,7 @@ class Broker {
     if (!(await this.grantIsValid(current.origin, epoch))) return { ok: false, reason: 'request-expired' };
     const values = await this.options.provider.resolve(entryId, current.origin, current.fields, passphrase);
     if (epoch !== this.authorizationEpoch) return { ok: false, reason: 'request-expired' };
-    if (values === null || !isRequestedFillValues(values, current.fields, this.options.fields))
+    if (values === null || !isRequestedFillValues(values, current.fields))
       return { ok: false, reason: 'entry-not-allowed' };
     this.stats.resolved++;
     return this.deliverFill(current, values, epoch);
@@ -246,10 +233,6 @@ function sitePattern(origin: string): string {
   return `${url.protocol}//${url.hostname}/*`;
 }
 
-function emptyAvailability(): Availability {
-  return { username: false, password: false, totp: false };
-}
-
 export function startBroker(options: BrokerOptions): BrokerStats {
   const broker = new Broker(options);
   activeBroker = broker;
@@ -260,6 +243,16 @@ export function startBroker(options: BrokerOptions): BrokerStats {
     return true;
   });
   return broker.stats;
+}
+
+type Selection = { requestId: string; entryId: string; passphrase: string | null };
+
+/** The entry that the popup picked for a pending request. */
+function parseSelection(message: Record<string, unknown>, optionalKeys: readonly string[]): Selection | null {
+  const { requestId, entryId, passphrase = null } = message;
+  if (!hasRouteKeys(message, ['requestId', 'entryId'], optionalKeys)) return null;
+  if (!isUuid(requestId) || typeof entryId !== 'string') return null;
+  return passphrase === null || isPassphrase(passphrase) ? { requestId, entryId, passphrase } : null;
 }
 
 // The document identity Chrome attaches to a content script message.

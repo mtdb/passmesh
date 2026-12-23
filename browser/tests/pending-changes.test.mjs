@@ -540,6 +540,61 @@ test('B-P10: a fill that was requested before the pending changes changed fails'
   });
 });
 
+test('an unlock keeps a pending fill, and a lock ends it', async () => {
+  const browser = await open();
+  const id = browser.ids[EXISTING];
+  await browser.api.originMappings.set(ORIGIN, id, EXISTING);
+  await browser.send('sync');
+  const fills = [];
+  let listener;
+  Object.assign(chrome, {
+    permissions: { contains: async () => true },
+    action: { openPopup: async () => {} },
+    tabs: {
+      sendMessage: async (_tab, message) => {
+        fills.push(message.values);
+        return { ok: true, filled: ['password'], skipped: 0 };
+      },
+    },
+  });
+  chrome.runtime.onMessage = {
+    addListener: (value) => {
+      listener = value;
+    },
+  };
+  browser.api.startBroker({ provider: browser.provider, extra: browser.handler });
+  const popup = { id: 'synthetic', origin: 'null', url: 'chrome-extension://synthetic/popup.html' };
+  const page = { id: 'synthetic', tab: { id: 1, url: ORIGIN }, frameId: 0, documentId: 'page', origin: ORIGIN };
+  const send = (message, sender = popup) => new Promise((resolve) => listener(message, sender, resolve));
+  const request = () => send({ type: 'passmesh:request-fill', targetId: randomUUID(), fields: ['password'] }, page);
+
+  await request();
+  const { requestId } = await send({ type: 'passmesh:get-pending' });
+  assert.deepEqual(await send({ type: 'passmesh:unlock', passphrase: PASSPHRASE }), { ok: true });
+  const authorize = { type: 'passmesh:authorize', requestId, entryId: id };
+  assert.equal(await send(authorize, page), null, 'only the popup can authorize');
+  assert.equal((await send(authorize)).ok, true);
+  assert.deepEqual(fills, [{ password: 'approved-password' }]);
+
+  await request();
+  await send({ type: 'passmesh:lock' });
+  assert.equal(await send({ type: 'passmesh:get-pending' }), null);
+});
+
+test('a one-time code is read with the time when it expires, and other values without one', async () => {
+  const browser = await open();
+  const seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const fields = [...login('new-password'), { name: 'otp', value: seed }];
+  const { proposalId } = await browser.send('propose-create', { path: NEW, fields, passphrase: PASSPHRASE });
+  const read = (fieldName) => browser.send('read-local-field', { proposalId, fieldName, passphrase: PASSPHRASE });
+  const before = Date.now();
+  const code = await read('otp');
+  assert.match(code.value, /^[0-9]{6}$/);
+  assert.equal(code.expiresAt % 30_000, 0);
+  assert.ok(code.expiresAt > before && code.expiresAt <= Date.now() + 30_000);
+  assert.deepEqual(await read('password'), { name: 'password', value: 'new-password' });
+});
+
 test('a delete that is waiting still fills the approved entry', async () => {
   const browser = await open();
   const [entry] = (await browser.send('catalog')).entries;
@@ -579,7 +634,7 @@ test('B-P11: pages and content scripts cannot list, read, resend or discard chan
   const both = { proposalId, entryId: randomUUID(), fieldName: 'password', passphrase: PASSPHRASE };
   assert.equal(await browser.send('read-local-field', both), undefined);
   assert.deepEqual(await browser.states(), ['sending']);
-  assert.deepEqual(browser.provider.availability(ORIGIN), { username: false, password: false, totp: false });
+  assert.deepEqual(browser.provider.candidates(ORIGIN), []);
 });
 
 test('B-P12: names and values are stored only encrypted, and errors do not contain them', async () => {

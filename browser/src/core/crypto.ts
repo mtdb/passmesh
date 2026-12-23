@@ -73,21 +73,12 @@ async function classified<Result>(reason: DecryptFailure, operation: () => Promi
   }
 }
 
-/** Opens a repository file. Only the pinned master may have signed it. */
-export function decryptVerified(
-  ciphertext: Uint8Array,
-  privateKey: openpgp.PrivateKey,
-  master: openpgp.PublicKey,
-  limit = MAX_CATALOG_BYTES,
-): Promise<Uint8Array> {
-  return decryptSigned(ciphertext, privateKey, master, limit);
-}
-
-async function decryptSigned(
+/** Opens a file that must have one signature, by `signer`: the pinned master for every repository file. */
+export async function decryptVerified(
   ciphertext: Uint8Array,
   privateKey: openpgp.PrivateKey,
   signer: openpgp.PublicKey,
-  limit: number,
+  limit = MAX_CATALOG_BYTES,
 ): Promise<Uint8Array> {
   if (ciphertext.byteLength > limit + CIPHER_OVERHEAD) throw new Error('encrypted file too large');
   const message = await classified('message-format', () => openpgp.readMessage({ binaryMessage: ciphertext }));
@@ -105,30 +96,17 @@ async function decryptSigned(
   return boundedCopy(data, limit);
 }
 
-/** Sign a proposal with this device's SK and encrypt it only to the pinned master. */
-export function encryptProposal(
-  proposal: Proposal,
-  writer: openpgp.PrivateKey,
-  master: openpgp.PublicKey,
-): Promise<Uint8Array> {
-  return sealProposal(proposal, writer, master);
-}
-
-/** The local copy of a proposal: signed by and encrypted to this device's SK, and never sent. */
-export function sealLocal(proposal: Proposal, secretKey: openpgp.PrivateKey): Promise<Uint8Array> {
-  return sealProposal(proposal, secretKey, secretKey.toPublic());
-}
-
 /**
  * Opens a local copy, and nothing else: it accepts only one signature, by this device's own SK, so a
- * file from the repository fails here just as a local copy fails in decryptVerified. The caller must
- * still compare the proposal with the record it was stored under.
+ * file from the repository fails here just as a local copy fails against the master's key. The caller
+ * must still compare the proposal with the record it was stored under.
  */
 export async function openLocal(ciphertext: Uint8Array, secretKey: openpgp.PrivateKey): Promise<Proposal> {
-  return parseProposal(await decryptSigned(ciphertext, secretKey, secretKey.toPublic(), MAX_ENTRY_BYTES));
+  return parseProposal(await decryptVerified(ciphertext, secretKey, secretKey.toPublic(), MAX_ENTRY_BYTES));
 }
 
-async function sealProposal(
+/** Signs a proposal with this device's SK and encrypts it only to `recipient`. */
+export async function encryptProposal(
   proposal: Proposal,
   signer: openpgp.PrivateKey,
   recipient: openpgp.PublicKey,

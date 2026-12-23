@@ -12,7 +12,7 @@ import { PORTS, startServer } from './server.mjs';
 const extension = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'extension');
 const [port] = PORTS;
 const server = await startServer();
-const profile = await mkdtemp(join(tmpdir(), 'passmesh-spike-demo-'));
+const profile = await mkdtemp(join(tmpdir(), 'passmesh-demo-'));
 const context = await chromium.launchPersistentContext(profile, {
   executablePath: process.env.PASSMESH_CHROMIUM ?? '/usr/bin/chromium',
   headless: false,

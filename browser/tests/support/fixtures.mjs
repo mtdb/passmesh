@@ -31,7 +31,7 @@ export const test = base.extend({
   ],
   context: async ({ server, variant }, use) => {
     const extension = join(root, 'dist', variant);
-    const profile = await mkdtemp(join(tmpdir(), 'passmesh-spike-profile-'));
+    const profile = await mkdtemp(join(tmpdir(), 'passmesh-profile-'));
     const context = await chromium.launchPersistentContext(profile, {
       executablePath: process.env.PASSMESH_CHROMIUM ?? '/usr/bin/chromium',
       headless: true,

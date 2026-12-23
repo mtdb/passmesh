@@ -1,4 +1,4 @@
-// Runtime audit (plan B12 and task 9): clean startup, no unexpected network
+// Runtime audit: clean startup, no unexpected network
 // traffic, the expected manifest, and no page-visible extension resources.
 import {
   ALPHA,

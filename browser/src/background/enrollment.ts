@@ -1,6 +1,7 @@
 // Setup steps 1-5 in the worker: create the device keys and public request,
 // then pin the master fingerprint the user got through a trusted channel.
 
+import { encodeBase64 } from '../core/base64.js';
 import { generateDeviceKeys } from '../core/crypto.js';
 import { createEnrollmentRequest } from '../core/enrollment.js';
 import { parseRepository } from '../core/github.js';
@@ -108,7 +109,5 @@ export function publicEnrollment(state: PendingEnrollment): Record<string, unkno
 }
 
 function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return encodeBase64(bytes).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }

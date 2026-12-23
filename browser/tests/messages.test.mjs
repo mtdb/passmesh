@@ -22,19 +22,18 @@ test('the worker releases only fill values that the content script accepts', asy
   const largest = 'é'.repeat(MAX_FILL_VALUE_BYTES / 2);
   const tooLarge = `${largest}x`;
   for (const values of [{ password: largest }, { username: 'synthetic', totp: '123456' }]) {
-    assert.equal(isRequestedFillValues(values, fields, fields), true);
-    assert.deepEqual(parseFillCommand({ type: 'passmesh:fill', targetId: TARGET, values }, fields)?.values, values);
+    assert.equal(isRequestedFillValues(values, fields), true);
+    assert.deepEqual(parseFillCommand({ type: 'passmesh:fill', targetId: TARGET, values })?.values, values);
   }
   for (const values of [{}, { password: '' }, { password: tooLarge }, { cardNumber: '4111111111111111' }]) {
-    assert.equal(isRequestedFillValues(values, fields, fields), false, JSON.stringify(values).slice(0, 40));
-    assert.equal(parseFillCommand({ type: 'passmesh:fill', targetId: TARGET, values }, fields), null);
+    assert.equal(isRequestedFillValues(values, fields), false, JSON.stringify(values).slice(0, 40));
+    assert.equal(parseFillCommand({ type: 'passmesh:fill', targetId: TARGET, values }), null);
   }
-  assert.equal(isRequestedFillValues({ password: 'synthetic' }, ['username'], fields), false, 'not requested');
+  assert.equal(isRequestedFillValues({ password: 'synthetic' }, ['username']), false, 'not requested');
 });
 
-test('fill results and pending views from the worker are parsed, not trusted', async () => {
+test('fill results from a page are parsed, not trusted', async () => {
   const { parseFillResult } = await load('../src/shared/messages.ts');
-  const { parsePendingView } = await load('../src/ui/api.ts');
   assert.deepEqual(parseFillResult({ ok: true, filled: ['password'], skipped: 0 }), {
     ok: true,
     filled: ['password'],
@@ -43,23 +42,4 @@ test('fill results and pending views from the worker are parsed, not trusted', a
   assert.deepEqual(parseFillResult({ ok: false, reason: 'request-expired' }), { ok: false, reason: 'request-expired' });
   for (const value of [null, undefined, 'ok', { ok: true }, { ok: false }, { ok: 'yes', reason: 'x' }])
     assert.equal(parseFillResult(value), null);
-
-  const view = {
-    requestId: TARGET,
-    origin: 'https://alpha.example',
-    inFrame: false,
-    fields: ['username', 'password'],
-    candidates: [{ entryId: 'entry', label: 'synthetic/login' }],
-    entries: [{ entryId: 'entry', label: 'synthetic/login' }],
-    popupOpened: true,
-  };
-  assert.deepEqual(parsePendingView(view), view);
-  for (const broken of [
-    null,
-    { ...view, requestId: 'not-a-uuid' },
-    { ...view, fields: ['password', 'ssn'] },
-    { ...view, candidates: [{ entryId: 1, label: 'x' }] },
-    { ...view, inFrame: 'no' },
-  ])
-    assert.equal(parsePendingView(broken), null);
 });

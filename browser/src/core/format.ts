@@ -1,4 +1,4 @@
-import { isUuid } from '../shared/guards.js';
+import { isRecord, isUuid } from '../shared/guards.js';
 import { validName, validPath } from '../shared/names.js';
 import { parseStrictJson } from './strict-json.js';
 
@@ -15,27 +15,39 @@ const HASH = /^[0-9a-f]{64}$/;
 // or date-only string), which would make browser validation differ from Core.
 const RFC3339 =
   /^(\d{4})-(0[1-9]|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
-type Obj = Record<string, unknown>;
-const object = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const fail = (): never => {
-  throw new Error('invalid vault data');
-};
-const text = (v: unknown): v is string => typeof v === 'string';
 
-function validIssuedAt(value: string): boolean {
-  const match = RFC3339.exec(value);
+function fail(): never {
+  throw new Error('invalid vault data');
+}
+
+function validIssuedAt(value: unknown): value is string {
+  const match = typeof value === 'string' ? RFC3339.exec(value) : null;
   if (!match) return false;
   const year = Number(match[1]),
     month = Number(match[2]),
     day = Number(match[3]);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(value));
+  return day <= (days[month - 1] ?? 0) && Number.isFinite(Date.parse(match[0]));
 }
 
-function header(v: Obj, kind: string): void {
-  if (v.schema !== 1) fail();
-  if (v.kind !== kind) fail();
+function isHash(value: unknown): value is string {
+  return typeof value === 'string' && HASH.test(value);
+}
+
+function isWholeNumber(value: unknown, min: number): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= min;
+}
+
+function isUnique(values: readonly string[]): boolean {
+  return new Set(values).size === values.length;
+}
+
+/** The decoded object of one file, with the schema and kind that every file but vault.json names. */
+function parseFile(data: Uint8Array, limit: number, kind: string): Record<string, unknown> {
+  const value = parseStrictJson(data, limit);
+  if (!isRecord(value) || value.schema !== 1 || value.kind !== kind) fail();
+  return value;
 }
 
 export type VaultInfo = { schema: 1; master_public_key: string };
@@ -52,7 +64,8 @@ export type Catalog = {
   proposals_through: number;
   proposal_outcomes: ProposalOutcome[];
 };
-export type Entry = { schema: 1; kind: 'entry'; id: string; path: string; fields: { name: string; value: string }[] };
+type Field = { name: string; value: string };
+export type Entry = { schema: 1; kind: 'entry'; id: string; path: string; fields: Field[] };
 export type Proposal = {
   schema: 1;
   kind: 'proposal';
@@ -60,222 +73,114 @@ export type Proposal = {
   device_id: string;
   seq: number;
   op: 'create' | 'update' | 'delete';
-  entry: { id: string; path: string; fields?: { name: string; value: string }[] };
+  entry: { id: string; path: string; fields?: Field[] };
   base_sha256?: string;
 };
 
 export function parseProposal(data: Uint8Array): Proposal {
-  const v = parseStrictJson(data, MAX_ENTRY_BYTES);
-  if (!object(v)) return fail();
-  const o = v as Obj;
-  header(o, 'proposal');
-  const entry = proposalEntry(o);
-  if (o.op === 'create' || o.op === 'update') return parseWriteProposal(o, entry, o.op);
-  if (o.op !== 'delete') return fail();
-  return parseDeleteProposal(o, entry);
+  const file = parseFile(data, MAX_ENTRY_BYTES, 'proposal');
+  const { id, device_id, seq } = file;
+  if (!isUuid(id) || !isUuid(device_id) || !isWholeNumber(seq, 1)) fail();
+  return { schema: 1, kind: 'proposal', id, device_id, seq, ...parseChange(file) };
 }
 
-function proposalEntry(proposal: Obj): Obj {
-  if (!isUuid(proposal.id) || !isUuid(proposal.device_id)) fail();
-  if (!Number.isSafeInteger(proposal.seq) || (proposal.seq as number) < 1) fail();
-  if (!object(proposal.entry)) fail();
-  const entry = proposal.entry as Obj;
-  if (!isUuid(entry.id) || !validPath(entry.path)) fail();
-  return entry;
+/** A create has no base, and a delete has no fields. */
+function parseChange(file: Record<string, unknown>): Pick<Proposal, 'op' | 'entry' | 'base_sha256'> {
+  const { op, base_sha256 } = file;
+  const { fields, ...entry } = parseTarget(file.entry);
+  if (op === 'create' && base_sha256 === undefined) return { op, entry: { ...entry, fields: parseFields(fields) } };
+  if (!isHash(base_sha256)) fail();
+  if (op === 'update') return { op, entry: { ...entry, fields: parseFields(fields) }, base_sha256 };
+  if (op !== 'delete' || fields !== undefined) fail();
+  return { op, entry, base_sha256 };
 }
 
-function parseWriteProposal(o: Obj, entry: Obj, op: 'create' | 'update'): Proposal {
-  validateWriteProposalBase(op, o.base_sha256);
-  const fields = parseProposalFields(entry.fields);
-  return {
-    schema: 1,
-    kind: 'proposal',
-    id: o.id as string,
-    device_id: o.device_id as string,
-    seq: o.seq as number,
-    op,
-    entry: { id: entry.id as string, path: entry.path as string, fields },
-    ...(op === 'update' ? { base_sha256: o.base_sha256 as string } : {}),
-  };
+function parseTarget(entry: unknown): { id: string; path: string; fields: unknown } {
+  if (!isRecord(entry) || !isUuid(entry.id) || !validPath(entry.path)) fail();
+  return { id: entry.id, path: entry.path, fields: entry.fields };
 }
 
-function validateWriteProposalBase(op: 'create' | 'update', value: unknown): void {
-  if (op === 'create' && value !== undefined) fail();
-  if (op === 'update' && !validProposalBase(value)) fail();
-}
-
-function parseProposalFields(value: unknown): Array<{ name: string; value: string }> {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 256) return fail();
-  const fields = value.map(parseEntryField);
-  if (!uniqueFieldObjects(fields)) return fail();
+function parseFields(value: unknown): Field[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 256) fail();
+  const fields = value.map(parseField);
+  if (!isUnique(fields.map((field) => field.name))) fail();
   return fields;
 }
 
-function parseDeleteProposal(o: Obj, entry: Obj): Proposal {
-  if (!validProposalBase(o.base_sha256) || entry.fields !== undefined) fail();
-  return {
-    schema: 1,
-    kind: 'proposal',
-    id: o.id as string,
-    device_id: o.device_id as string,
-    seq: o.seq as number,
-    op: 'delete',
-    entry: { id: entry.id as string, path: entry.path as string },
-    base_sha256: o.base_sha256 as string,
-  };
-}
-
-function validProposalBase(value: unknown): value is string {
-  return text(value) && HASH.test(value);
+function parseField(field: unknown): Field {
+  if (!isRecord(field) || !validName(field.name) || typeof field.value !== 'string') fail();
+  return { name: field.name, value: field.value };
 }
 
 export function parseVault(data: Uint8Array): VaultInfo {
-  const v = parseStrictJson(data, MAX_VAULT_BYTES);
-  if (!object(v)) return fail();
-  const o = v;
-  if (o.schema !== 1) fail();
-  if (!text(o.master_public_key)) return fail();
-  if (!o.master_public_key.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----')) fail();
-  return o as unknown as VaultInfo;
+  const value = parseStrictJson(data, MAX_VAULT_BYTES);
+  if (!isRecord(value) || value.schema !== 1) fail();
+  const { master_public_key } = value;
+  if (typeof master_public_key !== 'string' || !master_public_key.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----'))
+    fail();
+  return { schema: 1, master_public_key };
 }
 
-function validCatalogIdentity(o: Obj, deviceId: string): boolean {
-  return o.device_id === deviceId && isUuid(deviceId);
+function parseCatalogEntry(item: unknown): CatalogEntry {
+  if (!isRecord(item) || !isHash(item.sha256)) fail();
+  const { id, path, fields } = parseTarget(item);
+  if (!Array.isArray(fields) || fields.length < 1 || fields.length > 256) fail();
+  if (!fields.every(validName) || !isUnique(fields)) fail();
+  return { id, path, sha256: item.sha256, fields };
 }
 
-function validGeneration(value: unknown): boolean {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
-
-function validCatalogMeta(o: Obj): boolean {
-  if (!validGeneration(o.generation)) return false;
-  if (!text(o.issued_at)) return false;
-  if (!validIssuedAt(o.issued_at)) return false;
-  if (!Array.isArray(o.entries)) return false;
-  return o.entries.length <= 10_000;
-}
-
-function validCatalogFields(fields: unknown): fields is string[] {
-  if (!Array.isArray(fields)) return false;
-  if (fields.length < 1) return false;
-  if (fields.length > 256) return false;
-  return fields.every(validName);
-}
-
-function validEntryDescriptor(e: Obj): boolean {
-  if (!isUuid(e.id)) return false;
-  if (!validPath(e.path)) return false;
-  if (!text(e.sha256)) return false;
-  if (!HASH.test(e.sha256)) return false;
-  return validCatalogFields(e.fields);
-}
-
-function uniqueFields(fields: string[]): boolean {
-  return new Set(fields).size === fields.length;
-}
-
-function parseCatalogEntry(item: unknown, ids: Set<string>, paths: Set<string>): CatalogEntry {
-  if (!object(item)) fail();
-  const e = item as Obj;
-  if (!validEntryDescriptor(e)) fail();
-  const fields = e.fields as string[];
-  if (!uniqueFields(fields)) fail();
-  if (ids.has(e.id as string) || paths.has(e.path as string)) fail();
-  ids.add(e.id as string);
-  paths.add(e.path as string);
-  return { id: e.id as string, path: e.path as string, sha256: e.sha256 as string, fields: [...fields] };
+function parseCatalogEntries(value: unknown): CatalogEntry[] {
+  if (!Array.isArray(value) || value.length > 10_000) fail();
+  const entries = value.map(parseCatalogEntry);
+  if (!isUnique(entries.map((entry) => entry.id)) || !isUnique(entries.map((entry) => entry.path))) fail();
+  return entries;
 }
 
 export function parseCatalog(data: Uint8Array, deviceId: string): Catalog {
-  const v = parseStrictJson(data, MAX_CATALOG_BYTES);
-  if (!object(v)) fail();
-  const o = v as Obj;
-  header(o, 'catalog');
-  if (!validCatalogIdentity(o, deviceId)) fail();
-  if (!validCatalogMeta(o)) fail();
-  if (o.access !== undefined && o.access !== 'read' && o.access !== 'write') fail();
-  const proposalsThrough = parseProposalsThrough(o.proposals_through);
-  const ids = new Set<string>(),
-    paths = new Set<string>();
-  const entries = (o.entries as unknown[]).map((item) => parseCatalogEntry(item, ids, paths));
-  const proposalOutcomes = parseProposalOutcomes(o.proposal_outcomes, proposalsThrough);
+  const file = parseFile(data, MAX_CATALOG_BYTES, 'catalog');
+  const { generation, issued_at, access = 'read', proposals_through = 0, proposal_outcomes = [] } = file;
+  if (!isUuid(deviceId) || file.device_id !== deviceId) fail();
+  if (!isWholeNumber(generation, 1) || !validIssuedAt(issued_at)) fail();
+  if (access !== 'read' && access !== 'write') fail();
+  if (!isWholeNumber(proposals_through, 0)) fail();
   return {
     schema: 1,
     kind: 'catalog',
     device_id: deviceId,
-    generation: o.generation as number,
-    issued_at: o.issued_at as string,
-    entries,
-    access: o.access === 'write' ? 'write' : 'read',
-    proposals_through: proposalsThrough,
-    proposal_outcomes: proposalOutcomes,
+    generation,
+    issued_at,
+    entries: parseCatalogEntries(file.entries),
+    access,
+    proposals_through,
+    proposal_outcomes: parseProposalOutcomes(proposal_outcomes, proposals_through),
   };
 }
 
-function parseProposalsThrough(value: unknown): number {
-  if (value === undefined) return 0;
-  if (!Number.isSafeInteger(value) || (value as number) < 0) return fail();
-  return value as number;
-}
-
+/** At most 100 outcomes, in increasing sequence order. */
 function parseProposalOutcomes(value: unknown, through: number): ProposalOutcome[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 100) return fail();
-  const seen = new Set<number>();
-  return value.map((item) => parseProposalOutcome(item, through, seen));
+  if (!Array.isArray(value) || value.length > 100) fail();
+  let last = 0;
+  return value.map((item) => {
+    const outcome = parseProposalOutcome(item);
+    if (outcome.seq <= last || outcome.seq > through) fail();
+    last = outcome.seq;
+    return outcome;
+  });
 }
 
-function parseProposalOutcome(item: unknown, through: number, seen: Set<number>): ProposalOutcome {
-  if (!object(item)) return fail();
-  const seq = item.seq;
-  if (!Number.isSafeInteger(seq) || (seq as number) < 1 || (seq as number) > through) return fail();
-  if (!isProposalOutcomeStatus(item.status)) return fail();
-  if (seen.has(seq as number)) return fail();
-  seen.add(seq as number);
-  return { seq: seq as number, status: item.status };
-}
-
-function isProposalOutcomeStatus(value: unknown): value is ProposalOutcome['status'] {
-  return value === 'applied' || value === 'conflict' || value === 'rejected';
-}
-
-function matchesEntryIdentity(o: Obj, expected: CatalogEntry): boolean {
-  if (o.id !== expected.id) return false;
-  return o.path === expected.path;
-}
-
-function hasExpectedFieldCount(fields: unknown, count: number): fields is unknown[] {
-  if (!Array.isArray(fields)) return false;
-  return fields.length === count;
-}
-
-function parseEntryField(field: unknown): { name: string; value: string } {
-  if (!object(field)) fail();
-  const f = field as Obj;
-  if (!validName(f.name)) fail();
-  if (!text(f.value)) fail();
-  return { name: f.name as string, value: f.value as string };
-}
-
-function matchesExpectedFieldNames(fields: Array<{ name: string; value: string }>, expected: string[]): boolean {
-  if (fields.length !== expected.length) return false;
-  return fields.every((field, index) => field.name === expected[index]);
-}
-
-function uniqueFieldObjects(fields: Array<{ name: string; value: string }>): boolean {
-  return new Set(fields.map((field) => field.name)).size === fields.length;
+function parseProposalOutcome(item: unknown): ProposalOutcome {
+  if (!isRecord(item) || !isWholeNumber(item.seq, 1)) fail();
+  const { seq, status } = item;
+  if (status !== 'applied' && status !== 'conflict' && status !== 'rejected') fail();
+  return { seq, status };
 }
 
 export function parseEntry(data: Uint8Array, expected: CatalogEntry): Entry {
-  const v = parseStrictJson(data, MAX_ENTRY_BYTES);
-  if (!object(v)) fail();
-  const o = v as Obj;
-  header(o, 'entry');
-  if (!matchesEntryIdentity(o, expected)) fail();
-  if (!hasExpectedFieldCount(o.fields, expected.fields.length)) fail();
-  const fields = (o.fields as unknown[]).map(parseEntryField);
-  if (!matchesExpectedFieldNames(fields, expected.fields)) fail();
-  if (!uniqueFieldObjects(fields)) fail();
+  const file = parseFile(data, MAX_ENTRY_BYTES, 'entry');
+  if (file.id !== expected.id || file.path !== expected.path) fail();
+  const fields = parseFields(file.fields);
+  if (fields.length !== expected.fields.length) fail();
+  if (fields.some((field, index) => field.name !== expected.fields[index])) fail();
   return { schema: 1, kind: 'entry', id: expected.id, path: expected.path, fields };
 }
 
@@ -286,19 +191,9 @@ export async function sha256(data: Uint8Array): Promise<string> {
   return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function rollbackRegressed(
-  previous: { generation: number; catalogHash: string },
-  next: { generation: number; catalogHash: string },
-): boolean {
-  if (next.generation < previous.generation) return true;
-  if (next.generation > previous.generation) return false;
-  return next.catalogHash !== previous.catalogHash;
-}
+type CatalogVersion = { generation: number; catalogHash: string };
 
-export function checkRollback(
-  previous: { generation: number; catalogHash: string } | null,
-  next: { generation: number; catalogHash: string },
-): void {
-  if (!previous) return;
-  if (rollbackRegressed(previous, next)) fail();
+export function checkRollback(previous: CatalogVersion | null, next: CatalogVersion): void {
+  if (!previous || next.generation > previous.generation) return;
+  if (next.generation < previous.generation || next.catalogHash !== previous.catalogHash) fail();
 }

@@ -1,16 +1,12 @@
 # passmesh Browser Extension
 
-**Status:** Chromium reader and trusted writer controls implemented. Writer support validates, signs and encrypts proposals, pushes only the device inbox branch, offers create/edit/delete controls and tracks encrypted pending metadata. The browser-generated proposal interoperability test and writer UI flow through the Go master inbox pass.
+A Chromium extension that browses entry names, fills logins and lets a writer submit create, edit and delete proposals from trusted extension pages. The extension is its own device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
 
-The client uses DuckDuckGo Autofill for form detection and insertion, with a passmesh-owned reader and trusted popup. See [the adapter design](../browser/docs/duckduckgo-adapter.md) and [implementation plan](browser-implementation-plan.md).
+It uses DuckDuckGo Autofill for form detection and insertion, with a passmesh-owned reader and trusted popup; see [the adapter design](../browser/docs/duckduckgo-adapter.md). To build and test it, see [its README](../browser/README.md).
 
-## Goal
+## GitHub over HTTPS
 
-A browser extension that browses entry names, fills logins and lets a writer submit create, edit and delete proposals from trusted extension pages. The extension is its own device, with its own CK, SK and groups. The rules in [passmesh Core](core.md) apply.
-
-## First version: GitHub over HTTPS
-
-Browser extensions cannot open SSH connections, so the first version reads the repository through the GitHub API. It supports GitHub only.
+Browser extensions cannot open SSH connections, so the extension reads the repository through the GitHub API. It supports GitHub only.
 
 ```text
 Extension  ->  HTTPS  ->  GitHub API
@@ -21,18 +17,18 @@ Extension  ->  HTTPS  ->  GitHub API
 
 Setup runs on the extension's options page, which opens in a tab so it survives switching to a terminal or GitHub. The toolbar popup only links to it until the master approves the device.
 
-1. Enter the GitHub repository URL.
+1. Enter the GitHub repository URL. It is kept for the browser session; the token and passphrase are never kept as drafts.
 2. Create a fine-grained token on GitHub, limited to this repository. Read-only enrollment needs Contents: read; a write request needs Contents: read and write. GitHub cannot limit the token to one branch.
 3. The extension creates its CK and SK. The user chooses a passphrase for SK.
 4. The extension shows a request file and code. The user approves it on the master and chooses the groups for this browser.
 5. The user enters the master fingerprint and checks for approval, which synchronizes the verified catalog. The first verified sync marks the device as approved. "Start over" removes the local enrollment during steps 4 and 5.
 6. To fill a login, the user clicks the passmesh icon in a login field and selects an entry in the trusted popup. If no entry is linked yet, that popup lets the user explicitly link one to the exact HTTPS origin derived from the browser's pending document, then select it to fill. If the secret key is locked, the popup asks for the passphrase inline and sends it with that fill.
 
-After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup uses a reverified encrypted catalog cache when available; sync also runs on browser startup and extension installation. Every sync locks the secret key.
+After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup uses a reverified encrypted catalog cache when available; sync also runs on browser startup and extension installation. Every sync locks the secret key; an unlock keeps a fill request that is already open.
 
-The site link picker opens on request. Entry details show masked fields and a single unlock action while a timed session is locked; once unlocked, each field can be revealed or copied independently. One-time mode asks for the passphrase for each action. Copying puts the value on the system clipboard, where other applications can read it; passmesh does not clear the clipboard afterwards, because a browser extension cannot guarantee that.
+The site link picker opens on request. Entry details show masked fields and a single unlock action while a timed session is locked; once unlocked, each field can be revealed or copied independently. One-time mode asks for the passphrase for each action. A revealed value is hidden again when the unlock ends, after 15 seconds in one-time mode, and a one-time code when it expires. Copying puts the value on the system clipboard, where other applications can read it; passmesh does not clear the clipboard afterwards, because a browser extension cannot guarantee that.
 
-Writers create and edit an entry as text in the CLI's `edit` format ([Linux CLI](linux-cli.md)): the password on the first line, then one `name: value` per line. The editor is a plain-text area that shows values in clear text, with a collapsible format summary. As the user types, it lists the field names the text parses to, or the first line that does not parse; messages name lines, never their content. Editing an entry first loads its current text, which needs the secret key like a reveal. An entry with a value that has a line break cannot be shown in this format, and the editor does not open it. Sending a change asks for the passphrase inline when the secret key is locked, or in one-time mode. Ctrl+Enter sends.
+Writers create and edit an entry as text in the CLI's `edit` format ([Linux CLI](linux-cli.md)): the password on the first line, then one `name: value` per line. The editor is a plain-text area that shows values in clear text, with a collapsible format summary. As the user types, it lists the field names the text parses to, or the first line that does not parse; messages name lines, never their content. Editing an entry first loads its current text, which needs the secret key like a reveal. An entry with a value that has a line break cannot be shown in this format, and the editor does not open it. Sending a change asks for the passphrase inline when the secret key is locked, or in one-time mode. Ctrl+Enter sends. The tabs and the sync button are hidden while the editor is open, so unsaved text is discarded only by Cancel, which asks first and is not available while a change is being sent.
 
 A writer can use its own create or update in this browser profile before the master applies it ([Core section 7](core.md#pending-changes)). A pending create appears in "All entries" and search like any entry, and one created from "This site" can be filled there at once. Rows, entry details and fill choices say the state in words: "Delivery not confirmed", "Waiting for master" or "Deletion pending". An entry with a waiting update opens its local version and offers "Show approved version"; switching hides revealed values. An entry with a pending change has no edit or delete action. A notice stays while any change is unapplied or unconfirmed, and opens the list of them, where one that was not applied can be viewed, edited again or discarded, and an unconfirmed one sent again or discarded. Removing this browser device first says how many pending changes it deletes.
 
@@ -54,6 +50,7 @@ The token only gives access to encrypted files. Steps 4 and 5 are what allow thi
 - Request files in raw format. GitHub does not return base64 content above 1 MB.
 - Fetch the catalog on sync, and one entry at a time when the user asks for it.
 - Decrypt and verify with OpenPGP.js. Always pass the master as the only verification key and set `expectSigned`.
+- If a sync fails for any reason, keep using the last verified catalog and show the error. That catalog comes from the encrypted cache and MUST pass the hash, fingerprint, signature, format and generation checks again. A catalog that fails a check never replaces it, and without a valid cache and saved rollback state there is no catalog.
 - Send the token only to `https://api.github.com`. If it expires or is revoked, ask for a new one and keep the device's keys.
 
 ### Keys in the browser
@@ -72,7 +69,7 @@ Chrome stops an idle service worker after about 30 seconds. So that a timed unlo
 
 ## Autofill integration
 
-Links between entries and websites are kept only in this browser profile, as [Core section 9](core.md#9-websites) describes; the vault holds no website addresses. The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The production manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and exact-origin bindings. Writer proposal messages are restricted to trusted extension pages and checked against verified catalog access; page-password capture is not implemented. Create, edit and delete controls are available to writers. Field values stay in memory, in the proposal requests and in the encrypted copies of a pending change. Unlocks use the selected absolute timeout and survive worker restarts. Only encrypted catalog bytes and encrypted pending changes are persisted; restoring the catalog repeats decryption, signature, fingerprint, format and rollback checks. Extension storage is limited to 10 MB. The copies of pending changes may take 4 MiB of it, so that they cannot stop the catalog from being saved; a change that does not fit is refused before anything is sent.
+Links between entries and websites are kept only in this browser profile, as [Core section 9](core.md#9-websites) describes; the vault holds no website addresses. The pinned DuckDuckGo engine runs in an isolated content script on every HTTPS page and same-origin frame. The manifest grants HTTPS host access at install, so there is no per-site permission step. A site still fills nothing until the user links an entry to its exact origin and selects that entry in the trusted popup. Chrome's own site access controls can still withhold a site, and the worker checks the permission before every fill. The trusted popup controls account selection and exact-origin bindings. Writer proposal messages are restricted to trusted extension pages and checked against verified catalog access. Passwords typed into pages are not captured. Field values stay in memory, in the proposal requests and in the encrypted copies of a pending change. Only encrypted catalog bytes and encrypted pending changes are persisted; restoring the catalog repeats decryption, signature, fingerprint, format and rollback checks. Extension storage is limited to 10 MB. The copies of pending changes may take 4 MiB of it, so that they cannot stop the catalog from being saved; a change that does not fit is refused before anything is sent.
 
 Pending changes take part in autofill as follows:
 
@@ -92,21 +89,14 @@ The manifest requests `activeTab`, `alarms` (to end a stored unlock at its deadl
 - The extension MUST NOT load remote code.
 - A malicious update or a compromised dependency could steal the keys and the SK passphrase. Pin dependencies, and give this device only the groups it needs.
 
-## Later
+## Not in the first version
 
-A native host, reusing the CLI's Go code, could add SSH, other Git hosts and key storage outside the browser. It is not part of the first version.
+- A native host that reuses the CLI's Go code, which could add SSH, other Git hosts and key storage outside the browser.
+- Firefox.
+- Clearing the clipboard.
 
-## Remaining work
-
-The popup supports path search, explicit per-field reveal and copy, and inline unlock. The options page supports selectable secret-key timeouts, including one-time use for fills, reveals and writes, and replacement of an expired GitHub token without changing device keys, the pinned master or rollback state. Compatibility and adversarial coverage, including deceptive origin attacks, frame removal during a pending request, writer access and the Go-backed browser proposal flow, is mapped to tests in [the acceptance test map](../browser/docs/acceptance-tests.md).
-
-The Go-backed writer E2E uses synthetic keys and a temporary sample repository. The extension refuses a new proposal while 100 earlier ones await the master. A manual write check against a private GitHub test repository remains outstanding. See the [acceptance test map](../browser/docs/acceptance-tests.md) for test coverage.
-
-On 20 December 2026, `scripts/check-github-live.sh` read the catalog and every entry from a private test repository on GitHub at one pinned commit, and the extension's enrollment, sync and fill flow was tested by hand against GitHub.
-
-Open for the first release:
+## Open for the first release
 
 - Independent security review.
+- A manual write check against a private GitHub test repository. `scripts/check-github-live.sh` covers reading.
 - A smoke test on Microsoft Edge. Chromium is the tested browser.
-
-Clipboard clearing is not planned for the first version. Firefox and additional Git hosts are later work.

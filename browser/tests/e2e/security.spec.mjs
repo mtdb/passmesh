@@ -1,5 +1,4 @@
-// Origin, decoy, stale-target, navigation and worker-lifetime checks
-// (plan B05, B06, B07, B11, S14-like worker restart).
+// Origin, decoy, stale-target, navigation and worker-lifetime checks.
 import {
   ALPHA,
   ALPHA_OTHER_PORT,

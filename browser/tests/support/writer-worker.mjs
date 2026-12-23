@@ -27,6 +27,7 @@ const EXPORTS = `
   export * as sync from './src/background/sync.ts';
   export { originMappings } from './src/background/origin-mappings.ts';
   export { PassmeshCredentialProvider } from './src/background/passmesh-provider.ts';
+  export { startBroker } from './src/background/broker.ts';
   export { TrustedPages, trustedPageHandler } from './src/background/trusted-pages.ts';
 `;
 

@@ -1,6 +1,6 @@
 import type { Catalog, Entry } from '../core/format.js';
 import { otpCode } from '../core/otp.js';
-import { type Availability, type Candidate, type Field, type FillValues, LOGIN_FIELDS } from '../shared/messages.js';
+import { type Candidate, type Field, type FillValues, LOGIN_FIELDS } from '../shared/messages.js';
 import { type ChangeView, changeOf, type EntryVersion, shownVersions } from '../shared/pending.js';
 import { canonicalHttpsOrigin, type OriginMapping, type OriginMappingStore } from './origin-mappings.js';
 
@@ -96,15 +96,6 @@ export class PassmeshCredentialProvider {
     this.mappings = [];
   }
 
-  availability(origin: string): Availability {
-    const entries = this.offersForOrigin(origin);
-    return {
-      username: entries.some(({ fields }) => fields.includes('username')),
-      password: entries.some(({ fields }) => fields.includes('password')),
-      totp: entries.some(({ fields }) => fields.includes('otp')),
-    };
-  }
-
   candidates(origin: string): Candidate[] {
     return this.offersForOrigin(origin).map(candidate);
   }
@@ -165,7 +156,8 @@ export class PassmeshCredentialProvider {
         continue;
       }
       const value = byName.get(field);
-      if (value !== undefined) values[field] = value;
+      // An empty value has nothing to fill, and must not stop the other fields.
+      if (value) values[field] = value;
     }
     if (!(await this.stillBound(context))) return null;
     return Object.keys(values).length > 0 ? values : null;
@@ -173,10 +165,10 @@ export class PassmeshCredentialProvider {
 
   private async totpValue(byName: ReadonlyMap<string, string>, context: ResolveContext): Promise<FieldResult> {
     const seed = byName.get('otp');
-    if (seed === undefined) return { ok: true };
+    if (!seed) return { ok: true };
     let code: string;
     try {
-      code = await otpCode(seed, new Date());
+      ({ code } = await otpCode(seed, new Date()));
     } catch {
       return { ok: false };
     }

@@ -1,5 +1,5 @@
 // The exact DuckDuckGo Autofill surface passmesh depends on, at the pinned
-// revision recorded in docs/autofill-spike.md. Upstream is JavaScript with
+// revision recorded in docs/duckduckgo-adapter.md. Upstream is JavaScript with
 // JSDoc; these declarations are the adapter boundary and must stay narrow.
 // Nothing outside src/autofill/duckduckgo/ may import these modules.
 
@@ -22,7 +22,6 @@ declare module '@duckduckgo/autofill/src/deviceApiCalls/__generated__/deviceApiC
   import { DeviceApiCall } from '@duckduckgo/autofill/packages/device-api/index.js';
   export class GetRuntimeConfigurationCall extends DeviceApiCall {}
   export class GetAvailableInputTypesCall extends DeviceApiCall {}
-  export class StoreFormDataCall extends DeviceApiCall {}
 }
 
 declare module '@duckduckgo/autofill/src/config.js' {
@@ -52,7 +51,6 @@ declare module '@duckduckgo/autofill/src/Form/Form.js' {
     activeInput: HTMLInputElement | HTMLSelectElement | null;
     isAutofilling: boolean;
     autofillInput(input: HTMLInputElement | HTMLSelectElement, value: string, dataType: DataType): void;
-    autofillData(data: Record<string, string>, dataType: DataType): void;
   }
 }
 

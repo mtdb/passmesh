@@ -17,7 +17,7 @@ async function inputs(variant, bundle) {
 }
 
 // 1. Import boundaries.
-for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
+for (const variant of ['extension', 'test', 'reader-test']) {
   const content = await inputs(variant, 'content');
   for (const path of content) {
     if (/^src\/(background|ui|core)\//.test(path)) fail(`${variant}/content imports privileged code: ${path}`);
@@ -40,11 +40,6 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
     for (const path of await inputs(variant, page)) {
       if (!/^src\/(ui|shared)\//.test(path)) fail(`${variant}/${page} imports ${path}`);
     }
-  }
-}
-for (const bundle of ['content', 'background', 'popup', 'options']) {
-  for (const path of await inputs('extension', bundle)) {
-    if (path.startsWith('src/harness/')) fail(`production ${bundle} includes test-only harness code: ${path}`);
   }
 }
 const productionBackground = JSON.parse(await readFile(join(root, 'dist/meta/extension/background.json'), 'utf8'));
@@ -71,7 +66,6 @@ const forbidden = [
   [/\bWebSocket\b/, 'WebSocket'],
   [/\bsendBeacon\b/, 'sendBeacon'],
   [/\bconnectNative\b|\bsendNativeMessage\b/, 'native messaging'],
-  [/harness:/, 'harness message type'],
 ];
 const urls = new Map();
 for (const file of ['content.js', 'background.js', 'popup.js', 'options.js']) {
@@ -94,7 +88,7 @@ for (const file of ['content.js', 'background.js', 'popup.js', 'options.js']) {
 }
 
 // 3. Manifest.
-for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
+for (const variant of ['extension', 'test', 'reader-test']) {
   const manifest = JSON.parse(await readFile(join(root, 'dist', variant, 'manifest.json'), 'utf8'));
   const notices = await readFile(join(root, 'dist', variant, 'THIRD_PARTY_NOTICES.md'), 'utf8');
   const openpgpLicense = await readFile(join(root, 'dist', variant, 'licenses/openpgp-lgpl-3.0.txt'), 'utf8');
@@ -125,7 +119,7 @@ for (const variant of ['extension', 'harness', 'test', 'reader-test']) {
       JSON.stringify(manifest.host_permissions) !== JSON.stringify(['https://api.localhost/*', 'https://*.localhost/*'])
     )
       fail(`${variant}: unexpected fixture permissions`);
-  } else if (variant === 'test' || variant === 'harness') {
+  } else if (variant === 'test') {
     if (
       JSON.stringify(manifest.host_permissions) !==
       JSON.stringify(['https://api.github.com/*', 'https://*.localhost/*'])

@@ -13,7 +13,8 @@ function invalid(): never {
 
 function decodeText(bytes: Uint8Array): string {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // Without ignoreBOM, a byte order mark would be dropped here but rejected by the Go clients.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return invalid();
   }

@@ -9,108 +9,66 @@ import { type EntryIcons, loadEntryIcons, saveEntryIcon } from '../entry-icons.j
 import { setIcon } from '../icons.js';
 import { cachedFavicon, preferredIcon, siteIcon } from './site-icon.js';
 
-type SiteContext = {
+export type SiteView = {
   panel: HTMLElement;
+  catalog: CatalogView | null;
+  origin: string | null;
+  faviconPage: string | null;
+  createEntry: () => void;
+};
+type SiteContext = SiteView & {
   catalog: CatalogView;
   origin: string;
-  faviconPage: string | null;
   images: EntryIcons;
   status: HTMLParagraphElement;
-  createEntry?: () => void;
 };
 
-export async function renderSiteTab(
-  panel: HTMLElement,
-  catalog: CatalogView | null,
-  origin: string | null,
-  faviconPage: string | null = null,
-  notice = '',
-  createEntry?: () => void,
-): Promise<void> {
-  panel.replaceChildren();
-  if (origin === null) return showNoActiveSite(panel);
+export async function renderSiteTab(view: SiteView, notice = ''): Promise<void> {
+  const { panel, catalog, origin, faviconPage } = view;
+  if (origin === null) {
+    panel.replaceChildren(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
+    return;
+  }
   const site = element('section', 'site-card');
   const hostname = new URL(origin).hostname;
-  const tile = siteIcon(hostname, faviconPage);
-  site.append(tile, paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
-  if (catalog === null) return showUnsyncedSite(panel, site);
-  const mappings = await loadMappings(visibleEntries(catalog));
-  if (mappings === null) return showMappingFailure(panel);
-  await renderLinkedSite({
-    panel,
-    catalog,
-    origin,
-    faviconPage,
-    mappings,
-    site,
-    hostname,
-    tile,
-    notice,
-    ...(createEntry === undefined ? {} : { createEntry }),
-  });
-}
-
-function showNoActiveSite(panel: HTMLElement): void {
-  panel.append(paragraph('passmesh fills logins only on HTTPS sites.', 'hint'));
-}
-
-function showUnsyncedSite(panel: HTMLElement, site: HTMLElement): void {
-  panel.append(site, paragraph('Sync to see and link entries for this site.', 'hint'));
-}
-
-function showMappingFailure(panel: HTMLElement): void {
-  panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
-}
-
-async function renderLinkedSite(input: {
-  panel: HTMLElement;
-  catalog: CatalogView;
-  origin: string;
-  faviconPage: string | null;
-  mappings: OriginMappingView[];
-  site: HTMLElement;
-  hostname: string;
-  tile: HTMLElement;
-  notice: string;
-  createEntry?: () => void;
-}): Promise<void> {
-  const { panel, catalog, origin, faviconPage, mappings, site, hostname, tile, notice, createEntry } = input;
-  const context: SiteContext = {
-    panel,
-    catalog,
-    origin,
-    faviconPage,
-    images: {},
-    status: statusLine(),
-    ...(createEntry === undefined ? {} : { createEntry }),
-  };
-  context.status.textContent = notice;
-  const linked = mappings.filter((row) => row.origin === origin);
-  const linkedHeading = paragraph(`Linked entries · ${linked.length}`, 'section-label');
-  try {
-    context.images = await loadEntryIcons();
-  } catch {
-    context.status.textContent = 'Could not load saved entry icons.';
+  site.append(siteIcon(hostname, faviconPage), paragraph(hostname, 'heading-sm'), paragraph(origin, 'hint'));
+  panel.replaceChildren(site);
+  if (catalog === null) {
+    panel.append(paragraph('Sync to see and link entries for this site.', 'hint'));
+    return;
   }
+  const [mappings, images] = await Promise.all([
+    loadMappings(visibleEntries(catalog)),
+    loadEntryIcons().catch(() => null),
+  ]);
+  // Another view may have replaced this one while it was loading.
+  if (!site.isConnected) return;
+  if (mappings === null) {
+    panel.append(paragraph('Could not load the entries linked to this site.', 'result'));
+    return;
+  }
+  const context: SiteContext = { ...view, catalog, origin, images: images ?? {}, status: statusLine() };
+  context.status.textContent = images === null ? 'Could not load saved entry icons.' : notice;
+  const linked = mappings.filter((row) => row.origin === origin);
   // The heading shows the single linked entry's saved icon when it has one.
-  const only = linked.length === 1 ? linked[0] : undefined;
-  const saved = only ? context.images[only.entryId] : undefined;
-  if (saved) tile.replaceWith(siteIcon(hostname, faviconPage, saved));
-  panel.append(site, linkedHeading, linkedList(context, linked));
-  panel.append(siteActions(context, linked));
-  panel.append(context.status);
-  panel.append(paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'));
+  const saved = linked.length === 1 ? context.images[linked[0]?.entryId ?? ''] : undefined;
+  if (saved) site.firstElementChild?.replaceWith(siteIcon(hostname, faviconPage, saved));
+  panel.append(
+    paragraph(`Linked entries · ${linked.length}`, 'section-label'),
+    linkedList(context, linked),
+    siteActions(context, linked),
+    context.status,
+    paragraph('To fill, click the passmesh icon in a login field on this site.', 'hint'),
+  );
 }
 
 function siteActions(context: SiteContext, linked: OriginMappingView[]): HTMLElement {
   const picker = linkForm(context, linked);
   if (context.catalog.access !== 'write') return picker;
   const actions = element('div', 'site-actions');
-  if (context.createEntry) {
-    const create = createButton('+ Create entry', 'primary');
-    create.addEventListener('click', context.createEntry);
-    actions.append(create);
-  }
+  const create = createButton('+ Create entry', 'primary');
+  create.addEventListener('click', context.createEntry);
+  actions.append(create);
   const toggle = picker.firstElementChild;
   if (toggle instanceof HTMLButtonElement) toggle.textContent = 'Link existing entry';
   actions.append(picker);
@@ -181,14 +139,8 @@ async function changeLink(
   button.disabled = true;
   if (await sendOk({ type, origin: context.origin, entryId })) {
     const notice = type === 'passmesh:set-origin-mapping' ? await saveSiteIcon(context, entryId) : '';
-    await renderSiteTab(
-      context.panel,
-      context.catalog,
-      context.origin,
-      context.faviconPage,
-      notice,
-      context.createEntry,
-    );
+    // The user may have left for another view meanwhile.
+    if (context.status.isConnected) await renderSiteTab(context, notice);
     return;
   }
   button.disabled = false;

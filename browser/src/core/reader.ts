@@ -93,7 +93,6 @@ export class ReaderCore {
     private readonly deviceId: string,
     pinnedFingerprint: string,
     private readonly catalogKey: () => Promise<PrivateKey>,
-    private readonly secretKey: () => Promise<PrivateKey>,
   ) {
     this.pinned = pinnedFingerprint.toLowerCase();
   }
@@ -152,8 +151,6 @@ export class ReaderCore {
 
   private async decryptCatalog(ciphertext: Uint8Array, master: PublicKey): Promise<Uint8Array> {
     try {
-      // CK and SK share the same OpenPGP interface. The accessor is deferred so
-      // catalog names remain available without unlocking the secret key.
       return await decryptVerified(ciphertext, await this.catalogKey(), master);
     } catch (error) {
       throw new ReaderSyncError(error instanceof DecryptVerificationError ? CATALOG_FAILURES[error.reason] : 'catalog');
@@ -173,7 +170,7 @@ export class ReaderCore {
 
   async entry(
     entryId: string,
-    unlockedKey?: PrivateKey,
+    secretKey: PrivateKey,
   ): Promise<{ id: string; path: string; fields: { name: string; value: string }[] }> {
     const state = this.accepted;
     if (!state || state.deviceId !== this.deviceId || state.masterFingerprint !== this.pinned)
@@ -184,12 +181,7 @@ export class ReaderCore {
     if ((await sha256(ciphertext)) !== descriptor.sha256) throw new Error('entry hash mismatch');
     const master = await parsePublicKey(state.masterPublicKey);
     if (fingerprint(master) !== this.pinned) throw new Error('master fingerprint mismatch');
-    const plaintext = await decryptVerified(
-      ciphertext,
-      unlockedKey ?? (await this.secretKey()),
-      master,
-      MAX_ENTRY_BYTES,
-    );
+    const plaintext = await decryptVerified(ciphertext, secretKey, master, MAX_ENTRY_BYTES);
     const entry = parseEntry(plaintext, descriptor);
     return { id: entry.id, path: entry.path, fields: entry.fields };
   }

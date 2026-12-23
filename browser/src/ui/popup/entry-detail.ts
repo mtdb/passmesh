@@ -203,6 +203,8 @@ export async function loadText(
   const type = 'entryId' in source ? 'passmesh:read-entry-for-edit' : 'passmesh:read-local-for-edit';
   const result = await send({ type, ...source, passphrase: grant.passphrase }).catch(() => null);
   if (grant.passphrase !== null) announceSessionChange();
+  // The user may have left for another view meanwhile.
+  if (!status.isConnected) return null;
   const loaded = parseLoadedText(result);
   if (typeof loaded !== 'string') return loaded;
   status.textContent = loaded;

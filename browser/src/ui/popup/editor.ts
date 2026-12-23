@@ -175,7 +175,10 @@ async function askForGrant(editor: Editor): Promise<SecretGrant | null> {
 }
 
 async function submitProposal(editor: Editor, fields: TextField[], passphrase: string | null): Promise<void> {
+  // If the change is refused, only the editor has its text, so it stays open until the answer.
+  editor.cancel.disabled = true;
   const result = await send(proposal(editor, fields, passphrase)).catch(() => null);
+  editor.cancel.disabled = false;
   if (passphrase !== null) announceSessionChange();
   if (isRecord(result) && result.ok === true) {
     finishSave(editor, result.state);

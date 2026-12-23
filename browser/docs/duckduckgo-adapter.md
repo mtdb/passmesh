@@ -6,7 +6,7 @@ Shadow DOM discovery and value insertion. passmesh owns everything else: what a
 page may learn, who authorizes a fill, which values are released and where they
 go. This document records how the two fit together and the rules that keep the
 boundary safe. Read it before you change `src/autofill/duckduckgo/`,
-`src/content/`, `src/background/broker*.ts`, `scripts/build.mjs` or
+`src/content/`, `src/background/broker.ts`, `scripts/build.mjs` or
 `scripts/audit-bundle.mjs`.
 
 ## Dependency and build
@@ -50,7 +50,7 @@ boundary safe. Read it before you change `src/autofill/duckduckgo/`,
 | `insert` / `isFillable` | Fills each classified field of the target form through upstream's `Form.autofillInput`, skipping `new` password variants and fields that fail the visibility, bounds, clipping and center-point hit-test checks. |
 | `createGlobalConfig` overrides | `isExtension: true`; `isDDGDomain: false` disables `postMessage` sign-in flows; `isDDGTestMode: false` disables upstream's payload-logging transport. |
 
-Feature toggles (`READER_FEATURE_TOGGLES`) enable only `inputType_credentials`,
+Feature toggles (`FEATURE_TOGGLES`) enable only `inputType_credentials`,
 `inlineIcon_credentials` and `password_variant_categorization`. Saving, partial
 saves, password generation, email protection, in-context signup, identities,
 cards, the focus API and autocomplete-attribute support stay off.
@@ -84,16 +84,17 @@ cards, the focus API and autocomplete-attribute support stay off.
    key and input events, native setter, blur). The result names fields, never
    values.
 
-Sync, lock and reset call `invalidatePendingAuthorization()`, which drops the
-pending request and any resolve already underway.
+Sync, lock, reset, a new token, and changes to links or pending changes call
+`invalidatePendingAuthorization()`, which drops the pending request and any
+resolve already underway. An unlock does not.
 
 ## Rules that keep the boundary safe
 
-- **Never call upstream `autofillData` in production.** Upstream's
+- **Never call upstream `autofillData`.** Upstream's
   `isPotentiallyViewable` checks only the element's own size, opacity and
-  `visibility`, and `autofillData` fills every same-typed field in the form. In
-  the test harness it filled off-screen, 1×1 px, transparent-ancestor,
-  `clip-path` and occluded decoys. passmesh fills field by field and requires
+  `visibility`, and `autofillData` fills every same-typed field in the form,
+  including off-screen, 1×1 px, transparent-ancestor, `clip-path` and occluded
+  decoys. passmesh fills field by field and requires
   the field's center point to hit-test to itself. This is conservative: an
   unusual overlay may cause a false rejection, and only the center point is
   tested.
@@ -108,10 +109,9 @@ pending request and any resolve already underway.
   import and `postMessage` sign-in helpers, with DuckDuckGo signup URLs. The
   toggles and config overrides above keep them unreachable; tests confirm no
   such messages or requests at runtime.
-- **Test-only code stays out of production.** `src/harness/` and
-  `src/background/fake-provider.ts` are for test builds only; the audit fails if
-  either, the capture message types or `__passmeshStats` appear in the
-  production bundle.
+- **Test-only code stays out of production.** `src/background/fake-provider.ts`
+  is for test builds only; the audit fails if it, the fixture configuration or
+  `__passmeshStats` appears in the production bundle.
 - Upstream turns on form-analysis console logging when the page sets
   `sessionStorage['ddg-autofill-debug']`. It logs to the content script's
   console, which the page cannot read. Low risk; a narrow patch could remove it.
@@ -132,21 +132,3 @@ pending request and any resolve already underway.
 - Headless Chromium rejects `action.openPopup`, so tests open `popup.html` as a
   tab. Use `pnpm run demo` to check it headed. If it fails, the request waits
   for the toolbar button until it expires.
-
-## Notes for future capture and cards
-
-The test-only harness (`dist/harness`) re-enables upstream paths to observe
-them:
-
-- **Capture.** With `credentials_saving` and `partial_form_saves` on, upstream
-  emits `storeFormData` with trigger `formSubmission` for submitted login and
-  signup forms (email as `username`, new password as `password`), and
-  `partialSave` for a username-only first step. Upstream has no success
-  detection, deduplication, reconciliation or persistence; those live in
-  DuckDuckGo's native apps, so a future writer must build all of them.
-  `passwordGeneration` was not exercised because it needs upstream's tooltip.
-- **Cards.** Upstream filled name, number, month (`<select>`), two-digit year
-  and CVV on a synthetic checkout. Card fields get no inline icon, though the
-  click area works. Before enabling cards, filter popup candidates by entry kind
-  and enforce a CVV policy in passmesh, because upstream fills CVV whenever the
-  field exists.

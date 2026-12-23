@@ -43,25 +43,31 @@ export function fieldRow(context: FieldContext, name: string): HTMLDivElement {
   return row;
 }
 
-async function readField(source: FieldSource, fieldName: string, passphrase: string | null): Promise<string | null> {
+/** A value read for one use. A one-time code also has the time when it expires. */
+type FieldValue = { value: string; expiresAt?: number };
+
+async function readField(
+  source: FieldSource,
+  fieldName: string,
+  passphrase: string | null,
+): Promise<FieldValue | null> {
   const type = 'entryId' in source ? 'passmesh:read-field' : 'passmesh:read-local-field';
   const response = await send({ type, ...source, fieldName, passphrase }).catch(() => null);
-  const valid = isRecord(response) && response.name === fieldName && typeof response.value === 'string';
-  return valid ? (response.value as string) : null;
+  return isRecord(response) && response.name === fieldName ? (response as FieldValue) : null;
 }
 
 async function copyField(context: FieldContext, name: string): Promise<void> {
   const grant = await authorizeSecret(context.unlockHost, 'copy this field');
   if (grant === null) return;
-  const text = await readField(context.source, name, grant.passphrase);
-  if (text === null) {
+  const field = await readField(context.source, name, grant.passphrase);
+  if (field === null) {
     context.status.textContent = 'Could not copy this field. Check the passphrase or sync again.';
     return;
   }
   if (grant.passphrase !== null) announceSessionChange();
   try {
     // Not cleared later: the browser cannot guarantee clearing the clipboard.
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(field.value);
   } catch {
     context.status.textContent = 'Could not copy to the clipboard.';
     return;
@@ -89,8 +95,8 @@ async function revealField(context: FieldContext, name: string, controls: FieldC
   context.status.textContent = '';
   const grant = await authorizeSecret(context.unlockHost, 'reveal this field');
   if (grant === null) return;
-  const text = await readField(context.source, name, grant.passphrase);
-  if (text === null) {
+  const field = await readField(context.source, name, grant.passphrase);
+  if (field === null) {
     context.status.textContent = 'Could not reveal this field. Check the passphrase or sync again.';
     return;
   }
@@ -101,7 +107,7 @@ async function revealField(context: FieldContext, name: string, controls: FieldC
     context.status.textContent = 'The secret key session expired. Unlock again and retry.';
     return;
   }
-  showValue(controls, text, lifetime);
+  showValue(controls, field.value, Math.min(lifetime, (field.expiresAt ?? Infinity) - Date.now()));
 }
 
 async function revealLifetime(): Promise<number> {
@@ -110,6 +116,9 @@ async function revealLifetime(): Promise<number> {
   const expiresAt = session.timeoutMs === 0 ? Date.now() + ONE_TIME_REVEAL_MS : session.expiresAt;
   return Math.min(MAX_REVEAL_MS, Math.max(0, expiresAt - Date.now()));
 }
+
+/** The timer that hides each revealed value; a new reveal replaces it. */
+const hideTimers = new WeakMap<HTMLInputElement, number>();
 
 function showValue(controls: FieldControls, text: string, lifetime: number): void {
   controls.value.value = text;
@@ -121,7 +130,11 @@ function showValue(controls: FieldControls, text: string, lifetime: number): voi
     `Hide ${controls.value.getAttribute('aria-label')?.replace(/ value$/, '') ?? 'field'}`,
   );
   controls.copy.disabled = false;
-  window.setTimeout(() => hideValue(controls), lifetime);
+  window.clearTimeout(hideTimers.get(controls.value));
+  hideTimers.set(
+    controls.value,
+    window.setTimeout(() => hideValue(controls), lifetime),
+  );
 }
 
 function hideValue(controls: FieldControls): void {

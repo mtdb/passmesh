@@ -151,20 +151,27 @@ test('shared Core format fixtures parse catalog, entry and proposal files and re
       `entry fixture should reject: ${name}`,
     );
   }
+  const plain = new TextEncoder().encode(JSON.stringify(catalog));
+  assert.equal(parseCatalog(plain, deviceId).generation, catalog.generation);
+  assert.throws(() => parseCatalog(new Uint8Array([0xef, 0xbb, 0xbf, ...plain]), deviceId), 'a byte order mark');
 });
 
 test('TOTP follows every shared vector and rejects invalid inputs', async () => {
   const { otpCode } = await load('../src/core/otp.ts');
   const vectors = JSON.parse(await readFile(new URL('../../testdata/otp/vectors.json', import.meta.url), 'utf8'));
   for (const { value, time, code } of vectors.codes) {
-    assert.equal(await otpCode(value, new Date(time * 1000)), code, value);
+    assert.equal((await otpCode(value, new Date(time * 1000))).code, code, value);
   }
   for (const value of vectors.rejected) {
     await assert.rejects(otpCode(value, new Date(59_000)), value);
   }
   const sixtySeconds = 'otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60';
-  assert.equal(await otpCode(sixtySeconds, new Date(59_999)), await otpCode(sixtySeconds, new Date(0)));
-  assert.notEqual(await otpCode(sixtySeconds, new Date(60_000)), await otpCode(sixtySeconds, new Date(0)));
+  const first = await otpCode(sixtySeconds, new Date(0));
+  assert.equal(first.expiresAt, 60_000);
+  assert.deepEqual(await otpCode(sixtySeconds, new Date(59_999)), first);
+  const second = await otpCode(sixtySeconds, new Date(60_000));
+  assert.notEqual(second.code, first.code);
+  assert.equal(second.expiresAt, 120_000);
 });
 
 test('entry text follows every shared vector', async () => {
@@ -186,11 +193,21 @@ test('repository identifiers are normalized and reject untrusted hosts/paths', a
   assert.deepEqual(parseRepository('https://github.com/acme/vault.git'), { owner: 'acme', name: 'vault' });
   assert.deepEqual(parseRepository('acme/vault'), { owner: 'acme', name: 'vault' });
   assert.deepEqual(parseRepository('https://github.com/acme/vault_name.git'), { owner: 'acme', name: 'vault_name' });
+  for (const name of ['.dotfiles', 'vault_', '-vault-', 'a..b', 'a'.repeat(100)])
+    assert.deepEqual(parseRepository(`acme_corp/${name}`), { owner: 'acme_corp', name });
+  assert.deepEqual(parseRepository(' acme/vault\n'), { owner: 'acme', name: 'vault' });
   for (const value of [
     'https://evil.example/acme/vault',
     'https://user@github.com/acme/vault',
     'acme/../vault',
     'acme/vault/extra',
+    'acme/.',
+    'acme/..',
+    'acme/',
+    'acme/%2e%2e',
+    'https://github.com/acme/%2e%2e',
+    '-acme/vault',
+    `acme/${'a'.repeat(101)}`,
   ])
     assert.throws(() => parseRepository(value));
 });
@@ -829,6 +846,7 @@ async function assertBackgroundRejections(harness, fixture) {
   const { background, storage, fetchState } = harness;
   const { sample, temp, catalogCipher } = fixture;
   const accepted = structuredClone(Object.fromEntries(storage));
+  const { generation } = storage.get('passmesh.rollback.v1');
   for (const signer of ['signed-by-ck', 'signed-by-sk']) {
     fetchState.currentCatalog = new Uint8Array(
       await readFile(join(temp, 'rejected', signer, 'catalogs', `${sample.reader_id}.pgp`)),
@@ -839,7 +857,7 @@ async function assertBackgroundRejections(harness, fixture) {
       { ok: false, status: 'error', reason: 'catalog-decryption' },
       `${signer} must be rejected`,
     );
-    assert.equal(background.syncedCatalog(), null, 'failed sync must release no catalog');
+    assert.equal(background.syncedCatalog().generation, generation, 'the last verified catalog stays in use');
     assert.deepEqual(
       Object.fromEntries(storage),
       accepted,
@@ -848,13 +866,35 @@ async function assertBackgroundRejections(harness, fixture) {
   }
   fetchState.currentCatalog = catalogCipher;
   await assertFullStorageFailsClosed(harness);
+  await assertUnverifiableCacheFailsClosed(harness, fixture);
   storage.delete('passmesh.rollback.v1');
   assert.deepEqual(
     await background.syncVault(),
     { ok: false, status: 'error', reason: 'rollback' },
     'missing rollback state after prior sync must fail closed',
   );
+  assert.equal(background.syncedCatalog(), null, 'without rollback state the cache is not used either');
   assert.equal(storage.has('passmesh.rollback.v1'), false, 'failed sync must not write a replacement rollback record');
+}
+
+/** The cache is only a fallback for a failed sync if it passes every check again. */
+async function assertUnverifiableCacheFailsClosed(harness, fixture) {
+  const { background, storage, fetchState } = harness;
+  const { sample, temp, format, catalogCipher } = fixture;
+  const saved = structuredClone(Object.fromEntries(storage));
+  const forged = await readFile(join(temp, 'rejected', 'signed-by-sk', 'catalogs', `${sample.reader_id}.pgp`));
+  const key = 'passmesh.catalog-cache.v1';
+  const ciphertext = forged.toString('base64');
+  fetchState.currentCatalog = new Uint8Array([1, 2, 3]);
+  // First the forged bytes alone, then with a matching hash in both records.
+  for (const catalogHash of [saved[key].catalogHash, await format.sha256(new Uint8Array(forged))]) {
+    storage.set(key, { ...saved[key], ciphertext, catalogHash });
+    storage.set('passmesh.rollback.v1', { ...saved['passmesh.rollback.v1'], catalogHash });
+    assert.equal((await background.syncVault()).ok, false);
+    assert.equal(background.syncedCatalog(), null, 'an altered cache must not be used');
+  }
+  for (const [name, value] of Object.entries(saved)) storage.set(name, value);
+  fetchState.currentCatalog = catalogCipher;
 }
 
 /** Without unlimitedStorage, a catalog over the 10 MB quota reports a storage error and changes nothing. */
@@ -867,7 +907,11 @@ async function assertFullStorageFailsClosed(harness) {
   } finally {
     readState.quotaExceeded = false;
   }
-  assert.equal(background.syncedCatalog(), null, 'an unsaved sync must release no catalog');
+  assert.deepEqual(
+    background.syncedCatalog()?.generation,
+    before['passmesh.rollback.v1'].generation,
+    'the saved catalog stays in use',
+  );
   assert.deepEqual(Object.fromEntries(storage), before, 'rollback state and cache stay unchanged');
 }
 
@@ -1110,7 +1154,6 @@ test('broker drops in-flight authorization after a newer request or sync invalid
     });
     const releases = [];
     const provider = {
-      availability: () => ({ username: true, password: false, totp: false }),
       candidates: () => [{ entryId: 'entry-one', label: 'example/login' }],
       allEntries: () => [{ entryId: 'entry-one', label: 'example/login' }],
       resolve: () => {
@@ -1121,7 +1164,7 @@ test('broker drops in-flight authorization after a newer request or sync invalid
         });
       },
     };
-    broker.startBroker({ provider, fields: ['username', 'password', 'totp'] });
+    broker.startBroker({ provider });
     const pageSender = {
       id: 'test-extension',
       tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
@@ -1187,12 +1230,11 @@ test('broker rejects provider values outside the fields requested by the user', 
   try {
     const broker = await load('../src/background/broker.ts');
     const provider = {
-      availability: () => ({ username: true, password: true, totp: false }),
       candidates: () => [{ entryId: 'entry-one', label: 'example/login' }],
       allEntries: () => [{ entryId: 'entry-one', label: 'example/login' }],
       resolve: async () => ({ username: 'synthetic-user', password: 'synthetic-password' }),
     };
-    broker.startBroker({ provider, fields: ['username', 'password', 'totp'] });
+    broker.startBroker({ provider });
     const pageSender = {
       id: 'test-extension',
       tab: { id: 1, windowId: 1, url: 'https://example.test/login' },
@@ -1292,10 +1334,26 @@ test('Passmesh provider requires an exact local origin binding and verified cata
       { entryId: otherId, label: 'example/backup' },
     ]);
     assert.deepEqual(provider.candidates('https://sub.example.test'), []);
-    assert.deepEqual(provider.availability('https://example.test'), { username: true, password: true, totp: false });
     assert.deepEqual(await provider.resolve(id, 'https://example.test', ['username']), { username: 'synthetic-user' });
     assert.equal(await provider.resolve(id, 'https://other.test', ['username']), null);
     assert.equal(readCount(), 1);
+    const { readEntry } = reader;
+    reader.readEntry = async (entryId) => {
+      const entry = await readEntry(entryId);
+      return {
+        ...entry,
+        fields: [
+          { name: 'username', value: '' },
+          { name: 'password', value: 'synthetic-password' },
+          { name: 'otp', value: '' },
+        ],
+      };
+    };
+    assert.deepEqual(
+      await provider.resolve(id, 'https://example.test', ['username', 'password', 'totp']),
+      { password: 'synthetic-password' },
+      'an empty value does not stop the other fields',
+    );
 
     catalog.entries[0].path = 'example/renamed';
     await provider.refresh();

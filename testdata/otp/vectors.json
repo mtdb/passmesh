@@ -28,7 +28,11 @@
     {"value": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ====", "time": 59, "code": "287082"},
     {"value": "OTPAUTH://TOTP/Example:someone?issuer=Example&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "time": 59, "code": "287082"},
     {"value": "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=6&period=30&algorithm=SHA1", "time": 59, "code": "287082"},
-    {"value": "otpauth://totp/x?period=60&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "time": 118, "code": "287082"}
+    {"value": "otpauth://totp/x?period=60&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "time": 118, "code": "287082"},
+    {"value": "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&algorithm=&digits=&period=", "time": 59, "code": "263420"},
+    {"value": "GEZDGNBVGY3TQOJQGEZDGNBVGZ", "time": 59, "code": "970934"},
+    {"value": "JBSWY3DPEB", "time": 59, "code": "396889"},
+    {"value": "GEZDGNBVGY3TQOJQ\nGEZDGNBVGY3TQOJQ\r\n", "time": 59, "code": "287082"}
   ],
   "rejected": [
     "",

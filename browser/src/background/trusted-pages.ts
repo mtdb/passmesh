@@ -16,7 +16,7 @@ import type { PassmeshCredentialProvider } from './passmesh-provider.js';
 import { parseChangeRequest } from './proposal-routes.js';
 import { changePendingOrigin, currentPending, isPendingLoaded, loadPending, pendingViews } from './proposal-state.js';
 import { resetLocalEnrollment } from './reset.js';
-import { hasRouteKeys } from './route-keys.js';
+import { hasRouteKeys, isExtensionPage } from './route-keys.js';
 import { downloadSiteIcon } from './site-icon.js';
 import { discardChange, resendChange, submitChange } from './submission.js';
 import {
@@ -42,7 +42,7 @@ type Route = {
   handle: (message: Message, epoch: number) => Promise<unknown>;
 };
 
-const TRUSTED_PAGES = new Set(['/popup.html', '/options.html']);
+const TRUSTED_PAGES = ['/popup.html', '/options.html'];
 const ENROLLMENT_KEYS = [
   'repository',
   'token',
@@ -52,18 +52,6 @@ const ENROLLMENT_KEYS = [
   'passphrase',
   'confirmPassphrase',
 ] as const;
-const extensionOrigin = new URL(chrome.runtime.getURL('/')).origin;
-
-/** The toolbar popup and the options page, identified by browser metadata. */
-function isTrustedPageSender(sender: chrome.runtime.MessageSender): boolean {
-  if (sender.id !== chrome.runtime.id || sender.url === undefined) return false;
-  try {
-    const url = new URL(sender.url);
-    return url.origin === extensionOrigin && TRUSTED_PAGES.has(url.pathname);
-  } catch {
-    return false;
-  }
-}
 
 function knownEntry(entryId: unknown): entryId is string {
   return isUuid(entryId) && syncedCatalog()?.entries.some((entry) => entry.id === entryId) === true;
@@ -96,9 +84,7 @@ async function listChanges(catalog: Catalog | null, epoch: number): Promise<Chan
 }
 
 async function unlock(message: Message): Promise<unknown> {
-  if (!isPassphrase(message.passphrase)) return { ok: false };
-  invalidatePendingAuthorization();
-  return unlockVault(message.passphrase);
+  return isPassphrase(message.passphrase) ? unlockVault(message.passphrase) : { ok: false };
 }
 
 /** The passphrase of a read, null while a timed unlock holds, or undefined if it is not valid. */
@@ -116,8 +102,8 @@ async function readField(
   const passphrase = readPassphrase(message);
   if (source === null || typeof fieldName !== 'string' || passphrase === undefined) return null;
   const epoch = currentReadEpoch();
-  const value = await readFieldValue(source, fieldName, passphrase);
-  return value === null || epoch !== currentReadEpoch() ? null : { name: fieldName, value };
+  const field = await readFieldValue(source, fieldName, passphrase);
+  return field === null || epoch !== currentReadEpoch() ? null : { name: fieldName, ...field };
 }
 
 /** The approved entry for the editor, with the hash of this version as the base of a change to it. */
@@ -158,7 +144,7 @@ function routeFor(
   message: unknown,
   sender: chrome.runtime.MessageSender,
 ): { message: Message; route: Route } | null {
-  if (!isTrustedPageSender(sender) || !isRecord(message) || typeof message.type !== 'string') return null;
+  if (!isExtensionPage(sender, TRUSTED_PAGES) || !isRecord(message) || typeof message.type !== 'string') return null;
   const route = Object.hasOwn(routes, message.type) ? routes[message.type] : undefined;
   if (route === undefined) return null;
   return hasRouteKeys(message, route.keys, route.optionalKeys) ? { message, route } : null;
@@ -231,7 +217,7 @@ export class TrustedPages {
 
   async reset(): Promise<unknown> {
     const result = await runReset(() =>
-      resetLocalEnrollment(true, {
+      resetLocalEnrollment({
         quiesce: async () => {
           this.invalidateFills();
           await quiesceVault();

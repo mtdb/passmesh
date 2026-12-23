@@ -1,5 +1,5 @@
 // Conventional login: detection, trusted selection, exact fill, no auto-submit,
-// and no secret released before the user selects an entry (plan B01, B08, B10).
+// and no secret released before the user selects an entry.
 import {
   ALPHA,
   choose,

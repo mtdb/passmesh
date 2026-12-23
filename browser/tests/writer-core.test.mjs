@@ -35,6 +35,11 @@ test('writer catalog outcomes reject invalid and excessive records', async () =>
       { seq: 7, status: 'conflict' },
       { seq: 7, status: 'rejected' },
     ],
+    [
+      { seq: 7, status: 'applied' },
+      { seq: 6, status: 'conflict' },
+    ],
+    [{ seq: 0, status: 'applied' }],
     [{ seq: 7, status: 'unknown' }],
     Array.from({ length: 101 }, (_, index) => ({ seq: index + 1, status: 'applied' })),
   ];

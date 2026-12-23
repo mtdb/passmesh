@@ -1,4 +1,4 @@
-// Compatibility scenarios from the M0 task list (plan B02, B03, B04).
+// Compatibility scenarios: dynamic, framed, shadow DOM, multi-step and TOTP logins.
 import { createHmac } from 'node:crypto';
 import {
   ALPHA,

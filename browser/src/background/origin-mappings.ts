@@ -14,10 +14,11 @@ function invalidMappings(): never {
   throw new Error('origin mappings are invalid');
 }
 
-/** Trusted extension-profile storage for explicit per-entry HTTPS bindings. */
+/**
+ * Trusted extension-profile storage for explicit per-entry HTTPS bindings. Call the methods that
+ * change it only while the worker's queue is held, which orders them.
+ */
 export class OriginMappingStore {
-  private serial: Promise<void> = Promise.resolve();
-
   async list(): Promise<OriginMapping[]> {
     const raw = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
     if (raw === undefined) return [];
@@ -30,7 +31,7 @@ export class OriginMappingStore {
 
   async set(origin: string, entryId: string, entryPath: string): Promise<void> {
     const mapping = parseMapping({ origin, entryId, entryPath });
-    await this.mutate(async (current) => {
+    await this.mutate((current) => {
       const next = current.filter((item) => item.origin !== mapping.origin || item.entryId !== mapping.entryId);
       return [...next, mapping];
     });
@@ -39,39 +40,26 @@ export class OriginMappingStore {
   async remove(origin: string, entryId: string): Promise<void> {
     const canonical = canonicalHttpsOrigin(origin);
     if (!isUuid(entryId)) invalidMapping();
-    await this.mutate(async (current) =>
-      current.filter((item) => item.origin !== canonical || item.entryId !== entryId),
-    );
+    await this.mutate((current) => current.filter((item) => item.origin !== canonical || item.entryId !== entryId));
   }
 
   /** Drops links whose entry left the catalog or changed path; returns the links that remain. */
   async removeStale(catalogEntries: ReadonlyArray<{ id: string; path: string }>): Promise<OriginMapping[]> {
     const currentEntries = new Map(catalogEntries.map(({ id, path }) => [id, path]));
-    return this.mutate(async (current) =>
+    return this.mutate((current) =>
       current.filter((mapping) => currentEntries.get(mapping.entryId) === mapping.entryPath),
     );
   }
 
-  /** Applies `update` to the stored list, one mutation at a time, writing only when it changed. */
-  private async mutate(update: (current: OriginMapping[]) => Promise<OriginMapping[]>): Promise<OriginMapping[]> {
-    let release!: () => void;
-    const previous = this.serial;
-    this.serial = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      const current = await this.list();
-      const next = await update(current);
-      if (JSON.stringify(next) !== JSON.stringify(current)) await chrome.storage.local.set({ [STORAGE_KEY]: next });
-      return next;
-    } finally {
-      release();
-    }
+  /** Applies `update` to the stored list, writing only when it changed. */
+  private async mutate(update: (current: OriginMapping[]) => OriginMapping[]): Promise<OriginMapping[]> {
+    const current = await this.list();
+    const next = update(current);
+    if (JSON.stringify(next) !== JSON.stringify(current)) await chrome.storage.local.set({ [STORAGE_KEY]: next });
+    return next;
   }
 }
 
-/** The one store of the worker; its queue orders every change to the stored list. */
 export const originMappings = new OriginMappingStore();
 
 function isCanonicalHttpsUrl(url: URL, value: string): boolean {

@@ -68,9 +68,14 @@ async function showTab(home: Home, tab: Tab): Promise<void> {
   if (home.active !== tab) return;
   home.catalog = catalog;
   for (const name of ['site', 'entries'] as const) home.tabs[name].setAttribute('aria-selected', String(name === tab));
+  const { panel, origin, faviconPage } = home;
   if (tab === 'site')
-    await renderSiteTab(home.panel, home.catalog, home.origin, home.faviconPage, '', () => {
-      renderSiteEntryEditor(home.panel, home.origin, () => void showTab(home, 'site'));
+    await renderSiteTab({
+      panel,
+      catalog,
+      origin,
+      faviconPage,
+      createEntry: () => renderSiteEntryEditor(panel, origin, () => void showTab(home, 'site')),
     });
   else renderEntriesTab(home.panel, home.catalog);
 }
