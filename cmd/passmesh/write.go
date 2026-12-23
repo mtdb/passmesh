@@ -308,26 +308,37 @@ func (a *app) edit(c *call) error {
 					return err
 				}
 			}
-			switch {
-			case format.SameFields(current, edited):
-				return nil
-			case !format.SameFields(current, original):
-				return errors.New("the entry has changed since it was opened; nothing was replaced")
-			}
-			return edit.SetFields(path, edited)
+			return replaceFields(edit, path, original, current, edited)
 		})
 	}
 	err := publish()
 	// The typed text exists only here, so it is kept until it is published or
 	// given up.
 	for err != nil && edited != nil && !c.has("stdin") {
-		again, askErr := a.confirm(fmt.Sprintf("%v\nTry again to publish your changes?", err))
-		if askErr != nil || !again {
+		if !a.tryAgain(fmt.Sprintf("%v\nTry again to publish your changes?", err)) {
 			return err
 		}
 		err = publish()
 	}
 	return err
+}
+
+// tryAgain asks whether to repeat a failed step. Without an answer it is no, so
+// that the caller reports the failure itself.
+func (a *app) tryAgain(question string) bool {
+	yes, err := a.confirm(question)
+	return err == nil && yes
+}
+
+// replaceFields stores edited, unless the entry is no longer the original one.
+func replaceFields(edit *vault.Edit, path string, original, current, edited []format.Field) error {
+	switch {
+	case format.SameFields(current, edited):
+		return nil
+	case !format.SameFields(current, original):
+		return errors.New("the entry has changed since it was opened; nothing was replaced")
+	}
+	return edit.SetFields(path, edited)
 }
 
 // editedFields reads the new fields from stdin or from the user's editor.
@@ -347,8 +358,7 @@ func (a *app) editedFields(old []format.Field, stdin bool) ([]format.Field, erro
 		if err == nil {
 			return fields, nil
 		}
-		again, askErr := a.confirm(fmt.Sprintf("%v. Edit the text again?", err))
-		if askErr != nil || !again {
+		if !a.tryAgain(fmt.Sprintf("%v. Edit the text again?", err)) {
 			return nil, err
 		}
 	}

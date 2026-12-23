@@ -56,7 +56,7 @@ func (r Remote) Endpoint() (*transport.Endpoint, transport.AuthMethod, error) {
 	if user == "" {
 		user = "git"
 	}
-	return endpoint, &deviceAuth{user: user, key: r.Key, hostKeys: r.HostKeys}, nil
+	return endpoint, &deviceAuth{user: user, key: r.Key, hostKeys: r.HostKeys, timeout: connectTimeout}, nil
 }
 
 // timedClient applies connectTimeout, because go-git limits only the TCP
@@ -102,6 +102,7 @@ type deviceAuth struct {
 	user     string
 	key      ssh.Signer
 	hostKeys []ssh.PublicKey
+	timeout  time.Duration
 }
 
 func (a *deviceAuth) Name() string   { return "passmesh-device-key" }
@@ -113,7 +114,7 @@ func (a *deviceAuth) ClientConfig() (*ssh.ClientConfig, error) {
 		Auth:              []ssh.AuthMethod{ssh.PublicKeys(a.key)},
 		HostKeyCallback:   a.checkHostKey,
 		HostKeyAlgorithms: algorithms(a.hostKeys),
-		Timeout:           connectTimeout,
+		Timeout:           a.timeout,
 	}, nil
 }
 

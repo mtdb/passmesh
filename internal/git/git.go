@@ -226,11 +226,8 @@ func (r *Repo) List(commit string) ([]File, error) {
 // regular file.
 func parseFile(line string) (File, bool) {
 	meta, path, ok := strings.Cut(line, "\t")
-	fields := strings.Fields(meta)
-	if !ok || len(fields) != 3 || fields[0] != "100644" || fields[1] != "blob" {
-		return File{}, false
-	}
-	return File{Path: path, OID: fields[2]}, true
+	oid, regular := strings.CutPrefix(meta, "100644 blob ")
+	return File{Path: path, OID: oid}, ok && regular
 }
 
 // Read returns one file of commit. In a partial repository it downloads the

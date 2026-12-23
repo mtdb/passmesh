@@ -13,19 +13,9 @@ func (a *app) syncInbox(client *vault.Client, url string, apply bool) error {
 	if err := client.FetchInboxes(); err != nil {
 		return err
 	}
-	count, err := client.PendingProposalCount()
-	if err != nil || count == 0 {
+	review, err := a.reviewWanted(client, apply)
+	if err != nil || !review {
 		return err
-	}
-	if !apply {
-		if !a.interactive() {
-			a.note("Pending proposals: %d. Run sync interactively or use --apply-inbox.", count)
-			return nil
-		}
-		yes, err := a.confirm(fmt.Sprintf("There are %d pending proposals. Review them?", count))
-		if err != nil || !yes {
-			return err
-		}
 	}
 	sk, err := a.sk(client)
 	if err != nil {
@@ -37,6 +27,22 @@ func (a *app) syncInbox(client *vault.Client, url string, apply bool) error {
 		return err
 	}
 	return a.applyInbox(m, apply)
+}
+
+// reviewWanted reports whether there are proposals that the user wants to review.
+func (a *app) reviewWanted(client *vault.Client, apply bool) (bool, error) {
+	count, err := client.PendingProposalCount()
+	if err != nil || count == 0 {
+		return false, err
+	}
+	if apply {
+		return true, nil
+	}
+	if !a.interactive() {
+		a.note("Pending proposals: %d. Run sync interactively or use --apply-inbox.", count)
+		return false, nil
+	}
+	return a.confirm(fmt.Sprintf("There are %d pending proposals. Review them?", count))
 }
 
 // applyInbox shows the pending proposals and applies the valid ones. It asks

@@ -20,45 +20,49 @@ type verifiedProposal struct {
 const unexpectedFileReason = "unexpected file on inbox branch"
 
 // verifyInboxBranch returns the readable proposals of a branch and an issue
-// for each file or branch problem. Unreadable files are rejected one by one, so
-// a single bad file never blocks the device's other proposals.
+// for each file or branch problem.
 func (m *Master) verifyInboxBranch(deviceID, tip string, device *format.Device) (batch []verifiedProposal, issues []ProposalSummary, err error) {
 	files, err := m.repo.List(tip)
 	notRegular := errors.Is(err, git.ErrNotRegular)
 	if err != nil && !notRegular {
 		return nil, nil, err
 	}
-	reject := func(reason string) {
-		issues = append(issues, ProposalSummary{DeviceID: deviceID, Reason: reason, Status: "rejected"})
-	}
 	if reason := inboxBranchReason(files, device); reason != "" {
-		reject(reason)
-		return nil, issues, nil
+		return nil, []ProposalSummary{{DeviceID: deviceID, Reason: reason, Status: "rejected"}}, nil
 	}
 	writer, err := crypto.ParsePublic(device.SK)
 	if err != nil {
 		return nil, nil, err
 	}
 	proposals := proposalFiles(files)
-	unexpected := notRegular || len(proposals) < len(files)
-	for _, file := range proposals {
-		item, readable := m.readInboxProposal(deviceID, tip, file.Path, writer)
-		if !readable {
-			item.summary.Status = "rejected"
-			issues = append(issues, item.summary)
-			continue
-		}
-		if unexpected {
-			// Every proposal of the branch is rejected, but keeps an outcome, so
-			// that the device learns that it was not applied.
-			item.summary.Reason = unexpectedFileReason
-		}
-		batch = append(batch, item)
-	}
-	if unexpected {
-		reject(unexpectedFileReason)
+	batch, issues = m.readInboxProposals(deviceID, tip, proposals, writer)
+	if notRegular || len(proposals) < len(files) {
+		rejectAll(batch, unexpectedFileReason)
+		issues = append(issues, ProposalSummary{DeviceID: deviceID, Reason: unexpectedFileReason, Status: "rejected"})
 	}
 	return batch, issues, nil
+}
+
+// readInboxProposals rejects unreadable files one by one, so a single bad file
+// never blocks the device's other proposals.
+func (m *Master) readInboxProposals(deviceID, tip string, files []git.File, writer *crypto.PublicKey) (batch []verifiedProposal, issues []ProposalSummary) {
+	for _, file := range files {
+		item, readable := m.readInboxProposal(deviceID, tip, file.Path, writer)
+		if readable {
+			batch = append(batch, item)
+		} else {
+			issues = append(issues, item.summary)
+		}
+	}
+	return batch, issues
+}
+
+// rejectAll keeps the proposals in the batch, so that they get an outcome and
+// the device learns that they were not applied.
+func rejectAll(batch []verifiedProposal, reason string) {
+	for i := range batch {
+		batch[i].summary.Reason = reason
+	}
 }
 
 func proposalFiles(files []git.File) []git.File {
@@ -83,23 +87,23 @@ func inboxBranchReason(files []git.File, device *format.Device) string {
 // summary is set.
 func (m *Master) readInboxProposal(deviceID, tip, path string, writer *crypto.PublicKey) (item verifiedProposal, readable bool) {
 	id := strings.TrimSuffix(strings.TrimPrefix(path, "proposals/"), ".pgp")
-	item.summary = ProposalSummary{DeviceID: deviceID, ProposalID: id}
+	unreadable := func(reason string) (verifiedProposal, bool) {
+		return verifiedProposal{summary: ProposalSummary{DeviceID: deviceID, ProposalID: id, Reason: reason, Status: "rejected"}}, false
+	}
 	cipher, err := m.repo.Read(tip, path, format.MaxEntrySize+format.CipherOverhead)
 	if err != nil {
-		item.summary.Reason = "proposal cannot be read"
-		return item, false
+		return unreadable("proposal cannot be read")
 	}
 	plain, err := crypto.OpenProposal(cipher, m.sk, writer, format.MaxEntrySize)
 	if err != nil {
-		item.summary.Reason = "proposal verification failed"
-		return item, false
+		return unreadable("proposal verification failed")
 	}
 	var p format.Proposal
-	if format.Decode(plain, format.MaxEntrySize, &p) != nil || p.DeviceID != deviceID || p.ID != id || p.Seq < 1 || p.Seq > 1<<53-1 {
-		item.summary.Reason = "invalid proposal"
-		return item, false
+	if format.Decode(plain, format.MaxEntrySize, &p) != nil || !identifies(p, deviceID, id) {
+		return unreadable("invalid proposal")
 	}
-	item.proposal, item.summary.Seq = p, p.Seq
+	item.proposal = p
+	item.summary = ProposalSummary{DeviceID: deviceID, ProposalID: id, Seq: p.Seq}
 	if p.Check() != nil {
 		// Show no operation or path that failed validation, because they could
 		// hold control characters meant for the master's terminal.
@@ -108,4 +112,10 @@ func (m *Master) readInboxProposal(deviceID, tip, path string, writer *crypto.Pu
 		item.summary.Operation, item.summary.Path = p.Op, p.Entry.Path
 	}
 	return item, true
+}
+
+// identifies reports whether p names its own device and file, and has a
+// sequence number that every client can represent.
+func identifies(p format.Proposal, deviceID, id string) bool {
+	return p.DeviceID == deviceID && p.ID == id && p.Seq >= 1 && p.Seq <= 1<<53-1
 }

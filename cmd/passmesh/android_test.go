@@ -114,7 +114,7 @@ func TestDeviceCodeWithoutRemote(t *testing.T) {
 	contains(t, "error", master.stderr, "remote add")
 }
 
-func TestRequestAsText(t *testing.T) {
+func TestDeviceAddFromText(t *testing.T) {
 	t.Parallel()
 	remote, master, fingerprint := newVault(t)
 	reader := newMachine(t)
@@ -127,12 +127,8 @@ func TestRequestAsText(t *testing.T) {
 		t.Error("a join code was shown for a CLI reader")
 	}
 	master.fails(exitVerify, "device", "add", format.RequestPrefix+"!!", "--force")
-}
 
-// --group replaces the group that the request suggests.
-func TestDeviceAddGroupReplacesSuggestion(t *testing.T) {
-	t.Parallel()
-	_, master, _ := newVault(t)
+	// --group replaces the group that the request suggests.
 	master.ok("group", "add", "work")
 	master.ok("group", "add", "private")
 	enrollment, err := mobile.EnrollWithAccess(t.TempDir(), "Pixel", "private", "read", []byte("p"))
