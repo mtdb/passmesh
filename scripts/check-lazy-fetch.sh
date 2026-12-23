@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Measure how a Git host serves a partial clone and lazy blob fetches through
-# a read-only deploy key. See "Open questions" in docs/core.md.
+# a read-only deploy key.
 #
 # Use a throwaway private repository that holds a vault with synthetic data and
 # at least two entries, and a throwaway key without write access.

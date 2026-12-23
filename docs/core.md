@@ -1,20 +1,18 @@
 # passmesh Core
 
-**Status:** first release, 20 December 2026.
-
 passmesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
 
 This document defines what every client shares: the security model, keys, file format and publishing rules. Each client has its own document:
 
-| Document | Status |
+| Document | Roles |
 | --- | --- |
-| [Linux CLI](linux-cli.md) | First release; master and reader |
+| [Linux CLI](linux-cli.md) | Master and reader |
 | [Android app](android.md) | Writer and reader |
 | [Browser extension](browser-extension.md) | Writer and reader over the GitHub API |
 
 The clients share one version and are released together; see [Releases](release.md).
 
-MUST marks a requirement. Everything here is decided.
+MUST marks a requirement.
 
 ## 1. Model
 
@@ -248,7 +246,7 @@ A new device gives this file to the master (section 8). It never enters the repo
 
 `ssh_key` is optional: the device's SSH public key, which the master shows so that the user can register it as a deploy key. Writer credentials need write access to the repository; Git hosting cannot limit them to one branch. It has no comment, because comments often name the user or host. `access: write` asks for write access; the master decides.
 
-`group` is optional for older clients. A new Android client includes the access group selected by the user. The master creates it if it does not exist. Reusing an existing group requires explicit confirmation because the device gains access to every entry shared with that group. The request only suggests the group; the master remains the authority that creates it and assigns the device.
+`group` is optional: the access group that the user of the new device suggests. The master decides, and can choose other groups instead. It creates the suggested group if it does not exist. Reusing an existing group requires explicit confirmation because the device gains access to every entry shared with that group.
 
 As text, for copying between devices, a request is `passmesh-request:` followed by the file in unpadded base64url. The request code is computed from the decoded file.
 
@@ -272,7 +270,7 @@ As text, for copying between devices, a request is `passmesh-request:` followed 
 4. To open an entry, find its path in the catalog, fetch `entries/<id>.pgp` and compare its SHA-256 with the catalog.
 5. Decrypt the entry with SK and verify it. Check that `kind` is right, and that `id`, `path` and the field names match the catalog.
 
-Any failed check is an error. A client MUST NOT fall back to another commit.
+Any failed check is an error. A client MUST NOT fall back to another commit. After a sync that failed for any reason, it may keep using the version it last accepted, which it verifies again when it loads it, and MUST show the error.
 
 The saved generation MUST be kept outside the Git cache, so that clearing the cache does not disable this protection.
 
@@ -307,6 +305,8 @@ A writer keeps one record for each of its proposals, outside the Git cache, from
 | Outgoing copy: the exact bytes to push | Signed by SK, encrypted to the master | Until delivery is confirmed |
 
 Names, including field names, can be listed without SK, as in the catalog. Values cannot. Metadata is written last, or in one atomic write with the rest; parts without metadata are leftovers to remove. Records written before local copies existed have only metadata. They count as waiting and offer no values.
+
+Pending changes that cannot be read, because they are damaged or from a newer version, never block reading or syncing approved entries. The client says so and MUST NOT delete them on its own, because they may hold the only copy of a password. On Android, where each change has its own files, an unreadable one also blocks no other change, counts towards the limit of 100 and can be discarded.
 
 | State | Meaning | Default version | Actions |
 | --- | --- | --- | --- |
@@ -348,9 +348,9 @@ If the inbox could not be read, step 4 changes nothing. An outcome that appears 
 ### Adding a device
 
 1. The new device creates its ID, CK and SK.
-2. The user sets up a read-only repository credential: a deploy key created by the device, or a GitHub token for browser clients.
+2. The user sets up a repository credential, read-only unless the device is to be a writer: a deploy key created by the device, or a GitHub token for browser clients.
 3. The device exports a **request**: its ID, name, and public CK and SK. It contains nothing secret, but it must not be altered in transit.
-4. The user compares the request code (the first 128 bits of the file's SHA-256) on both devices, then approves it on the master. The master creates a requested group if needed, or asks before reusing an existing group.
+4. The user compares the request code (the first 128 bits of the file's SHA-256) on both devices, then approves it on the master. The master uses the groups chosen there, or else the suggested one.
 5. The master publishes the updated policy, entries and catalogs.
 6. The user gives the new device the master fingerprint over a trusted channel. The device pins it and opens its catalog.
 

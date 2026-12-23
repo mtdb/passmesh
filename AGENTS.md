@@ -1,12 +1,12 @@
 # Agent instructions
 
-passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Read `docs/core.md` and the document for the client you are changing before you start. Develop the Linux CLI, Android app and browser extension in parallel, following each client document and its milestones.
+passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Read `docs/core.md` and the document for the client you are changing before you start. The Linux CLI, Android app and browser extension share one version and are released together.
 
 ## Working rules
 
 - Keep changes focused, simple and maintainable. Do not build anything listed as out of scope or later.
-- The documents in `docs/` are the source of truth. If code and documents disagree, or a question is still open, ask instead of guessing.
-- Update the documents when behavior, commands or the file format change.
+- The implementation is the source of truth for behavior. Keep `docs/` short and matching it: update the documents when behavior, commands or the file format change, and correct them where they disagree with the code. If the code breaks a MUST in `docs/core.md`, ask instead of guessing.
+- Delete plans once they are implemented. Do not keep history, milestones or resolved questions in the documents; Git has them.
 - Add or update tests when behavior changes. Run the relevant tests and report what you verified.
 - Do not silence errors, disable checks or skip tests without a documented reason.
 - Ask before adding a dependency. Prefer the Go standard library.
@@ -15,8 +15,7 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 
 ## Quality checks
 
-- After substantial edits, run `./scripts/quality.sh --fast` and fix failures. It runs `gofmt`, `go vet` and `go test`, and skips them until `go.mod` exists.
-- The fast gate also runs the browser extension's Biome lint and format check, typecheck, unit tests, build, bundle audit and Chromium E2E tests. E2E is skipped only when no Chromium binary is found; report that skip. Pre-commit runs `./scripts/quality.sh --fast --staged`, which scopes the fast checks to the affected staged paths; a manual `--fast` still runs the full gate. Browser E2E runs in parallel shards with separate fixture ports.
+- After substantial edits, run `./scripts/quality.sh --fast` and fix failures. It runs the script tests; `gofmt`, `go vet` and `go test`; the Android ktfmt check, unit tests and Lint; and the browser extension's Biome lint and format check, typecheck, unit tests, build, bundle audit and Chromium E2E tests. E2E is skipped only when no Chromium binary is found; report that skip. Pre-commit runs `./scripts/quality.sh --fast --staged`, which scopes the fast checks to the affected staged paths; a manual `--fast` still runs the full gate. Browser E2E runs in parallel shards with separate fixture ports.
 - Browser code uses pnpm 12.18.0, Node 24, TypeScript strict mode and Biome (`browser/biome.json`); do not disable a Biome rule without a `biome-ignore` comment that gives the reason. Install with `pnpm install --frozen-lockfile` and keep the supply-chain settings in `browser/pnpm-workspace.yaml`.
 - Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
 - The full gate checks RepoWise's structure-only scores for changed Go files and browser `.ts`, `.mjs` and `.js` files against the base: new files must score at least 9.00. Existing files may fall by at most 0.25, and files that scored at least 9.00 on the base must stay at or above 9.00. Review and fix larger regressions before finishing; report any blockers.
