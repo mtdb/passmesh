@@ -29,7 +29,7 @@ The catalog key is normally unlocked with the device's system session; the secre
 ## Clients
 
 - **Linux CLI:** creates and administers vaults, manages sharing and reads entries. A separate Linux device can also join as a reader. See the [CLI guide](docs/linux-cli.md).
-- **Android:** browses, copies and, when authorized, proposes changes to shared entries. It supports Android 13 or later and works without Google Play Services. See the [Android guide](docs/android.md).
+- **Android:** browses, copies and, when authorized, proposes changes to shared entries, and fills logins in other apps and in Chrome, Firefox and Brave. It supports Android 13 or later and works without Google Play Services. See the [Android guide](docs/android.md).
 - **Chromium extension:** browses entries, fills logins and can propose changes. It accesses GitHub through its API and links entries to exact HTTPS origins locally. See the [extension guide](docs/browser-extension.md) and [build instructions](browser/README.md).
 
 All clients support TOTP codes. They share one version and are released together.
@@ -77,7 +77,7 @@ A device can retain anything it has already read, including old versions in Git 
 
 The Git host can see encrypted file sizes, dates, history and recipient key IDs, and can withhold or replay data. Clients detect rollback to an older accepted version, but cannot know that the host is hiding a newer one. Entry names are protected by the device's session, rather than the secret-key passphrase. Malware running as the user on an unlocked device is outside the security model.
 
-passmesh does not support passkeys, attachments or hardware keys. Android does not provide autofill in other apps. Operating it means managing Git access, device enrollment and backups. Read the full [security model and recovery rules](docs/core.md) before relying on it, and see [SECURITY.md](SECURITY.md) for reporting security issues.
+passmesh does not support passkeys, attachments or hardware keys. Operating it means managing Git access, device enrollment and backups. Read the full [security model and recovery rules](docs/core.md) before relying on it, and see [SECURITY.md](SECURITY.md) for reporting security issues.
 
 ## Development
 
@@ -93,4 +93,4 @@ It covers the Go, Android and browser projects; its toolchain requirements and t
 
 ## License
 
-[Apache License 2.0](LICENSE). The browser bundle includes third-party software; see its [notices](browser/THIRD_PARTY_NOTICES.md).
+[Apache License 2.0](LICENSE). The browser bundle includes third-party software; see its [notices](browser/THIRD_PARTY_NOTICES.md). The Android app includes adapted code; see its [notices](android/THIRD_PARTY_NOTICES.md).

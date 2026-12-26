@@ -273,6 +273,29 @@ class ReaderDevice internal constructor(private val native: Device) {
             VerifiedField(secret.fieldValue(index.toLong()), name == "otp")
         }
 
+    /** The values of the fields in [names] that [entry] has and that are not empty. */
+    fun values(
+        entry: CatalogEntry,
+        names: Set<String>,
+        key: UnlockedKey,
+        ck: ByteArray,
+    ): Map<String, String> =
+        withSecret(entry, key, ck) { secret ->
+            val count = secret.fieldCount()
+            require(count in 0..Int.MAX_VALUE.toLong())
+            (0 until count)
+                .filter { secret.fieldName(it) in names }
+                .associate { index ->
+                    val bytes = secret.fieldValue(index)
+                    try {
+                        secret.fieldName(index) to bytes.toString(Charsets.UTF_8)
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                .filterValues(String::isNotEmpty)
+        }
+
     /** The text of [entry] from exactly the source that [entry] names. */
     fun storedText(entry: CatalogEntry, key: UnlockedKey, ck: ByteArray): ByteArray =
         withSecret(entry, key, ck) { secret ->

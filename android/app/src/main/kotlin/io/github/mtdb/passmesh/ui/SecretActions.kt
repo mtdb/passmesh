@@ -1,5 +1,6 @@
 package io.github.mtdb.passmesh.ui
 
+import io.github.mtdb.passmesh.autofill.LoginField
 import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.PendingState
 import io.github.mtdb.passmesh.core.ProposedChange
@@ -21,6 +22,17 @@ internal sealed interface SecretAction {
     /** Opens the editor with [entry], which is an unapplied change when it is edited again. */
     data class LoadForEdit(val entry: CatalogEntry) : SecretAction
 
+    /**
+     * Reads the [fields] of [entry] to fill them in another app. [allowed] checks the link and the
+     * app on the worker thread, before the entry is opened and again before its values are
+     * released.
+     */
+    data class Fill(
+        val entry: CatalogEntry,
+        val fields: Set<LoginField>,
+        val allowed: () -> Boolean,
+    ) : SecretAction
+
     fun forget() {
         if (this is Propose) text.fill(0)
     }
@@ -37,6 +49,9 @@ internal sealed interface SecretActionResult {
 
     /** The entry to edit and its stored text, which the receiver clears. */
     data class EditText(val entry: CatalogEntry, val bytes: ByteArray) : SecretActionResult
+
+    /** The values to fill, or null if the entry may not be filled there any more. */
+    data class FillValues(val values: Map<LoginField, String>?) : SecretActionResult
 }
 
 /** The result of an action after an unlock, with the key when the retention keeps it. */
@@ -84,7 +99,21 @@ internal fun performSecretAction(
         }
         is SecretAction.LoadForEdit ->
             SecretActionResult.EditText(action.entry, device.storedText(action.entry, key, ck))
+        is SecretAction.Fill -> SecretActionResult.FillValues(fillValues(device, key, action, ck))
     }
+
+private fun fillValues(
+    device: ReaderDevice,
+    key: UnlockedKey,
+    action: SecretAction.Fill,
+    ck: ByteArray,
+): Map<LoginField, String>? {
+    if (!action.allowed()) return null
+    val names = action.fields.associateBy { it.entryField }
+    val values = device.values(action.entry, names.keys, key, ck).mapKeys { names.getValue(it.key) }
+    // Reading may have waited for the network.
+    return values.takeIf { action.allowed() }
+}
 
 internal fun forgetActionResult(result: SecretActionResult) {
     when (result) {
@@ -93,6 +122,7 @@ internal fun forgetActionResult(result: SecretActionResult) {
         is SecretActionResult.CopyValue -> Unit
         is SecretActionResult.ProposalSent -> Unit
         is SecretActionResult.EditText -> result.bytes.fill(0)
+        is SecretActionResult.FillValues -> Unit
     }
 }
 

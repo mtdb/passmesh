@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No compatibility packages: Android's compatibility mode reads a browser's address bar
+     instead of the origin of each form. -->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="io.github.mtdb.passmesh.ui.MainActivity" />

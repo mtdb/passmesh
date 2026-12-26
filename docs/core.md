@@ -389,6 +389,6 @@ A backup holds the master SK, protected by its passphrase, and a full copy of th
 
 The user MUST confirm the latest generation shown by any reader. If the restored repository is older than that, the master must fetch a newer copy or publish with a higher generation, or readers will reject its catalogs.
 
-## 9. Websites
+## 9. Websites and apps
 
-Entries and catalogs hold no website addresses, and the format has no `origins` field. A client that fills web forms links entries to websites in its own local storage. Such links are device-local, are not published and are not shared with other devices. The browser extension links an entry to an exact HTTPS origin; see [Browser extension](browser-extension.md#autofill-integration).
+Entries and catalogs hold no website addresses or app names, and the format has no `origins` field. A client that fills forms links entries to websites or apps in its own local storage. Such links are device-local, are not published and are not shared with other devices. The browser extension links an entry to an exact HTTPS origin; see [Browser extension](browser-extension.md#autofill-integration). The Android app links an entry to an app's package name and signing certificate, or to an exact HTTPS host in a browser it trusts; see [Android app](android.md#autofill).

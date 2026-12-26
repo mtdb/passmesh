@@ -41,6 +41,19 @@ internal fun changeOf(entry: CatalogEntry, pending: List<PendingChange>): Pendin
 internal fun hasText(entry: CatalogEntry?, change: PendingChange?): Boolean =
     entry?.localChange == null || change?.hasLocal == true
 
+/**
+ * The entries to offer for a fill: the versions that the catalog shows, except a new entry that
+ * will be rejected and a version without its text.
+ */
+internal fun fillableEntries(
+    index: CatalogIndex,
+    pending: List<PendingChange>,
+): List<CatalogEntry> =
+    index.allEntries.filter { entry ->
+        val change = changeOf(entry, pending)
+        hasText(entry, change) && (entry.localChange == null || change?.note == null)
+    }
+
 /** The changes to look at: not applied, not confirmed, unreadable, or without an entry. */
 internal fun unappliedChanges(pending: List<PendingChange>): List<PendingChange> = pending.filter {
     it.state != PendingState.WAITING || it.note == PendingNote.MISSING

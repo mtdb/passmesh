@@ -1,10 +1,8 @@
 package io.github.mtdb.passmesh.ui
 
-import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,11 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Blocks screenshots, screen recording and recent apps previews.
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE,
-        )
+        blockScreenCapture()
         enableEdgeToEdge()
         setContent {
             PassmeshTheme {
@@ -38,8 +32,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        secureAndUnlocked = keyguard.isDeviceSecure && !keyguard.isDeviceLocked
+        secureAndUnlocked = isSecureAndUnlocked()
     }
 
     /** Android lets only a focused app check whether the clipboard still holds its clip. */

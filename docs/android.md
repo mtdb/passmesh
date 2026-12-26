@@ -6,9 +6,9 @@
 
 A small native Android client for a passmesh vault. The app has its own device ID, CK, SK and repository credential. The master controls which groups and entries it can access.
 
-The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval, and can use their own creates and updates on this phone before the master applies them. It works without Google Play Services.
+The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval, and can use their own creates and updates on this phone before the master applies them. It fills usernames and passwords in other apps and in the browsers it trusts. It works without Google Play Services.
 
-Out of scope: sharing changes, renames, autofill in other apps or browsers, background synchronization and notifications, multiple vaults, and downloading every entry for offline use.
+Out of scope: sharing changes, renames, background synchronization and notifications, multiple vaults, and downloading every entry for offline use. For autofill: saving or updating logins, one-time codes, passkeys, keyboard suggestions, web pages inside other apps, and Android's compatibility mode for browsers.
 
 ## 2. Technology and layout
 
@@ -26,6 +26,7 @@ Out of scope: sharing changes, renames, autofill in other apps or browsers, back
 | `internal/git/inbox` (Go) | Pushes proposals only to this device's `inbox/<device-id>` branch, and lists the proposals on it. |
 | `core` (Kotlin) | The only package that calls the Go core |
 | `ui` (Kotlin) | Screens, navigation, QR scanning and clipboard |
+| `autofill` (Kotlin) | The autofill service: finds login fields, identifies apps and sites, and stores links. It opens the fill screen in `ui` and has no access to keys. |
 | `keys` (Kotlin) | Keystore, biometric unlock and key files |
 
 ## 3. Enrollment
@@ -57,7 +58,7 @@ The master private key is never imported into the Android app. Device enrollment
 
 **CK** unlocks without a prompt. Its private key is stored encrypted with an AES-256-GCM key in the Android Keystore, in StrongBox when the device has it, usable only while the device is unlocked (`setUnlockedDeviceRequired`) and requiring no other authentication. The app must not use CK to unlock SK. Anyone able to use the unlocked device and app may see catalog names.
 
-**SK** is stored as a passphrase-protected key file, as on the CLI. The app prompts only when a secret is needed, including loading values for edits and submitting proposals. It keeps the unlocked SK in memory for a short time, five minutes from unlock by default, configurable in settings as `0`, `1`, `5` or `15` minutes. At `0`, SK exists only while one reveal, copy, *Show as stored*, edit-load or proposal operation runs; the app wipes it when the operation returns. A further operation requires another unlock. An OTP display at `0` ends when its current code expires. SK is cleared on manual lock, on expiry, when the app goes to the background and when the device locks. During a blocking Go operation, the UI session is invalidated immediately and late results are discarded; the serialized native operation finishes before its SK handle is wiped. SK is never persisted unlocked. Android does not guarantee that memory can be erased; keep unlocked keys and values in byte or character arrays and clear them after use where possible.
+**SK** is stored as a passphrase-protected key file, as on the CLI. The app prompts only when a secret is needed, including loading values for edits and submitting proposals. It keeps the unlocked SK in memory for a short time, five minutes from unlock by default, configurable in settings as `0`, `1`, `5` or `15` minutes. At `0`, SK exists only while one reveal, copy, *Show as stored*, edit-load or proposal operation runs; the app wipes it when the operation returns. A further operation requires another unlock. An autofill always asks for its own unlock and never keeps SK, whatever the setting. An OTP display at `0` ends when its current code expires. SK is cleared on manual lock, on expiry, when the app goes to the background and when the device locks. During a blocking Go operation, the UI session is invalidated immediately and late results are discarded; the serialized native operation finishes before its SK handle is wiped. SK is never persisted unlocked. Android does not guarantee that memory can be erased; keep unlocked keys and values in byte or character arrays and clear them after use where possible.
 
 **Biometric unlock** is optional and in the first version. To enable it, the user enters the SK passphrase once. The app then stores a copy of the unlocked SK, encrypted with a second AES-256-GCM Keystore key that:
 
@@ -71,7 +72,9 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 
 **Pending changes.** Each proposal has a record in `pending/`, beside the keys and outside the Git cache ([Core section 7](core.md#pending-changes)): `<id>.pgp` holds the metadata, signed by CK and encrypted to it, because a sync changes the state without SK; `<id>.local` the local copy; and `<id>.out` the outgoing copy. The metadata is written last. Records from older versions, whose metadata is signed by SK, are still read. A record whose metadata cannot be read, because it is damaged or from a newer version, blocks nothing else: *Unapplied changes* shows it as unreadable, and its files are kept until the user discards it. *Clear cache* keeps all records.
 
-**Screen content.** The app window uses `FLAG_SECURE`, which blocks screenshots, screen recording and previews in the recent apps screen.
+**Autofill links** are kept in `links.enc`, beside the keys, encrypted with their own Android Keystore key because they name entries. *Create a new device* deletes them; *Clear cache* keeps them.
+
+**Screen content.** The app windows use `FLAG_SECURE`, which blocks screenshots, screen recording and previews in the recent apps screen.
 
 ## 5. Reading and user experience
 
@@ -85,7 +88,7 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 - Writers create and edit an entry as text in the same format, in a full-screen editor with Close and Save in its app bar. The path can be edited only when creating. The text shows values in clear text, in a monospaced field whose keyboard is asked not to suggest or learn (password type and `IME_FLAG_NO_PERSONALIZED_LEARNING`); a collapsible *Format* summary explains it. As the user types, the Go core checks the text with the CLI's parser and the editor lists the field names it reads, or the first line that does not parse; messages name lines, never their content. Save sends the text to the Go core, which parses it again, so the app and the CLI agree on every entry. Editing first loads the entry's current text, which needs SK like *Show as stored*; an entry with a value that has a line break cannot be shown as text and does not open. Save asks to unlock SK when needed, over the editor. If sending fails, the editor stays open with its text and the error. Closing an edited draft asks to discard it. The editor closes on lock, like other values.
 - The raw view is presented as a separate state within the entry route. It shows the original stored text in monospace after the explicit Show as stored action, with a copy icon in the app bar that copies the whole text as a secret. Returning to the inspector hides the raw view; leaving the entry or locking clears it.
 - Sync manually and show progress, last successful sync and actionable verification or network errors. Never silently fall back to another commit after verification fails. After a sync the app stays in the open folder, or its nearest ancestor that still exists, and keeps the search.
-- The status screen shows the device name and ID, access group, accepted generation, last sync, repository address, master fingerprint, lock state, cache size and number of unapplied changes. It also sets the SK timeout, clears the cache, moves to another repository and creates a new device. The user reads the generation from here when restoring the master (Core section 8), and can identify the old device ID to revoke after re-enrollment.
+- The status screen shows the device name and ID, access group, accepted generation, last sync, repository address, master fingerprint, lock state, cache size and number of unapplied changes. It also sets up autofill and lists its links, sets the SK timeout, clears the cache, moves to another repository and creates a new device. The user reads the generation from here when restoring the master (Core section 8), and can identify the old device ID to revoke after re-enrollment.
 
 ### Your own pending changes
 
@@ -100,6 +103,17 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 ### Clipboard
 
 Copying a secret or an entry path marks the clip as sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`), so Android's copy preview and keyboards hide it. The public enrollment command uses the same 30-second deadline but is not marked sensitive. Android shows its own copy confirmation, so the app adds none. It stores only an opaque clip marker and deadline, never a copy of the value. After 30 seconds it clears the clipboard, unless it can see that the clipboard holds something newer. Android lets an app read the clipboard only while it has focus, so without focus the clipboard is cleared without that check. The timer cannot run after process death or force-stop; the app checks and clears an expired clip when its window next gets focus.
+
+### Autofill
+
+passmesh is an Android autofill service, which the user turns on from the status screen. When a login field gets focus, Android shows one row, *Fill with passmesh*. It says the same whether or not an entry is linked, and never names one, because it is drawn over another app. Tapping it opens the fill screen, where the user links an entry to the app or site, selects it, and unlocks SK.
+
+- **Fields.** Only a username or email and a current password are filled, from the entry's `username` and `password` fields, and only those the form asked for. What the app or page declares about a field decides; its names are used only when it declares nothing. Fields for new passwords and one-time codes are skipped. passmesh never submits a form and never offers to save one.
+- **Apps** are identified by package name and signing certificate, as Android reports them. A certificate that Android accepts as the successor of the linked one keeps the link. Only apps with a launcher icon, or that open web links, are visible to passmesh.
+- **Sites** are identified by exact host, over HTTPS, and only in Chrome, Firefox and Brave with their publishers' signing certificates (`trustedBrowsers` in `FillTarget.kt`, which says how to add one). Android does not report the port, so all ports of a host are one site. A form is refused when its fields come from different origins, or from another origin than the page's. Other browsers, and web pages inside apps, get no row. Chrome and Brave also need *Autofill using another service* in their own settings.
+- **Links** are the user's permission to fill one entry in one app or site. They are exact and stay on this phone (Core section 9). Creating one is confirmed, and is a separate step from filling. A link is dropped when its entry is gone or has another path or ID, and can be removed from the status screen.
+- **Release.** A request fills at most once. It ends after 60 seconds, when the fill screen is left, and when the device locks. The app, the site and the stored link are checked again before the entry is opened and just before its values are released to Android. The fill screen hides other apps' overlays.
+- **Pending changes.** An entry fills the version that its screen shows by default: the local one while an update waits, and the approved one if that update will conflict. A new entry that the master will reject, or that has no local copy, is not offered.
 
 ### Downloaded entries
 
@@ -130,7 +144,7 @@ It creates the sample vault with the Go tests first (`testdata/README.md`). The 
 - run the JVM unit tests with `passmesh.testdata` and `passmesh.sample`, failing if either is missing;
 - keep the boundaries of section 2, checked by a Go test of `mobile`'s imports and a JUnit test of the Kotlin imports.
 
-Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`. The A8 delayed SSH read and the A28 use of a local version run through `scripts/check-android-delay.sh` against a local sshd.
+Instrumented tests, which need a device or emulator, run separately with `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>`. The A8 delayed SSH read, the A28 use of a local version and the autofill of A32 and A33 run through `scripts/check-android-delay.sh` against a local sshd. Use a throwaway emulator with a screen lock: Gradle uninstalls the app, with its keys, when the tests end.
 
 For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
 
@@ -166,5 +180,10 @@ For manual tests, `make android-emulator` creates an Android 13 emulator without
 | A26 | A path collision, a changed base and a missing approved entry behave as in Core section 7. |
 | A27 | Records without a local copy load, show as waiting and resolve as before. |
 | A28 | Local values clear on lock, background and timeout `0`, and never appear in logs, errors, backups or unencrypted files. |
+| A29 | Autofill finds the username and current password of native and web forms, and skips new passwords, one-time codes, search fields and hidden fields. |
+| A30 | A form over HTTP, with mixed origins or in a frame of another origin, an untrusted browser, a trusted browser's name with another certificate, and a web page inside an app get nothing. |
+| A31 | A link holds only for its exact entry, path and app or site. It is stored encrypted, and dropped when its entry is gone or moved. |
+| A32 | After linking and unlocking, only the requested fields are filled in the app that asked, and the next fill asks to unlock again. |
+| A33 | Leaving the fill screen or failing to unlock fills nothing. |
 
-A1–A6, A19–A27 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. A7 is the CLI's `TestAndroidEnrollment` over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections, and A13 its `TestAndroidWriter`. JVM tests cover cancelling an unlock, the version shown for each entry and the actions of each pending state. Instrumented tests cover the device behavior of A8–A11 and A28. A12 and the full writer interface of A14 and A17 are checked by hand.
+A1–A6, A19–A27 and the protocol portions of A13–A18 are Go tests of `internal/format`, `mobile`, the master CLI and Git transport. A7 is the CLI's `TestAndroidEnrollment` over a local SSH server, with `mobile`'s `TestEnrollmentErrors` for the rejections, and A13 its `TestAndroidWriter`. JVM tests cover cancelling an unlock, the version shown for each entry, the actions of each pending state, A29, A30 and the matching rules of A31. Instrumented tests cover the device behavior of A8–A11, A28 and A31–A33. A12 and the full writer interface of A14 and A17 are checked by hand.

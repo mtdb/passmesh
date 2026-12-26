@@ -14,6 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.mtdb.passmesh.R
+import io.github.mtdb.passmesh.autofill.EntryLink
+import io.github.mtdb.passmesh.autofill.LinkStore
+import io.github.mtdb.passmesh.autofill.LoginField
 import io.github.mtdb.passmesh.core.CatalogEntry
 import io.github.mtdb.passmesh.core.ConfirmedHost
 import io.github.mtdb.passmesh.core.JoinCandidate
@@ -54,19 +57,13 @@ internal fun <T> runWork(block: () -> T, done: (Result<T>) -> Unit) {
     }
 }
 
-/** The accepted catalog and this phone's pending changes. */
+/** The accepted catalog, this phone's pending changes and its autofill links. */
 private class VaultView(
     val index: CatalogIndex,
     val pending: List<PendingChange>,
     val access: String,
+    val links: List<EntryLink>,
 )
-
-/** Opens the accepted catalog with CK. Runs on the worker thread. */
-private fun ReaderDevice.openVault(ck: ByteArray): VaultView {
-    open(ck)
-    val pending = pending(ck)
-    return VaultView(CatalogIndex(catalog(), pending), pending, access())
-}
 
 /**
  * The app's state. Its methods run on the main thread and hand native work to [runWork]; results
@@ -84,6 +81,7 @@ internal class HomeState(
     val files = DeviceFiles(root, "$aliasPrefix.catalog-key")
     val biometricStore =
         BiometricUnlockStore(File(files.directory, "sk.biometric"), "$aliasPrefix.sk-biometric")
+    private val linkStore = LinkStore(File(files.directory, "links.enc"), "$aliasPrefix.links")
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var ready by mutableStateOf(false)
@@ -122,6 +120,14 @@ internal class HomeState(
 
     /** This phone's own changes that are not applied. They stay when the catalog is closed. */
     var pendingChanges by mutableStateOf<List<PendingChange>>(emptyList())
+        private set
+
+    /** The entries that may be filled in other apps, and where. */
+    var links by mutableStateOf<List<EntryLink>>(emptyList())
+        private set
+
+    /** What a [SecretAction.Fill] read, until the fill screen hands it to Android. */
+    var fillValues by mutableStateOf<Map<LoginField, String>?>(null)
         private set
 
     /** The entry being created or edited, or null when the editor is closed. */
@@ -198,7 +204,20 @@ internal class HomeState(
         }
     }
 
+    /**
+     * Opens the accepted catalog with CK. Runs on the worker thread. Links that cannot be read fill
+     * nothing, but do not keep the vault closed.
+     */
+    private fun openVault(target: ReaderDevice, ck: ByteArray): VaultView {
+        target.open(ck)
+        val pending = target.pending(ck)
+        val index = CatalogIndex(target.catalog(), pending)
+        val links = runCatching { linkStore.removeStale(index.allEntries) }
+        return VaultView(index, pending, target.access(), links.getOrDefault(emptyList()))
+    }
+
     private fun showVault(view: VaultView) {
+        links = view.links
         pendingChanges = view.pending
         accessLevel = view.access
         replaceIndex(view.index)
@@ -221,9 +240,10 @@ internal class HomeState(
      */
     private fun refreshVault() {
         val target = device ?: return
-        runWork({ withCatalogKey(target::openVault) }) { result ->
+        runWork({ withCatalogKey { ck -> openVault(target, ck) } }) { result ->
             result
                 .onSuccess { view ->
+                    links = view.links
                     pendingChanges = view.pending
                     accessLevel = view.access
                     if (index?.approved == view.index.approved) index = view.index
@@ -277,7 +297,9 @@ internal class HomeState(
 
     private fun readStartup(loaded: ReaderDevice): Startup {
         val status = loaded.status()
-        val vault = if (status.joined) runCatching { withCatalogKey(loaded::openVault) } else null
+        val vault =
+            if (status.joined) runCatching { withCatalogKey { ck -> openVault(loaded, ck) } }
+            else null
         return Startup(
             loaded,
             status.group,
@@ -337,6 +359,7 @@ internal class HomeState(
         operation({
             val oldDeviceID = old?.status()?.id.orEmpty()
             biometricStore.delete()
+            linkStore.delete()
             files.delete()
             oldDeviceID
         }) { oldDeviceID ->
@@ -349,6 +372,7 @@ internal class HomeState(
             requestCode = null
             closeVault()
             pendingChanges = emptyList()
+            links = emptyList()
             navigation.reset()
             retiredDeviceID = oldDeviceID
             message = R.string.reenroll_next_steps.takeIf { oldDeviceID.isNotEmpty() }
@@ -378,7 +402,7 @@ internal class HomeState(
         operation({
             withCatalogKey { ck ->
                 target.join(candidate, ck)
-                runCatching { target.openVault(ck) }
+                runCatching { openVault(target, ck) }
             }
         }) { opened ->
             joined = true
@@ -392,7 +416,7 @@ internal class HomeState(
             {
                 withCatalogKey { ck ->
                     target.sync(ck)
-                    target.openVault(ck)
+                    openVault(target, ck)
                 }
             },
             ::showVault,
@@ -454,13 +478,25 @@ internal class HomeState(
         operation({
             withCatalogKey { ck ->
                 target.join(candidate(target), ck)
-                target.openVault(ck)
+                openVault(target, ck)
             }
         }) { view ->
             showVault(view)
             navigation.showStatus = false
         }
     }
+
+    // Autofill links.
+
+    /** Reads the links again, because the fill screen may have added one. */
+    fun refreshLinks() = runWork({ linkStore.load() }) { result -> result.onSuccess { links = it } }
+
+    fun link(link: EntryLink) = operation({ linkStore.add(link) }) { links = it }
+
+    fun unlink(link: EntryLink) = operation({ linkStore.remove(link) }) { links = it }
+
+    /** Whether [link] is still stored. Runs on the worker thread. */
+    fun isLinked(link: (EntryLink) -> Boolean): Boolean = linkStore.load().any(link)
 
     // Secrets.
 
@@ -475,6 +511,7 @@ internal class HomeState(
         revealed.values.forEach(VerifiedField::forget)
         revealed = emptyMap()
         storedText = null
+        fillValues = null
         if (oldKey != null) stateWorker.execute { oldKey.wipe() }
     }
 
@@ -661,7 +698,7 @@ internal class HomeState(
     /**
      * Runs [action] on the open entry with the key from [obtainKey] on the worker, and discards its
      * result if the session ended meanwhile. A [newKey] is kept for the retention time, or wiped at
-     * once when it is `0`.
+     * once when it is `0` or for a fill, which always asks for its own unlock.
      */
     private fun perform(
         action: SecretAction,
@@ -671,7 +708,7 @@ internal class HomeState(
     ) {
         val target = device
         val entry = navigation.selected
-        val keep = newKey && retentionMillis > 0
+        val keep = newKey && retentionMillis > 0 && action !is SecretAction.Fill
         begin()
         runWork({
             try {
@@ -749,6 +786,12 @@ internal class HomeState(
                     if (entry.localChange == null) EntryDraft(entry, entry.path, text)
                     else draftAgain(entry, index?.approvedEntry(entry.id), text)
             }
+            is SecretActionResult.FillValues ->
+                when {
+                    result.values == null -> message = R.string.fill_not_linked
+                    result.values.isEmpty() -> message = R.string.fill_no_fields
+                    else -> fillValues = result.values
+                }
         }
     }
 

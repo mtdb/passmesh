@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Runs the A8 delayed-SSH-read and A28 pending-change instrumentation tests
-# (DelayedSshReadTest and PendingChangeTest) against a throwaway local sshd that
-# serves the sample vault and delays every SSH command.
+# Runs the A8 delayed-SSH-read, A28 pending-change and A32 autofill
+# instrumentation tests (DelayedSshReadTest, PendingChangeTest and AutofillTest)
+# against a throwaway local sshd that serves the sample vault and delays every
+# SSH command. Gradle uninstalls the app afterwards, with any device enrolled in
+# it, so use an emulator without one. AutofillTest needs a screen lock.
 #
 # Usage: scripts/check-android-delay.sh [DELAY_MILLIS]
 # Needs: a booted emulator or device, ANDROID_HOME, sshd, git, ssh-keygen and
@@ -97,6 +99,6 @@ url="ssh://$(id -un)@127.0.0.1:$port$tmp/vault.git"
 
 "$root/android/gradlew" --project-dir "$root/android" connectedDebugAndroidTest \
   -Ppassmesh.sample="$tmp/sample" \
-  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest,io.github.mtdb.passmesh.ui.PendingChangeTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest,io.github.mtdb.passmesh.ui.PendingChangeTest,io.github.mtdb.passmesh.autofill.AutofillTest \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.url="$url" \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.delay="$delay"

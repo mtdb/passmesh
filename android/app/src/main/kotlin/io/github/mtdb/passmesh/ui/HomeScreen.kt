@@ -98,7 +98,7 @@ private fun NewEntryButton(onClick: () -> Unit) {
 
 /** SK is locked when the app stops and when the screen leaves; it also expires on its own. */
 @Composable
-private fun HomeLifecycle(home: HomeState) {
+internal fun HomeLifecycle(home: HomeState) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(home) { onDispose(home::lock) }
     DisposableEffect(home, lifecycleOwner) {
@@ -124,7 +124,7 @@ private fun HomeLifecycle(home: HomeState) {
 }
 
 @Composable
-private fun BusyIndicator() {
+internal fun BusyIndicator() {
     val description = stringResource(R.string.operation_in_progress)
     LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = description })
 }

@@ -72,6 +72,26 @@ class PendingChangesTest {
     }
 
     @Test
+    fun aFillOffersOnlyVersionsThatCanStillBeApplied() {
+        fun fillable(vararg pending: PendingChange) =
+            fillableEntries(index(*pending), pending.toList())
+
+        assertEquals(listOf(approved, other), fillable())
+        assertEquals(listOf(localEntry(update), other), fillable(update))
+        assertEquals(listOf(approved, other, localEntry(create)), fillable(create))
+        val unusable =
+            listOf(
+                update.copy(note = PendingNote.BASE_CHANGED),
+                update.copy(state = PendingState.REJECTED),
+                update.copy(operation = "delete"),
+                create.copy(note = PendingNote.COLLISION),
+                create.copy(hasLocal = false),
+                create.copy(state = PendingState.CONFLICT),
+            )
+        unusable.forEach { assertEquals(listOf(approved, other), fillable(it)) }
+    }
+
+    @Test
     fun anUnresolvedChangeBlocksEditingItsEntry() {
         assertEquals(update, unresolvedChange(approved, listOf(update)))
         val sending = update.copy(state = PendingState.SENDING)
