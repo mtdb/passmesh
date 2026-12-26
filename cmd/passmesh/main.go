@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/fingerprint"
 	"passmesh/internal/format"
 	"passmesh/internal/git"
 	"passmesh/internal/keys"
@@ -51,7 +52,8 @@ func main() {
 	a := &app{
 		in: os.Stdin, out: os.Stdout, err: os.Stderr,
 		prompt: terminal{}, kernel: keys.Kernel{}, secrets: keys.SecretService{},
-		dirs: locations, now: time.Now, terminal: term.IsTerminal(int(os.Stdout.Fd())),
+		fingerprint: fingerprint.Client{},
+		dirs:        locations, now: time.Now, terminal: term.IsTerminal(int(os.Stdout.Fd())),
 	}
 	os.Exit(a.run(os.Args[1:]))
 }
@@ -63,10 +65,12 @@ type app struct {
 	prompt   prompter
 	kernel   kernelStore
 	secrets  secretStore
-	dirs     dirs
-	now      func() time.Time
-	terminal bool // out is a terminal
-	noPrompt bool
+	// fingerprint asks the root helper of fingerprint unlock.
+	fingerprint fingerprintHelper
+	dirs        dirs
+	now         func() time.Time
+	terminal    bool // out is a terminal
+	noPrompt    bool
 	// dir is the working directory for relative paths, if set.
 	dir string
 	// lockFile replaces keys.LockFile in tests, if set.

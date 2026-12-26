@@ -36,14 +36,20 @@ All clients support TOTP codes. They share one version and are released together
 
 ## Get started
 
-Build and install the Linux CLI from a checkout with Go installed:
+Download the Linux archive from the [releases](https://github.com/mtdb/passmesh/releases), check and extract it, and run its installer:
+
+```sh
+./install.sh
+```
+
+Or build and install it from a checkout with Go installed:
 
 ```sh
 make build
 make install
 ```
 
-The default installation prefix is `~/.local`; ensure `~/.local/bin` is in your `PATH`. For another prefix, pass `PREFIX` to `make install`. Shell completions are installed with the binary; zsh users can run `make setup-zsh` once.
+Both install passmesh and its shell completions in `~/.local`, without root; ensure `~/.local/bin` is in your `PATH`. [Fingerprint unlock](docs/linux-cli.md#fingerprint-unlock) is optional and needs one more step with `sudo`.
 
 Create a local vault and follow the prompts, including the initial backup:
 

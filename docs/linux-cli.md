@@ -11,17 +11,44 @@ The CLI is both the master client and a reader client. It implements the rules i
 | Git and SSH | The installed `git` and `ssh` programs |
 | CK storage | Secret Service: GNOME Keyring, KWallet or KeePassXC, through `godbus/dbus` |
 | Temporary SK storage | Linux kernel keyring with a timeout |
+| Fingerprint unlock | Optional: `fprintd`, polkit's `pkexec` and `systemd-creds` (systemd 250 or later) |
 | Background process | None |
 
-`make build` builds a static binary and the completion files in `dist/`, and `make install` installs them in `~/.local`, or in `PREFIX`.
+`make build` builds the static binaries and the completion files in `dist/`, and `make install` installs the CLI and its completion files in `~/.local`, without root. A release archive has `./install.sh`, which does the same. Only [fingerprint unlock](#fingerprint-unlock) needs a part that belongs to root.
 
 ## 2. Unlocking
 
 **CK unlocks automatically.** Its private key is stored in the system keyring, which opens at login. `ls`, `find`, `fields` and shell completion therefore work without a prompt. If the machine has no Secret Service, CK is protected by its own passphrase instead and cached like SK until its timeout or logout. The two passphrases must differ. Where CK is kept is decided once, by `init`.
 
-**SK needs its passphrase.** It is stored on disk as a passphrase-protected key. An operation that needs SK prompts for the passphrase if the key is not cached. Once unlocked, SK is kept in the kernel keyring for `sk_timeout`, counted from the last unlock. The default is 5 minutes. Set `sk_timeout` in `~/.config/passmesh/config.json` to whole seconds, minutes or hours, such as `"30s"` or `"5m"`, up to `4294967295s`; `"0"` means SK is never cached and every use asks for the passphrase. If CK is stored in a file because no Secret Service is available, the same timeout applies to it.
+**SK needs its passphrase.** It is stored on disk as a passphrase-protected key. An operation that needs SK prompts for the passphrase if the key is not cached. Once unlocked, SK is kept in the kernel keyring for `sk_timeout`, counted from the last unlock. The default is 5 minutes. Set `sk_timeout` in `~/.config/passmesh/config.json` to whole seconds, minutes or hours, such as `"30s"` or `"5m"`, up to `4294967295s`; `"0"` means SK is never cached and every use asks for the passphrase or a finger. If CK is stored in a file because no Secret Service is available, the same timeout applies to it.
 
 While SK is cached, other programs running as the same user could read it. On the master, that includes the ability to sign.
+
+### Fingerprint unlock
+
+Fingerprint unlock is optional and off by default, on the master as well as on readers. The passphrase always works too. It needs a small helper that belongs to root, which an administrator adds once for all users:
+
+| From | Add | Remove, with the tokens of all users |
+| --- | --- | --- |
+| Release archive | `sudo ./install.sh --fingerprint` | `sudo ./install.sh --fingerprint --uninstall` |
+| Source, after `make build` | `sudo make install-fingerprint` | `sudo make uninstall-fingerprint` |
+
+To use it, enroll a finger in the system settings or with `fprintd-enroll`, and run `passmesh fingerprint enable`. It first checks the reader, the enrolled fingers and the helper, and says what is missing. Then it asks for the SK passphrase, even if SK is cached.
+
+**How it works.** On Linux, `fprintd` only answers whether a finger matched, and any program of the user could skip that question. The check is therefore made by a small helper that runs as root:
+
+- `enable` creates a random token and stores a second copy of SK, locked with the token, in `fingerprint.json`. The helper keeps the token in `/var/lib/passmesh`, which only root can read, encrypted by `systemd-creds` with the TPM, if there is one, and the host key. The helper never sees SK.
+- To unlock, passmesh starts the helper through `pkexec`. The helper asks `fprintd` for a finger enrolled for the calling user, accepts results only from `fprintd` itself, and only then decrypts and returns the token. It gives up after three wrong fingers or 30 seconds.
+- The helper takes the user only from `PKEXEC_UID`, so users cannot reach each other's tokens. Its polkit action allows only the active local session, not SSH or a background session.
+
+**In use.** The prompt accepts a finger or the typed passphrase, whichever comes first. If the reader cannot be used, passmesh says why and asks for the passphrase. `--no-prompt` never uses the reader. If the passphrase was not entered for 30 days, it is asked for instead of a finger, because the backup is useless without it. If the enrolled fingers change, the helper deletes the token, and fingerprint unlock is off until it is enabled again. A finger enrolled again under the same name is not noticed. `passmesh fingerprint disable` deletes the copy and the token.
+
+**Limits.**
+
+- Any finger enrolled for the user unlocks SK, and on the master SK also signs. The quality of the reader decides how hard it is to deceive.
+- Administrators can read the token and the copy of SK, so they can unlock the vault at any time. Do not enable this on a computer whose administrator should not read your passwords.
+- Another program of the user can ask for a finger at a moment when the user expects a different request. It can also read SK while it is cached.
+- The token is bound to the computer, not to the state of its boot chain. Without disk encryption, somebody who steals the computer may be able to recover SK.
 
 ## 3. Commands
 
@@ -35,8 +62,9 @@ While SK is cached, other programs running as the same user could read it. On th
 | `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored, in the format of `edit`, and `-c` copies to the clipboard. | yes |
 | `meta <path> <field>` | Print one field, such as `username`, or the current code for `otp`. `-c` copies it to the clipboard. | yes |
 | `sync` | Fetch and verify the remote version. On a master, retries an unconfirmed local publication; it also lists pending inbox proposals for review, then asks before applying them. In noninteractive mode it reports pending proposals without processing them. | no |
-| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem. On a master, also whether a local publication is pending or its publication is unconfirmed, and the number of proposals that the last `sync` found. It does not use the network. | no |
+| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size, whether fingerprint unlock is on, and any verification problem. On a master, also whether a local publication is pending or its publication is unconfirmed, and the number of proposals that the last `sync` found. It does not use the network. | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
+| `fingerprint enable`, `fingerprint disable` | Turn [fingerprint unlock](#fingerprint-unlock) on or off. `enable` asks for confirmation, which `--force` skips. | passphrase to enable |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
 | `--version` | Print the version, which `make build` takes from the `VERSION` file ([Releases](release.md)) | no |
 
@@ -155,7 +183,7 @@ passmesh dev/github <TAB>       username
 
 For the first word, entries are searched anywhere only if no command matches either.
 
-zsh loads the installed completion only if its directory is in `fpath` before `compinit` runs. Run `make setup-zsh` once, with the same `PREFIX` as `make install`, to add it at the top of `~/.zshrc`. `make install` never changes that file. For the default `PREFIX`, the line is:
+zsh loads the installed completion only if its directory is in `fpath` before `compinit` runs. The installer never changes `~/.zshrc`; it prints the line to add at the top, which `make setup-zsh` adds from a checkout:
 
 ```sh
 fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
@@ -214,8 +242,9 @@ passmesh ls
 | Location | Content |
 | --- | --- |
 | `~/.config/passmesh/` | `config.json`: repository URL, if there is one, and settings, including `sk_timeout` |
-| `~/.local/share/passmesh/` | Protected SK, SSH key, known hosts, pinned fingerprint, saved generation, and the master's full clone and names file |
+| `~/.local/share/passmesh/` | Protected SK, its copy for fingerprint unlock, SSH key, known hosts, pinned fingerprint, saved generation, and the master's full clone and names file |
 | `~/.cache/passmesh/` | Reader's Git cache, safe to delete |
+| `/var/lib/passmesh/` | Encrypted tokens for fingerprint unlock, one file per user, readable only by root |
 
 The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change these locations. If a location needs the home directory and `HOME` is not set, every command fails. Files are readable only by their owner. Logs contain no values, paths, names or URLs.
 
@@ -229,6 +258,7 @@ The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change the
 | `internal/crypto` | The only package that uses GopenPGP |
 | `internal/git` | Runs `git` and `ssh`. `fetch` and `inbox` use go-git instead, for the Android app |
 | `internal/keys` | Secret Service, kernel keyring and key files |
+| `internal/fingerprint`, `cmd/passmesh-fingerprint` | Fingerprint unlock: the root helper and the client that starts it. The helper must not import `internal/crypto` or `internal/vault`. |
 | `internal/otp` | One-time codes from `otp` fields |
 | `testdata` | Format examples shared by the clients |
 
@@ -253,6 +283,8 @@ The comments of the Go tests refer to these numbers.
 | 13 | No secret appears in arguments, logs, Git history or files left on disk. |
 | 14 | In bash, zsh and fish, completion offers what section 3 lists for each argument, including names with spaces. |
 | 15 | Completion offers no names, prints nothing and never prompts when CK is locked or a file is missing, altered, or signed by anyone but the master, including the device's own CK. |
+| 16 | The helper releases a token only after `fprintd` itself reports a match for the calling user, never to another user, and not after the enrolled fingers changed. |
+| 17 | The passphrase works whenever a fingerprint does not, and `--no-prompt` never uses the reader. |
 
 `scripts/check-lazy-fetch.sh` measures test 10 against a real Git host. KWallet, KeePassXC and copying with a real clipboard have no automated test.
 

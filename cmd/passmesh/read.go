@@ -329,14 +329,16 @@ type statusReport struct {
 	Location   string `json:"location"`
 	Generation int64  `json:"generation"`
 	// Local is true if the vault has no remote.
-	Local            bool       `json:"local"`
-	LastSync         *time.Time `json:"last_sync"`
-	Vault            string     `json:"vault"`
-	Names            string     `json:"names,omitempty"`
-	CatalogKey       string     `json:"catalog_key"`
-	SecretKey        string     `json:"secret_key"`
-	CacheBytes       int64      `json:"cache_bytes"`
-	PendingProposals *int       `json:"pending_proposals,omitempty"`
+	Local      bool       `json:"local"`
+	LastSync   *time.Time `json:"last_sync"`
+	Vault      string     `json:"vault"`
+	Names      string     `json:"names,omitempty"`
+	CatalogKey string     `json:"catalog_key"`
+	SecretKey  string     `json:"secret_key"`
+	// Fingerprint tells whether a fingerprint can unlock the secret key.
+	Fingerprint      string `json:"fingerprint"`
+	CacheBytes       int64  `json:"cache_bytes"`
+	PendingProposals *int   `json:"pending_proposals,omitempty"`
 }
 
 func (a *app) status(c *call) error {
@@ -360,7 +362,8 @@ func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 	r := statusReport{
 		Role: client.Identity.Role, Device: client.Identity.Name, Location: client.RepoDir(),
 		Generation: client.State.Accepted.Generation, SecretKey: a.secretKeyState(client),
-		Local: client.State.Local,
+		Fingerprint: a.fingerprintState(),
+		Local:       client.State.Local,
 	}
 	if isMaster {
 		r.Generation = client.State.Accepted.PolicyGeneration
@@ -448,6 +451,7 @@ func (a *app) printStatus(r statusReport) {
 		{"Names file", r.Names},
 		{"Catalog key", r.CatalogKey},
 		{"Secret key", r.SecretKey},
+		{"Fingerprint", r.Fingerprint},
 		{"Cache size", cacheSize},
 		{"Pending proposals", proposals},
 	} {

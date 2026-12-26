@@ -122,9 +122,8 @@ func (a *app) lock() (release func(), err error) {
 	return lock(a.dirs.vault().Lock())
 }
 
-// cached returns a key from the kernel keyring, or asks for its passphrase
-// and caches it. The timeout counts from the last unlock, not the last use.
-func (a *app) cached(name, path, label string) (*crypto.PrivateKey, error) {
+// cached returns a key from the kernel keyring, or unlocks it and caches it. The timeout counts from the last unlock, not the last use.
+func (a *app) cached(name string, unlock func() (*crypto.PrivateKey, error)) (*crypto.PrivateKey, error) {
 	_, timeout, err := a.readConfig()
 	if err != nil {
 		return nil, err
@@ -136,7 +135,7 @@ func (a *app) cached(name, path, label string) (*crypto.PrivateKey, error) {
 	} else if err := a.kernel.Delete(name); err != nil {
 		return nil, err
 	}
-	key, err := a.unlock(path, label)
+	key, err := unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -150,15 +149,19 @@ func (a *app) cached(name, path, label string) (*crypto.PrivateKey, error) {
 
 // unlock asks for the passphrase of the key file at path.
 func (a *app) unlock(path, label string) (*crypto.PrivateKey, error) {
-	armored, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	passphrase, err := a.prompt.secret(label + " passphrase: ")
 	if err != nil {
 		return nil, err
 	}
 	defer clear(passphrase)
+	return openKey(path, passphrase)
+}
+
+func openKey(path string, passphrase []byte) (*crypto.PrivateKey, error) {
+	armored, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
 	return crypto.Unlock(armored, passphrase)
 }
 
@@ -185,13 +188,15 @@ func ckName(c *vault.Client) string { return "passmesh:ck:" + c.Identity.CK.Name
 
 // sk unlocks the secret key.
 func (a *app) sk(c *vault.Client) (*crypto.PrivateKey, error) {
-	return a.cached(skName(c), a.dirs.vault().SK(), "Secret key")
+	return a.cached(skName(c), a.unlockSK)
 }
 
 // ck unlocks the catalog key.
 func (a *app) ck(c *vault.Client) (*crypto.PrivateKey, error) {
 	if c.Identity.CK.Store == vault.CKInFile {
-		return a.cached(ckName(c), a.dirs.vault().CK(), "Catalog key")
+		return a.cached(ckName(c), func() (*crypto.PrivateKey, error) {
+			return a.unlock(a.dirs.vault().CK(), "Catalog key")
+		})
 	}
 	return a.ckFromService(c, !a.noPrompt)
 }

@@ -22,6 +22,10 @@ func (p *trackedSecrets) secret(string) ([]byte, error) {
 	return value, nil
 }
 
+func (p *trackedSecrets) secretUntil(label string, _ <-chan bool) ([]byte, error) {
+	return p.secret(label)
+}
+
 func (*trackedSecrets) line(string) (string, error) { return "", nil }
 
 func TestNewPassphraseClearsRejectedAttempt(t *testing.T) {

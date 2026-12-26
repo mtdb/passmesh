@@ -26,7 +26,7 @@ All three clients share one version, `MAJOR.MINOR.PATCH`, kept in the `VERSION` 
 
 | File | Content |
 | --- | --- |
-| `passmesh-<version>-linux-amd64.tar.gz`, `passmesh-<version>-linux-arm64.tar.gz` | The static CLI binary, its completion files and `LICENSE`. Install the binary in `PATH` and the completion files as `make install` does. |
+| `passmesh-<version>-linux-amd64.tar.gz`, `passmesh-<version>-linux-arm64.tar.gz` | The static CLI binary, its completion files, the helper and polkit policy for fingerprint unlock, `install.sh` and `LICENSE`. `./install.sh` installs the CLI in `~/.local`, and `sudo ./install.sh --fingerprint` adds the helper. |
 | `passmesh-extension-<version>.zip` | The browser extension, for **Load unpacked** in Chromium after extracting it |
 | `passmesh-android-<version>.apk` | The signed Android app, for `arm64-v8a` and `x86_64`, Android 13 or later |
 | `SHA256SUMS` | The SHA-256 checksum of each file |
@@ -52,7 +52,7 @@ keytool -genkeypair -keystore ~/passmesh-release.jks -alias passmesh \
 2. On that commit, run `./scripts/quality.sh --full --base <previous tag>`, or `--base main` for the first release.
 3. Tag it locally: `git tag v<version>`.
 4. Build: `PASSMESH_ANDROID_KEYSTORE=~/passmesh-release.jks make release`. `apksigner` asks for the keystore password. The script stops unless the checkout is clean and HEAD has the tag, and prints the signer certificate and the checksums.
-5. Test the files: `passmesh --version` from an extracted archive; load the extracted extension in Chromium; install the APK with `adb install`, and with `adb install -r` over the previous release to check the upgrade.
+5. Test the files: `./install.sh` from an extracted archive, then `passmesh --version`; load the extracted extension in Chromium; install the APK with `adb install`, and with `adb install -r` over the previous release to check the upgrade.
 6. Write the release notes: the clients that changed and how, the APK's signer certificate SHA-256 digest, its ABIs and minimum Android version, and the minimum Chromium version (127).
 7. Publish:
 

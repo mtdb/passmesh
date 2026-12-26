@@ -207,7 +207,7 @@ check_android() {
 
 printf 'quality: mode=%s\n' "$MODE"
 
-if affected scripts '^scripts/|^\.pre-commit-config\.yaml$'; then
+if affected scripts '^(scripts|packaging)/|^\.pre-commit-config\.yaml$'; then
   start script-tests run_without_git_context python3 -B -m unittest discover -s scripts -p 'test_*.py'
 fi
 

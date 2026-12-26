@@ -121,7 +121,7 @@ func TestCompletion(t *testing.T) {
 		}
 	}
 	equal(t, "reader commands", reader.complete("s"), "show|status|sync")
-	equal(t, "reader all", reader.complete(""), "cache|completion|dev|dev/|fields|find|help|init|join|ls|meta|my bank/|show|status|sync")
+	equal(t, "reader all", reader.complete(""), "cache|completion|dev|dev/|fields|find|fingerprint|help|init|join|ls|meta|my bank/|show|status|sync")
 	equal(t, "reader on master command", reader.complete("rm", ""), "")
 	equal(t, "reader entries", reader.complete("show", "dev/g"), "dev/github|dev/gitlab")
 	equal(t, "no vault", newMachine(t).complete("show", ""), "")

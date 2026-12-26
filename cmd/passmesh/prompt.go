@@ -18,8 +18,14 @@ import (
 // prompter asks the user. It never uses stdin, which may carry secrets.
 type prompter interface {
 	secret(label string) ([]byte, error)
+	// secretUntil is secret, but returns errStopped once stop receives a
+	// value. True means that what was typed so far must be discarded; false
+	// leaves it for the next prompt.
+	secretUntil(label string, stop <-chan bool) ([]byte, error)
 	line(label string) (string, error)
 }
+
+var errStopped = errors.New("the prompt was stopped")
 
 type terminal struct{}
 
@@ -31,7 +37,9 @@ func (terminal) open() (*os.File, error) {
 	return tty, nil
 }
 
-func (t terminal) secret(label string) ([]byte, error) {
+func (t terminal) secret(label string) ([]byte, error) { return t.secretUntil(label, nil) }
+
+func (t terminal) secretUntil(label string, stop <-chan bool) ([]byte, error) {
 	tty, err := t.open()
 	if err != nil {
 		return nil, err
@@ -57,7 +65,7 @@ func (t terminal) secret(label string) ([]byte, error) {
 		}
 	}()
 	fmt.Fprint(tty, label)
-	value, err := term.ReadPassword(fd)
+	value, err := readHidden(fd, stop)
 	fmt.Fprintln(tty)
 	return value, err
 }
@@ -82,6 +90,8 @@ type silent struct{}
 func (silent) secret(string) ([]byte, error) {
 	return nil, fmt.Errorf("%w: a passphrase is needed, but --no-prompt was given", keys.ErrLocked)
 }
+
+func (s silent) secretUntil(label string, _ <-chan bool) ([]byte, error) { return s.secret(label) }
 
 func (silent) line(string) (string, error) {
 	return "", errors.New("an answer is needed, but --no-prompt was given")

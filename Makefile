@@ -1,6 +1,4 @@
-# Installs for the current user by default. For the whole system:
-#   make build && sudo make install PREFIX=/usr/local
-PREFIX ?= $(HOME)/.local
+# To install the CLI for the current user: make build && make install
 DESTDIR ?=
 # One version for every client.
 VERSION := $(shell cat VERSION)
@@ -11,16 +9,18 @@ AVD ?= passmesh-api33
 AVD_IMAGE ?= system-images;android-33;default;x86_64
 export ANDROID_HOME
 
-.PHONY: build test install setup-zsh android-avd android-emulator android-run browser-pack release
+.PHONY: build test install uninstall install-fingerprint uninstall-fingerprint setup-zsh android-avd android-emulator android-run browser-pack release
 
-# A static, reproducible binary and its completion files.
+# Static, reproducible binaries, their completion files and the installer.
 build:
 	mkdir -p dist/completions
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w -buildid= -X main.version=$(VERSION)' -o dist/passmesh ./cmd/passmesh
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o dist/passmesh-fingerprint ./cmd/passmesh-fingerprint
 	dist/passmesh completion bash >dist/completions/passmesh
 	dist/passmesh completion zsh >dist/completions/_passmesh
 	dist/passmesh completion fish >dist/completions/passmesh.fish
-	cd dist && sha256sum passmesh
+	cp packaging/install.sh packaging/io.github.mtdb.passmesh.policy dist/
+	cd dist && sha256sum passmesh passmesh-fingerprint
 
 test:
 	./scripts/quality.sh --fast
@@ -37,18 +37,25 @@ browser-pack:
 release:
 	./scripts/release.sh
 
-# Does not build, so that "sudo make install" never runs the compiler as root.
+# These do not build, so that sudo never runs the compiler as root.
 install:
-	@test -x dist/passmesh || { echo 'Run "make build" first.' >&2; exit 1; }
-	install -Dm755 dist/passmesh '$(DESTDIR)$(PREFIX)/bin/passmesh'
-	install -Dm644 dist/completions/passmesh '$(DESTDIR)$(PREFIX)/share/bash-completion/completions/passmesh'
-	install -Dm644 dist/completions/_passmesh '$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_passmesh'
-	install -Dm644 dist/completions/passmesh.fish '$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/passmesh.fish'
-	@echo 'For completion in zsh, run "make setup-zsh" once, without sudo.'
+	@test -x dist/install.sh || { echo 'Run "make build" first.' >&2; exit 1; }
+	@dist/install.sh
 
-# Separate from install, which must not change files in the home directory.
+uninstall:
+	@packaging/install.sh --uninstall
+
+# Needs sudo, once: the helper of fingerprint unlock must belong to root.
+install-fingerprint:
+	@test -x dist/install.sh || { echo 'Run "make build" first.' >&2; exit 1; }
+	@DESTDIR='$(DESTDIR)' dist/install.sh --fingerprint
+
+uninstall-fingerprint:
+	@DESTDIR='$(DESTDIR)' packaging/install.sh --fingerprint --uninstall
+
+# Separate from install, which never changes .zshrc.
 setup-zsh:
-	./scripts/setup-zsh.sh '$(PREFIX)/share/zsh/site-functions'
+	./scripts/setup-zsh.sh '$(HOME)/.local/share/zsh/site-functions'
 
 # An Android 13 emulator without Google Play Services, with a hardware
 # keyboard. Downloads the system image if needed.

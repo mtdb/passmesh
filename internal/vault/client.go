@@ -109,6 +109,9 @@ func (d Dirs) readerRepo() string { return filepath.Join(d.Cache, "vault.git") }
 // SK is the path of the passphrase-protected secret key.
 func (d Dirs) SK() string { return filepath.Join(d.Data, "sk.asc") }
 
+// Fingerprint is the path of the copy of SK that a fingerprint unlocks.
+func (d Dirs) Fingerprint() string { return filepath.Join(d.Data, "fingerprint.json") }
+
 // CK is the path of the catalog key on machines without a Secret Service.
 func (d Dirs) CK() string { return filepath.Join(d.Data, "ck.asc") }
 

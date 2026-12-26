@@ -48,6 +48,9 @@ for arch in amd64 arm64; do
   mkdir -p -- "$stage/$name"
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -buildvcs=false \
     -ldflags="-s -w -buildid= -X main.version=$version" -o "$stage/$name/passmesh" ./cmd/passmesh
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -buildvcs=false \
+    -ldflags='-s -w -buildid=' -o "$stage/$name/passmesh-fingerprint" ./cmd/passmesh-fingerprint
+  cp packaging/install.sh packaging/io.github.mtdb.passmesh.policy "$stage/$name/"
   cp -r dist/completions "$stage/$name/completions"
   cp LICENSE "$stage/$name/"
   tar --sort=name --mtime="$mtime" --owner=0 --group=0 --numeric-owner \

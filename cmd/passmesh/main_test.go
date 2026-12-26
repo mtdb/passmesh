@@ -78,6 +78,8 @@ type script struct {
 	asked   int
 	// passphrase answers requests to unlock SK when there are no answers left.
 	passphrase string
+	// typesFirst answers before the finger is read.
+	typesFirst bool
 }
 
 var errNoAnswer = errors.New("unexpected prompt")
@@ -90,6 +92,15 @@ func (s *script) line(string) (string, error) {
 	answer := s.answers[0]
 	s.answers = s.answers[1:]
 	return answer, nil
+}
+
+// secretUntil waits for the finger, unless the test types a passphrase first.
+func (s *script) secretUntil(label string, stop <-chan bool) ([]byte, error) {
+	if s.typesFirst {
+		return s.secret("Secret key passphrase: ")
+	}
+	<-stop
+	return nil, errStopped
 }
 
 func (s *script) secret(label string) ([]byte, error) {
@@ -109,9 +120,12 @@ type machine struct {
 	kernel  *fakeKeyring
 	secrets *fakeKeyring
 	prompt  *script
+	finger  *fakeFinger
 	now     func() time.Time
 	// passphrase unlocks SK without a scripted answer, if set.
 	passphrase string
+	// typesFirst types the passphrase instead of using the fingerprint reader.
+	typesFirst bool
 	// stderr holds the messages of the last command.
 	stderr string
 }
@@ -143,7 +157,7 @@ func lockTestFile(path string) (func(), error) {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	home := t.TempDir()
-	return &machine{t: t, home: home, kernel: newKeyring(), secrets: newKeyring(), now: time.Now, dirs: dirs{
+	return &machine{t: t, home: home, kernel: newKeyring(), secrets: newKeyring(), finger: &fakeFinger{}, now: time.Now, dirs: dirs{
 		config: filepath.Join(home, "config"), data: filepath.Join(home, "data"), cache: filepath.Join(home, "cache"),
 	}}
 }
@@ -151,9 +165,9 @@ func newMachine(t *testing.T) *machine {
 func (m *machine) runWith(stdin string, answers []string, args ...string) (string, int) {
 	m.t.Helper()
 	var out, stderr bytes.Buffer
-	m.prompt = &script{answers: answers, passphrase: m.passphrase}
+	m.prompt = &script{answers: answers, passphrase: m.passphrase, typesFirst: m.typesFirst}
 	a := &app{in: strings.NewReader(stdin), out: &out, err: &stderr, prompt: m.prompt,
-		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, dirs: m.dirs, now: m.now, dir: m.home,
+		kernel: fakeKernel{m.kernel}, secrets: fakeSecrets{m.secrets}, fingerprint: m.finger, dirs: m.dirs, now: m.now, dir: m.home,
 		lockFile: lockTestFile}
 	code := a.run(args)
 	m.stderr = stderr.String()

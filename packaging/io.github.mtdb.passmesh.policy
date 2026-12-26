@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>passmesh</vendor>
+  <vendor_url>https://github.com/mtdb/passmesh</vendor_url>
+  <!-- Active local sessions may start the helper without a dialog, because the
+       helper itself checks the finger. Nobody else may use the reader. -->
+  <action id="io.github.mtdb.passmesh.fingerprint">
+    <description>Unlock passmesh with a fingerprint</description>
+    <message>Authentication is needed to unlock passmesh with a fingerprint</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/passmesh/passmesh-fingerprint</annotate>
+  </action>
+</policyconfig>

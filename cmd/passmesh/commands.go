@@ -89,6 +89,10 @@ func init() {
 			flags: []flag{jsonFlag}, run: (*app).status},
 		{name: "completion", usage: "bash|zsh|fish", help: "Print the completion script for a shell", min: 1, max: 1,
 			args: []completer{completeShells}, run: (*app).completion},
+		{name: "fingerprint enable", help: "Unlock the secret key with a fingerprint",
+			flags: []flag{forceFlag}, run: (*app).fingerprintEnable},
+		{name: "fingerprint disable", help: "Unlock the secret key only with its passphrase",
+			run: (*app).fingerprintDisable},
 		{name: "cache clear", help: "Delete the local Git cache", run: (*app).cacheClear},
 
 		{name: "init", usage: "[url]", help: "Create a vault, or a reader with --reader", max: 1,
