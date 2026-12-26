@@ -139,28 +139,35 @@ func Load(dirs Dirs) (*Client, error) {
 	if err := readJSON(dirs.state(), &c.State); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	migratedPending := false
-	// Older state files kept Accepted at the pre-push commit. Migrate their
-	// pending head to the local accepted version while retaining the old commit
-	// as the remote baseline.
-	if identity.Role == RoleMaster && !c.State.Setup && c.State.Pending != nil &&
-		c.State.Remote == "" && c.State.Accepted.Commit != "" && c.State.Accepted.Commit != c.State.Pending.Commit {
-		c.State.Remote = c.State.Accepted.Commit
-		c.State.Accepted = *c.State.Pending
-		c.State.PushAttempted = true
-		migratedPending = true
-	}
+	migratedPending := migratePendingState(identity.Role, &c.State)
 	c.repo = &git.Repo{Dir: c.RepoDir()}
 	c.SetNetwork(false, false)
 	if migratedPending {
-		if err := c.repo.SetBranch(c.State.Accepted.Commit); err != nil {
-			return nil, err
-		}
-		if err := c.saveState(); err != nil {
+		if err := c.persistPendingMigration(); err != nil {
 			return nil, err
 		}
 	}
 	return c, nil
+}
+
+func migratePendingState(role Role, state *State) bool {
+	if role != RoleMaster || state.Setup || state.Pending == nil || state.Remote != "" {
+		return false
+	}
+	if state.Accepted.Commit == "" || state.Accepted.Commit == state.Pending.Commit {
+		return false
+	}
+	state.Remote = state.Accepted.Commit
+	state.Accepted = *state.Pending
+	state.PushAttempted = true
+	return true
+}
+
+func (c *Client) persistPendingMigration() error {
+	if err := c.repo.SetBranch(c.State.Accepted.Commit); err != nil {
+		return err
+	}
+	return c.saveState()
 }
 
 // readIdentity reads and checks device.json.

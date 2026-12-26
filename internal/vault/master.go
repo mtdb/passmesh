@@ -376,12 +376,7 @@ func (c *Client) settle(tip string) (arrived bool, err error) {
 // ck is needed only to verify and adopt a newer remote descendant of Pending.
 func (m *Master) SyncPending(ck *crypto.PrivateKey) error {
 	if m.State.Local {
-		if m.State.Pending != nil {
-			m.State.Pending = nil
-			m.State.Remote = ""
-			return m.saveState()
-		}
-		return nil
+		return m.settleLocalPending()
 	}
 	if m.State.Pending == nil {
 		return nil
@@ -391,80 +386,111 @@ func (m *Master) SyncPending(ck *crypto.PrivateKey) error {
 	}
 	tip, err := m.fetch()
 	if err != nil {
-		if !errors.Is(err, git.ErrUnavailable) {
-			return err
-		}
-		if !m.State.PushAttempted {
-			return fmt.Errorf("%w: %v", ErrPending, err)
-		}
-		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		return m.pendingFetchError(err)
 	}
 	pending := *m.State.Pending
-	if tip == pending.Commit {
-		return m.confirmPending(tip)
-	}
-	if tip == "" && m.State.Remote != "" {
-		return ErrConflict
-	}
-	if tip != pending.Commit && tip != m.State.Remote {
-		if tip != "" {
-			isAfterPending, ancestorErr := m.repo.IsAncestor(pending.Commit, tip)
-			if ancestorErr != nil {
-				return ancestorErr
-			}
-			if isAfterPending {
-				if ck == nil {
-					return ErrConflict
-				}
-				policy, position, verifyErr := m.verifySuccessor(tip, ck)
-				if verifyErr != nil {
-					return verifyErr
-				}
-				if err := m.accept(position); err != nil {
-					return err
-				}
-				return m.writeNames(policy)
-			}
-			// The remote may contain an earlier local commit after an uncertain
-			// push followed by another offline edit. It is safe to advance it.
-			fromBaseline, baselineErr := m.repo.IsAncestor(m.State.Remote, tip)
-			if baselineErr != nil {
-				return baselineErr
-			}
-			beforePending, pendingErr := m.repo.IsAncestor(tip, pending.Commit)
-			if pendingErr != nil {
-				return pendingErr
-			}
-			if !fromBaseline || !beforePending {
-				return ErrConflict
-			}
-		}
-	}
-	m.State.PushAttempted = true
-	if err := m.saveState(); err != nil {
+	done, err := m.reconcilePendingTip(tip, pending, ck)
+	if done || err != nil {
 		return err
 	}
-	pushErr := m.repo.Push(pending.Commit)
-	if pushErr == nil {
-		return m.confirmPending(pending.Commit)
+	return m.pushPendingCommit(pending.Commit)
+}
+
+func (m *Master) settleLocalPending() error {
+	if m.State.Pending == nil {
+		return nil
 	}
-	updated, fetchErr := m.fetch()
+	m.State.Pending = nil
+	m.State.Remote = ""
+	return m.saveState()
+}
+
+func (m *Master) reconcilePendingTip(tip string, pending Position, ck *crypto.PrivateKey) (bool, error) {
+	if tip == pending.Commit {
+		return true, m.confirmPending(tip)
+	}
+	if tip == "" && m.State.Remote != "" {
+		return false, ErrConflict
+	}
+	if tip == m.State.Remote {
+		return false, nil
+	}
+	localAncestor, err := isLocalCommitBetween(m.Client, tip, m.State.Remote, pending.Commit)
+	if err != nil {
+		return false, err
+	}
+	if localAncestor {
+		return false, nil
+	}
+	afterPending, err := m.repo.IsAncestor(pending.Commit, tip)
+	if err != nil {
+		return false, err
+	}
+	if !afterPending || ck == nil {
+		return false, ErrConflict
+	}
+	policy, position, err := m.verifySuccessor(tip, ck)
+	if err != nil {
+		return false, err
+	}
+	if err := m.accept(position); err != nil {
+		return false, err
+	}
+	return true, m.writeNames(policy)
+}
+
+func (m *Master) pushPendingCommit(commit string) error {
+	return pushPendingCommit(m.Client, commit)
+}
+
+func pushPendingCommit(c *Client, commit string) error {
+	c.State.PushAttempted = true
+	if err := c.saveState(); err != nil {
+		return err
+	}
+	pushErr := c.repo.Push(commit)
+	if pushErr == nil {
+		return c.confirmPending(commit)
+	}
+	updated, fetchErr := c.fetch()
 	if fetchErr != nil {
-		// The preceding push may have reached the server. Any failure to fetch
-		// its result leaves delivery uncertain, including auth and repo errors.
 		return errors.Join(ErrUnconfirmed, pushErr, fetchErr)
 	}
-	if updated == pending.Commit {
-		return m.confirmPending(updated)
+	if updated == commit {
+		return c.confirmPending(updated)
 	}
-	if updated != m.State.Remote {
+	if updated != c.State.Remote {
 		return ErrConflict
 	}
-	m.State.PushAttempted = false
-	if err := m.saveState(); err != nil {
+	c.State.PushAttempted = false
+	if err := c.saveState(); err != nil {
 		return err
 	}
 	return fmt.Errorf("the change is still saved locally: %w", pushErr)
+}
+
+func isLocalCommitBetween(c *Client, tip, baseline, pending string) (bool, error) {
+	if tip == baseline {
+		return true, nil
+	}
+	if tip == "" || baseline == "" {
+		return false, nil
+	}
+	fromBaseline, err := c.repo.IsAncestor(baseline, tip)
+	if err != nil || !fromBaseline {
+		return false, err
+	}
+	return c.repo.IsAncestor(tip, pending)
+}
+
+func (c *Client) pendingFetchError(err error) error {
+	if !errors.Is(err, git.ErrUnavailable) {
+		return err
+	}
+	if c.State.PushAttempted {
+		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	}
+	return fmt.Errorf("%w: %v", ErrPending, err)
 }
 
 func (c *Client) confirmPending(commit string) error {
@@ -522,10 +548,7 @@ func (c *Client) CheckRemote(url string) (changed bool, err error) {
 		return false, err
 	}
 	if c.State.Pending != nil {
-		if err := c.reconcilePending(); err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, ErrUnconfirmed) {
-			return false, err
-		}
-		return false, nil
+		return false, c.checkPendingRemote()
 	}
 	tip, err := c.fetch()
 	if err != nil {
@@ -542,18 +565,20 @@ func (c *Client) CheckRemote(url string) (changed bool, err error) {
 	return false, c.saveState()
 }
 
+func (c *Client) checkPendingRemote() error {
+	err := c.reconcilePending()
+	if errors.Is(err, ErrPending) || errors.Is(err, ErrUnconfirmed) {
+		return nil
+	}
+	return err
+}
+
 // reconcilePending handles the common case where the remote either still has
 // the recorded baseline or already has the exact pending commit.
 func (c *Client) reconcilePending() error {
 	tip, err := c.fetch()
 	if err != nil {
-		if !errors.Is(err, git.ErrUnavailable) {
-			return err
-		}
-		if !c.State.PushAttempted {
-			return fmt.Errorf("%w: %v", ErrPending, err)
-		}
-		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		return c.pendingFetchError(err)
 	}
 	if tip == c.State.Pending.Commit {
 		return c.confirmPending(tip)
@@ -561,43 +586,14 @@ func (c *Client) reconcilePending() error {
 	if tip == "" && c.State.Remote != "" {
 		return ErrConflict
 	}
-	if tip != c.State.Remote {
-		fromBaseline, baselineErr := c.repo.IsAncestor(c.State.Remote, tip)
-		if baselineErr != nil {
-			return baselineErr
-		}
-		beforePending, pendingErr := c.repo.IsAncestor(tip, c.State.Pending.Commit)
-		if pendingErr != nil {
-			return pendingErr
-		}
-		if !fromBaseline || !beforePending {
-			return ErrConflict
-		}
-	}
-	c.State.PushAttempted = true
-	if err := c.saveState(); err != nil {
+	localAncestor, err := isLocalCommitBetween(c, tip, c.State.Remote, c.State.Pending.Commit)
+	if err != nil {
 		return err
 	}
-	pending := c.State.Pending.Commit
-	pushErr := c.repo.Push(pending)
-	if pushErr == nil {
-		return c.confirmPending(pending)
-	}
-	updated, fetchErr := c.fetch()
-	if fetchErr != nil {
-		return errors.Join(ErrUnconfirmed, pushErr, fetchErr)
-	}
-	if updated == pending {
-		return c.confirmPending(updated)
-	}
-	if updated != c.State.Remote {
+	if tip != c.State.Remote && !localAncestor {
 		return ErrConflict
 	}
-	c.State.PushAttempted = false
-	if err := c.saveState(); err != nil {
-		return err
-	}
-	return fmt.Errorf("the change is still saved locally: %w", pushErr)
+	return pushPendingCommit(c, c.State.Pending.Commit)
 }
 
 // settleFetched decides what happened to a pending commit, if there is one. A

@@ -94,22 +94,7 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 		}
 	}
 	if err := edit.Publish(); err != nil {
-		if losesAccess(changes) {
-			a.note("A local revocation is not effective until its change is published; change the affected passwords.")
-		}
-		if errors.Is(err, vault.ErrPending) {
-			a.note("Saved locally; the remote is unavailable. Run \"passmesh sync\" to retry.")
-			return nil
-		}
-		switch {
-		case errors.Is(err, vault.ErrConflict):
-			a.note("The local change is saved and preserved. Resolve the remote conflict before retrying with \"passmesh sync\".")
-		case errors.Is(err, vault.ErrUnconfirmed):
-			a.note("The local change is saved; its publication is unconfirmed. Run \"passmesh sync\" to check.")
-		case errors.Is(err, git.ErrRemote):
-			a.note("The local change is saved. Resolve the remote error, then run \"passmesh sync\" to retry.")
-		}
-		return err
+		return a.reportPublishFailure(err, changes)
 	}
 	if edit.Local() {
 		a.note("Saved generation %d on this device only.", edit.Policy().Generation)
@@ -117,6 +102,24 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 	}
 	a.note("Published generation %d.", edit.Policy().Generation)
 	return nil
+}
+
+func (a *app) reportPublishFailure(err error, changes []format.AccessChange) error {
+	if losesAccess(changes) {
+		a.note("A local revocation is not effective until its change is published; change the affected passwords.")
+	}
+	if errors.Is(err, vault.ErrPending) {
+		a.note("Saved locally; the remote is unavailable. Run \"passmesh sync\" to retry.")
+		return nil
+	}
+	if errors.Is(err, vault.ErrConflict) {
+		a.note("The local change is saved and preserved. Resolve the remote conflict before retrying with \"passmesh sync\".")
+	} else if errors.Is(err, vault.ErrUnconfirmed) {
+		a.note("The local change is saved; its publication is unconfirmed. Run \"passmesh sync\" to check.")
+	} else if errors.Is(err, git.ErrRemote) {
+		a.note("The local change is saved. Resolve the remote error, then run \"passmesh sync\" to retry.")
+	}
+	return err
 }
 
 func losesAccess(changes []format.AccessChange) bool {
