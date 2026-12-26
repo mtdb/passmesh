@@ -73,10 +73,16 @@ type Position struct {
 // State is state.json: what this device has accepted. It is kept outside the
 // Git cache, so that clearing the cache does not disable rollback protection.
 type State struct {
-	Accepted Position  `json:"accepted"`
+	Accepted Position `json:"accepted"`
+	// Remote is the last remote commit known to contain Accepted. It is empty
+	// until the first remote publication. Accepted may be ahead while offline.
+	Remote   string    `json:"remote,omitzero"`
 	LastSync time.Time `json:"last_sync"`
 	// Pending is a commit whose push has not been confirmed.
 	Pending *Position `json:"pending,omitzero"`
+	// PushAttempted distinguishes a pending commit that has never been sent
+	// from one whose earlier push may have reached the remote.
+	PushAttempted bool `json:"push_attempted,omitzero"`
 	// Setup is true until the first publication of "init" is confirmed.
 	Setup bool `json:"setup,omitzero"`
 	// BackupDone tells whether "init" has written the initial backup.
@@ -133,8 +139,27 @@ func Load(dirs Dirs) (*Client, error) {
 	if err := readJSON(dirs.state(), &c.State); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	migratedPending := false
+	// Older state files kept Accepted at the pre-push commit. Migrate their
+	// pending head to the local accepted version while retaining the old commit
+	// as the remote baseline.
+	if identity.Role == RoleMaster && !c.State.Setup && c.State.Pending != nil &&
+		c.State.Remote == "" && c.State.Accepted.Commit != "" && c.State.Accepted.Commit != c.State.Pending.Commit {
+		c.State.Remote = c.State.Accepted.Commit
+		c.State.Accepted = *c.State.Pending
+		c.State.PushAttempted = true
+		migratedPending = true
+	}
 	c.repo = &git.Repo{Dir: c.RepoDir()}
 	c.SetNetwork(false, false)
+	if migratedPending {
+		if err := c.repo.SetBranch(c.State.Accepted.Commit); err != nil {
+			return nil, err
+		}
+		if err := c.saveState(); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 

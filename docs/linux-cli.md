@@ -34,8 +34,8 @@ While SK is cached, other programs running as the same user could read it. On th
 | `fields <path>` | List an entry's field names | no |
 | `show <path> [field]` | Print one field, `password` by default, or the current code for `otp`. `--all` prints every field as stored, in the format of `edit`, and `-c` copies to the clipboard. | yes |
 | `meta <path> <field>` | Print one field, such as `username`, or the current code for `otp`. `-c` copies it to the clipboard. | yes |
-| `sync` | Fetch and verify the latest catalog. On a master, also lists pending inbox proposals for review, then asks before applying them. In noninteractive mode it reports pending proposals without processing them. | no |
-| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem. On a master, also the number of proposals that the last `sync` found. It does not use the network. | no |
+| `sync` | Fetch and verify the remote version. On a master, retries an unconfirmed local publication; it also lists pending inbox proposals for review, then asks before applying them. In noninteractive mode it reports pending proposals without processing them. | no |
+| `status` | Show the location of the local Git repository, the generation, last sync, lock state, a reader's cache size and any verification problem. On a master, also whether a local publication is pending or its publication is unconfirmed, and the number of proposals that the last `sync` found. It does not use the network. | no |
 | `completion <shell>` | Print the completion script for `bash`, `zsh` or `fish` | no |
 | `cache clear` | Delete the local Git cache. Keys and the saved generation are kept. | no |
 | `--version` | Print the version, which `make build` takes from the `VERSION` file ([Releases](release.md)) | no |
@@ -93,7 +93,7 @@ Vault
     └── gmail
 ```
 
-Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules.
+Commands for working with entries follow `pass` where compatible with the vault's sharing and verification rules. A master change is committed and verified locally before the CLI tries to publish it. If the remote is unavailable and no push of the pending commit has been attempted, the command succeeds and prints `Saved locally; the remote is unavailable. Run "passmesh sync" to retry.` The local version is available to the master. A later `sync` or write retries publication. A remote conflict preserves the local commit and fails without overwriting the remote; other remote errors also fail while preserving the local commit and give retry guidance. An unclear push result is checked by fetching and verifying the remote; if that check also fails, the command reports that publication is unconfirmed and leaves it pending. `status` distinguishes a local publication that has not been sent from one whose push result is unconfirmed. Verification and local errors remain failures.
 
 `init` and `init --reader` accept `--name` for the device name, which is the host name by default. `--backup <directory>` answers the backup question, and `--generation <number>` the question that `--restore` asks.
 
@@ -103,7 +103,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 
 **Adding an Android device.** `device add` accepts the request as a file or as text (`passmesh-request:…`, [Core](core.md#5-repository-format)). An Android request suggests the group that its user selected. Without `--group`, the CLI creates that group if it is missing; if it exists, the CLI asks before adding the device because it gains access to secrets shared with that group. For a request without a group, the CLI asks for the groups. If the request has an `ssh_key`, the CLI shows it with instructions to register it on the Git server as a deploy key, read-only unless the device was granted write access. On GitHub it also gives a direct settings link. The user presses Enter after registering the key; only then does the CLI publish approval and show the join code ([Core](core.md#8-devices)) as a QR code and text on stderr. The enrollment instructions use blank lines to separate the two steps and their copyable values. Step headings use ANSI color only when stderr is a terminal, unless `NO_COLOR` is set or `TERM=dumb`; redirected output stays plain text. If the device joined the suggested group, the CLI then prints it with an example `share` command. Android enrollment writes no master fingerprint to stdout because the join code contains it. For CLI reader requests without an `ssh_key`, stdout remains the master fingerprint. The join code lists the host keys that passmesh's own `known_hosts` and `~/.ssh/known_hosts` trust for the remote, so the master must have connected to it once. `device code` shows the QR code on stderr and the text on stdout, for example after the remote moved. The QR code draws light modules as blocks, for dark terminals; the app also scans the inverted code.
 
-`device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated.
+`device revoke` prints the entries the device could ever read, asks whether its deploy key was removed at the Git host, and fails until that is confirmed. It can be repeated. The revocation takes effect for other devices only after its local commit is published; until then, the remote still has the previous access policy.
 
 ### Behavior
 
@@ -114,7 +114,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 - Secrets are never accepted as arguments or environment variables. Use the prompt or `--stdin`, which `insert`, `append` and `edit` accept.
 - `edit` opens a temporary file in `$XDG_RUNTIME_DIR`, which is held in memory. The format follows `pass`: the password on the first line, then one `name: value` per line. An empty first line means that there is no password. `--stdin` reads the same format and `show --all` prints it.
 - `edit` and `show --all` refuse an entry that this format cannot hold, such as a value with line breaks. `show --all --json` prints it.
-- If the edited text has a mistake, or the change cannot be published, `edit` asks whether to try again and keeps the text in memory until then. It does not replace an entry that has changed since it was opened.
+- If the edited text has a mistake or a publish attempt fails, `edit` asks whether to try again and keeps the text in memory until then. If a commit is saved locally but cannot be published because the remote is unavailable, it reports that state and succeeds; `sync` can retry it. A failed publish does not remove a commit already saved locally. It does not replace an entry that has changed since it was opened.
 - From `pass` come also `-m` and `-e` for `insert`, and `-n`, `-c` and `-i` for `generate`, whose default length is 25. `mv` keeps the entry's own name if the destination ends in `/`, and never replaces an entry.
 - `-c` clears the clipboard after 30 seconds if its content has not changed. A small process stays behind for that time. It needs `wl-clipboard` on Wayland or `xclip` on X11.
 
@@ -177,8 +177,8 @@ Completion reads only local files. It never uses the network, SK or a prompt, an
 | 3 | Locked, or a wrong passphrase |
 | 4 | Entry or field not found |
 | 5 | Verification failed |
-| 6 | Network or Git error |
-| 7 | Remote changed, nothing published |
+| 6 | Network or Git error, including a push whose result could not be confirmed |
+| 7 | Remote conflict; the local commit is preserved and the remote was not overwritten |
 
 ## 4. Example: adding a laptop
 

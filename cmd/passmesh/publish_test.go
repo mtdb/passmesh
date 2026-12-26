@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"passmesh/internal/crypto"
+	"passmesh/internal/vault"
 )
 
 func gitBlob(t *testing.T, repo, commit, path string) []byte {
@@ -86,24 +88,33 @@ func TestInterruptedPublish(t *testing.T) {
 	tip := func() string { return gitRun(t, "-C", remote, "rev-parse", "main") }
 	before := tip()
 
-	// The remote refuses the push: nothing changes on either side.
+	// The remote refuses the push: the local change stays pending.
 	hook(t, remote, "pre-receive", "exit 1")
 	m.fails(exitNetwork, "group", "add", "x")
+	contains(t, "saved after refusal", m.stderr, "The local change is saved")
+	contains(t, "reported refusal", m.stderr, "git remote error")
 	equal(t, "remote", tip(), before)
 	equal(t, "entries", m.ok("ls"), "one\n")
 	hook(t, remote, "pre-receive", "")
-	m.ok("group", "add", "x")
+	m.ok("sync")
+	equal(t, "groups", m.ok("group", "ls"), "x\n")
 
 	// The push arrives, but the master never learns about it.
 	pendingState := func(accepted []byte) []byte {
-		// Rebuild the state that was on disk during the push.
-		after := m.state()
-		get := func(data []byte) string {
-			_, rest, _ := strings.Cut(string(data), `"accepted":`)
-			end := strings.Index(rest, "}")
-			return rest[:end+1]
+		var old, latest vault.State
+		if err := json.Unmarshal(accepted, &old); err != nil {
+			t.Fatal(err)
 		}
-		return []byte(`{"accepted":` + get(accepted) + `,"last_sync":"2026-01-01T00:00:00Z","pending":` + get(after) + `}`)
+		if err := json.Unmarshal(m.state(), &latest); err != nil {
+			t.Fatal(err)
+		}
+		old.Pending = &latest.Accepted
+		old.PushAttempted = true
+		data, err := json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
 	accepted := m.state()
 	m.insert("two", "2")
@@ -112,16 +123,16 @@ func TestInterruptedPublish(t *testing.T) {
 	m.insert("three", "3") // settles first
 	equal(t, "settled", m.ok("ls"), "one\nthree\ntwo\n")
 
-	// The master stopped after preparing a commit that was never pushed.
+	// A commit that was pushed but lost from the remote is retried by sync.
 	accepted = m.state()
 	before = tip()
 	m.insert("four", "4")
 	m.setState(pendingState(accepted))
 	gitRun(t, "-C", remote, "update-ref", "refs/heads/main", before)
 	m.ok("sync")
-	equal(t, "dropped", m.ok("ls"), "one\nthree\ntwo\n")
+	equal(t, "retried", m.ok("ls"), "four\none\nthree\ntwo\n")
 	m.insert("five", "5")
-	equal(t, "continued", m.ok("ls"), "five\none\nthree\ntwo\n")
+	equal(t, "continued", m.ok("ls"), "five\nfour\none\nthree\ntwo\n")
 
 	// The state file is older than a push that arrived long ago.
 	accepted = m.state()
@@ -158,6 +169,23 @@ func TestUnreachableRemote(t *testing.T) {
 	hook(t, remote, "post-receive", "")
 	m.ok("sync")
 	equal(t, "groups", m.ok("group", "ls"), "x\n")
+}
+
+func TestWriteSavedWhenRemoteUnavailable(t *testing.T) {
+	t.Parallel()
+	remote, m, _ := newVault(t)
+	m.okURL("git@passmesh-offline.invalid:owner/vault.git")
+	m.okWith("offline\n", nil, "insert", "offline", "--stdin")
+	contains(t, "offline write", m.stderr, "Saved locally; the remote is unavailable")
+	contains(t, "offline write", m.stderr, "passmesh sync")
+	equal(t, "local entry", m.ok("show", "offline"), "offline\n")
+	m.okWith("second\n", nil, "insert", "another", "--stdin")
+	equal(t, "second local entry", m.ok("show", "another"), "second\n")
+	contains(t, "status", m.ok("status"), "local publication is pending")
+	m.fails(exitNetwork, "sync")
+	m.okURL(remote)
+	m.ok("sync")
+	equal(t, "published commits", gitRun(t, "--git-dir", remote, "rev-list", "--count", "main"), "3")
 }
 
 func TestInterruptedInit(t *testing.T) {

@@ -29,6 +29,9 @@ const (
 var (
 	// ErrRemote reports a problem reaching or using the remote repository.
 	ErrRemote = errors.New("git remote error")
+	// ErrUnavailable reports a transport failure that may clear without
+	// changing credentials, host trust or repository configuration.
+	ErrUnavailable = errors.New("remote temporarily unavailable")
 	// ErrNoBranch reports a remote repository without a main branch.
 	ErrNoBranch = fmt.Errorf("%w: the repository has no main branch", ErrRemote)
 	// ErrMissing reports a file that a commit does not contain, or that is
@@ -413,7 +416,7 @@ func (r *Repo) run(stdin io.Reader, args ...string) ([]byte, error) {
 // runRemote runs a git operation that contacts the remote.
 func (r *Repo) runRemote(args ...string) (stdout []byte, stderr string, err error) {
 	if r.Offline {
-		return nil, "", errors.New("the network is not allowed here")
+		return nil, "", fmt.Errorf("%w: network access is disabled", ErrUnavailable)
 	}
 	stdout, stderr, err = r.output(nil, args)
 	if err != nil {
@@ -441,5 +444,17 @@ func remoteError(stderr string) error {
 		}
 		return r
 	}, stderr)
-	return fmt.Errorf("%w: %s", ErrRemote, strings.TrimSpace(stderr))
+	message := strings.TrimSpace(stderr)
+	err := fmt.Errorf("%w: %s", ErrRemote, message)
+	lower := strings.ToLower(message)
+	for _, phrase := range []string{
+		"could not resolve hostname", "temporary failure in name resolution", "name or service not known",
+		"connection timed out", "operation timed out", "connection refused", "no route to host",
+		"network is unreachable", "connection reset by peer", "connection closed by",
+	} {
+		if strings.Contains(lower, phrase) {
+			return errors.Join(err, ErrUnavailable)
+		}
+	}
+	return err
 }

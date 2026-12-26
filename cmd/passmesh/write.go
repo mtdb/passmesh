@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"passmesh/internal/format"
+	"passmesh/internal/git"
 	"passmesh/internal/vault"
 )
 
@@ -93,6 +94,21 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 		}
 	}
 	if err := edit.Publish(); err != nil {
+		if losesAccess(changes) {
+			a.note("A local revocation is not effective until its change is published; change the affected passwords.")
+		}
+		if errors.Is(err, vault.ErrPending) {
+			a.note("Saved locally; the remote is unavailable. Run \"passmesh sync\" to retry.")
+			return nil
+		}
+		switch {
+		case errors.Is(err, vault.ErrConflict):
+			a.note("The local change is saved and preserved. Resolve the remote conflict before retrying with \"passmesh sync\".")
+		case errors.Is(err, vault.ErrUnconfirmed):
+			a.note("The local change is saved; its publication is unconfirmed. Run \"passmesh sync\" to check.")
+		case errors.Is(err, git.ErrRemote):
+			a.note("The local change is saved. Resolve the remote error, then run \"passmesh sync\" to retry.")
+		}
 		return err
 	}
 	if edit.Local() {
@@ -101,6 +117,15 @@ func (a *app) publish(edit *vault.Edit, when approval) error {
 	}
 	a.note("Published generation %d.", edit.Policy().Generation)
 	return nil
+}
+
+func losesAccess(changes []format.AccessChange) bool {
+	for _, change := range changes {
+		if len(change.Loses) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) showAccessChanges(changes []format.AccessChange) {

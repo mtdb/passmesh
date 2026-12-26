@@ -24,6 +24,9 @@ var (
 	ErrConflict = errors.New("the remote vault has changed and nothing was published; run \"passmesh sync\"")
 	// ErrUnconfirmed reports a push whose result is not known.
 	ErrUnconfirmed = errors.New("it is not known whether the change was published; run \"passmesh sync\" when the remote can be reached")
+	// ErrPending reports a locally saved change that could not be sent because
+	// the remote could not be reached before a push was attempted.
+	ErrPending = errors.New("the change was saved locally and is waiting to sync")
 )
 
 // errURLMismatch reports that the configuration and the state disagree about
@@ -332,6 +335,9 @@ func (c *Client) accept(position Position) error {
 		return err
 	}
 	c.State.Accepted = position
+	if !c.State.Local {
+		c.State.Remote = position.Commit
+	}
 	c.State.Pending = nil
 	c.State.Setup = false
 	if !c.State.Local {
@@ -365,11 +371,124 @@ func (c *Client) settle(tip string) (arrived bool, err error) {
 	return false, nil
 }
 
+// SyncPending reconciles the master's local head with main and, when the
+// remote still matches the recorded baseline, pushes the pending local head.
+// ck is needed only to verify and adopt a newer remote descendant of Pending.
+func (m *Master) SyncPending(ck *crypto.PrivateKey) error {
+	if m.State.Local {
+		if m.State.Pending != nil {
+			m.State.Pending = nil
+			m.State.Remote = ""
+			return m.saveState()
+		}
+		return nil
+	}
+	if m.State.Pending == nil {
+		return nil
+	}
+	if err := m.repo.SetURL(m.url); err != nil {
+		return err
+	}
+	tip, err := m.fetch()
+	if err != nil {
+		if !errors.Is(err, git.ErrUnavailable) {
+			return err
+		}
+		if !m.State.PushAttempted {
+			return fmt.Errorf("%w: %v", ErrPending, err)
+		}
+		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	}
+	pending := *m.State.Pending
+	if tip == pending.Commit {
+		return m.confirmPending(tip)
+	}
+	if tip == "" && m.State.Remote != "" {
+		return ErrConflict
+	}
+	if tip != pending.Commit && tip != m.State.Remote {
+		if tip != "" {
+			isAfterPending, ancestorErr := m.repo.IsAncestor(pending.Commit, tip)
+			if ancestorErr != nil {
+				return ancestorErr
+			}
+			if isAfterPending {
+				if ck == nil {
+					return ErrConflict
+				}
+				policy, position, verifyErr := m.verifySuccessor(tip, ck)
+				if verifyErr != nil {
+					return verifyErr
+				}
+				if err := m.accept(position); err != nil {
+					return err
+				}
+				return m.writeNames(policy)
+			}
+			// The remote may contain an earlier local commit after an uncertain
+			// push followed by another offline edit. It is safe to advance it.
+			fromBaseline, baselineErr := m.repo.IsAncestor(m.State.Remote, tip)
+			if baselineErr != nil {
+				return baselineErr
+			}
+			beforePending, pendingErr := m.repo.IsAncestor(tip, pending.Commit)
+			if pendingErr != nil {
+				return pendingErr
+			}
+			if !fromBaseline || !beforePending {
+				return ErrConflict
+			}
+		}
+	}
+	m.State.PushAttempted = true
+	if err := m.saveState(); err != nil {
+		return err
+	}
+	pushErr := m.repo.Push(pending.Commit)
+	if pushErr == nil {
+		return m.confirmPending(pending.Commit)
+	}
+	updated, fetchErr := m.fetch()
+	if fetchErr != nil {
+		// The preceding push may have reached the server. Any failure to fetch
+		// its result leaves delivery uncertain, including auth and repo errors.
+		return errors.Join(ErrUnconfirmed, pushErr, fetchErr)
+	}
+	if updated == pending.Commit {
+		return m.confirmPending(updated)
+	}
+	if updated != m.State.Remote {
+		return ErrConflict
+	}
+	m.State.PushAttempted = false
+	if err := m.saveState(); err != nil {
+		return err
+	}
+	return fmt.Errorf("the change is still saved locally: %w", pushErr)
+}
+
+func (c *Client) confirmPending(commit string) error {
+	if c.State.Pending != nil && c.State.Pending.Commit == commit {
+		c.State.Accepted = *c.State.Pending
+		if err := c.repo.SetBranch(commit); err != nil {
+			return err
+		}
+	}
+	c.State.Remote = commit
+	c.State.Pending = nil
+	c.State.PushAttempted = false
+	c.State.LastSync = time.Now().UTC()
+	return c.saveState()
+}
+
 // push sends the pending commit. After a failure it checks whether the commit
 // arrived anyway. Without a remote it only makes the commit the current one.
 func (m *Master) push() error {
 	if m.State.Local {
 		return m.settleLocal()
+	}
+	if !m.State.Setup {
+		return m.SyncPending(nil)
 	}
 	pushErr := m.repo.Push(m.State.Pending.Commit)
 	if pushErr == nil {
@@ -402,6 +521,12 @@ func (c *Client) CheckRemote(url string) (changed bool, err error) {
 	if err := c.repo.SetURL(url); err != nil {
 		return false, err
 	}
+	if c.State.Pending != nil {
+		if err := c.reconcilePending(); err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, ErrUnconfirmed) {
+			return false, err
+		}
+		return false, nil
+	}
 	tip, err := c.fetch()
 	if err != nil {
 		return false, err
@@ -413,7 +538,66 @@ func (c *Client) CheckRemote(url string) (changed bool, err error) {
 		return true, nil
 	}
 	c.State.LastSync = time.Now().UTC()
+	c.State.Remote = tip
 	return false, c.saveState()
+}
+
+// reconcilePending handles the common case where the remote either still has
+// the recorded baseline or already has the exact pending commit.
+func (c *Client) reconcilePending() error {
+	tip, err := c.fetch()
+	if err != nil {
+		if !errors.Is(err, git.ErrUnavailable) {
+			return err
+		}
+		if !c.State.PushAttempted {
+			return fmt.Errorf("%w: %v", ErrPending, err)
+		}
+		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	}
+	if tip == c.State.Pending.Commit {
+		return c.confirmPending(tip)
+	}
+	if tip == "" && c.State.Remote != "" {
+		return ErrConflict
+	}
+	if tip != c.State.Remote {
+		fromBaseline, baselineErr := c.repo.IsAncestor(c.State.Remote, tip)
+		if baselineErr != nil {
+			return baselineErr
+		}
+		beforePending, pendingErr := c.repo.IsAncestor(tip, c.State.Pending.Commit)
+		if pendingErr != nil {
+			return pendingErr
+		}
+		if !fromBaseline || !beforePending {
+			return ErrConflict
+		}
+	}
+	c.State.PushAttempted = true
+	if err := c.saveState(); err != nil {
+		return err
+	}
+	pending := c.State.Pending.Commit
+	pushErr := c.repo.Push(pending)
+	if pushErr == nil {
+		return c.confirmPending(pending)
+	}
+	updated, fetchErr := c.fetch()
+	if fetchErr != nil {
+		return errors.Join(ErrUnconfirmed, pushErr, fetchErr)
+	}
+	if updated == pending {
+		return c.confirmPending(updated)
+	}
+	if updated != c.State.Remote {
+		return ErrConflict
+	}
+	c.State.PushAttempted = false
+	if err := c.saveState(); err != nil {
+		return err
+	}
+	return fmt.Errorf("the change is still saved locally: %w", pushErr)
 }
 
 // settleFetched decides what happened to a pending commit, if there is one. A

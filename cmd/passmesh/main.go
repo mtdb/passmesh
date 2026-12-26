@@ -99,6 +99,7 @@ func exitCode(err error) int {
 		{errUsage, exitUsage},
 		{vault.ErrNotMaster, exitUsage},
 		{vault.ErrConflict, exitConflict},
+		{vault.ErrPending, exitNetwork},
 		{vault.ErrUnconfirmed, exitNetwork},
 		{keys.ErrLocked, exitLocked},
 		{crypto.ErrPassphrase, exitLocked},

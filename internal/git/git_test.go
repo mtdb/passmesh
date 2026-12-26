@@ -148,6 +148,27 @@ func TestOfflineRepositoryDoesNotFetch(t *testing.T) {
 	}
 }
 
+func TestRemoteErrorAvailabilityClassification(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "timeout", text: "ssh: connect to host example port 22: Connection timed out", want: true},
+		{name: "DNS", text: "ssh: Could not resolve hostname example: Name or service not known", want: true},
+		{name: "authentication", text: "git@example: Permission denied (publickey).", want: false},
+		{name: "host trust", text: "Host key verification failed.", want: false},
+		{name: "server refusal", text: "remote rejected main (protected branch hook declined)", want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := remoteError(tt.text)
+			if got := errors.Is(err, ErrUnavailable); got != tt.want {
+				t.Fatalf("ErrUnavailable = %t, want %t (%v)", got, tt.want, err)
+			}
+		})
+	}
+}
+
 func TestErrorsFromTheServer(t *testing.T) {
 	err := remoteError("remote: \x1b[2Jhello\r\nbye\n")
 	if strings.ContainsAny(err.Error(), "\x1b\r") || !strings.Contains(err.Error(), "hello") {

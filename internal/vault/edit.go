@@ -11,6 +11,7 @@ import (
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
+	"passmesh/internal/git"
 )
 
 // Edit is one change to the vault, prepared in memory and published as one
@@ -33,7 +34,12 @@ type Edit struct {
 func (m *Master) Begin() (*Edit, error) {
 	changed, err := m.CheckRemote(m.url)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrPending) || (m.State.Pending == nil && errors.Is(err, git.ErrUnavailable)) {
+			// The local head is safe to extend while an earlier push is waiting
+			// for connectivity or while this remote cannot be reached.
+		} else {
+			return nil, err
+		}
 	}
 	if changed {
 		return nil, ErrConflict
@@ -285,14 +291,19 @@ func (e *Edit) Publish() error {
 		return err
 	}
 	e.m.State.Pending = &position
+	e.m.State.PushAttempted = false
+	e.m.State.Accepted = position
 	if err := e.m.saveState(); err != nil {
 		return err
 	}
-	if err := e.m.push(); err != nil {
+	if err := e.m.repo.SetBranch(position.Commit); err != nil {
 		return err
 	}
 	if err := e.m.writeNames(e.next); err != nil {
-		return fmt.Errorf("published, but the names file for completion was not updated: %w", err)
+		return fmt.Errorf("the change is saved locally, but the names file for completion was not updated: %w", err)
+	}
+	if err := e.m.push(); err != nil {
+		return err
 	}
 	return nil
 }

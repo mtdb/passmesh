@@ -25,7 +25,7 @@ MUST marks a requirement.
 
 ### Not in scope
 
-Nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, offline edits of a vault that has a remote, and hardware keys.
+Nested groups, deny rules, per-field permissions, attachments, passkeys, public repositories, and hardware keys.
 
 ## 2. Keys
 
@@ -69,6 +69,7 @@ Trusted: the master device, and each device for the entries it can read. Not tru
 
 - **Any reader can download the whole encrypted repository.** Encryption decides who can read an entry. Git access does not.
 - **Access already given cannot be taken back.** Old versions stay in Git history and remain readable with the old key. After unsharing an entry or revoking a device, change the actual password at the service.
+- **A local revocation is not effective remotely until its commit is published.** Until then, the remote still gives that device its previous access.
 - **A host can hide new versions.** Readers detect a return to an older version, but not that a newer one exists.
 - passmesh does not protect against malware running as the user on an unlocked device.
 
@@ -282,15 +283,15 @@ The master processes each proposal file on its own. A file that cannot be read, 
 
 One master publish action produces one commit:
 
-1. Lock the local vault, fetch, and verify the current policy. Stop if the remote is not the commit the master last accepted or published.
-2. Apply the change and work out the recipients of each affected entry: the master plus every active device with a group in common.
+1. Lock the local vault and apply the change to the current local version. The local version is verified before it is accepted.
+2. Work out the recipients of each affected entry: the master plus every active device with a group in common.
 3. Re-encrypt entries whose content, path or recipients changed.
 4. Increase the policy generation by one. Rebuild each catalog whose entry list changed and give it that generation. Leave other catalogs untouched.
-5. Check the complete result against the policy, commit with a generic message and identity, and push without force.
+5. Check the complete result against the policy, commit with a generic message and identity, and save it as the local version before trying to publish it.
 
-A new vault may have no remote yet. The master then skips the fetch and the push, and its local repository is the current version. Adding the first remote pushes the complete history to an empty repository; stop if it holds anything else. A vault that has a remote never goes back to this state, and losing the configured address MUST be an error.
+A master tracks the last remote version it verified or published, and the latest local commit not yet confirmed on the remote. When a change is committed locally, the local version advances even if the network is unavailable. The master attempts to sync it; `sync` and the next write retry any unconfirmed local commit. A vault without a remote keeps its local version as current. Adding the first remote pushes the complete history to an empty repository; stop if it holds anything else. A vault that has a remote never goes back to this state, and losing the configured address MUST be an error.
 
-If the push is rejected, stop. Never merge, rebase or force-push. If the result is unclear, fetch and check whether the commit arrived before trying again.
+Sync fetches the remote and compares it with the saved remote version and local commit. If the remote is still at the saved version, or contains an earlier local commit descended from that version and ancestral to the pending commit, push the local commit without force. If the remote already has the local commit, record it as published. If the remote has a descendant of the local commit, verify the complete repository, policy, entries and master's catalog, then adopt that version. If the remote changed independently, report a conflict and preserve the local commit; never overwrite, merge, rebase or force-push the remote. If a push result is unclear, fetch and verify the remote before deciding whether it arrived. If that check also fails, keep the commit pending and report that publication is unconfirmed. Network unavailability, an unconfirmed push, a remote conflict, and verification or local errors MUST remain distinguishable.
 
 Before a change that affects access, show which devices gain or lose which entries.
 

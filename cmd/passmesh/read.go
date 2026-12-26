@@ -243,6 +243,20 @@ func (a *app) syncReader(client *vault.Client, url string, ck *crypto.PrivateKey
 }
 
 func (a *app) syncMaster(client *vault.Client, url string, ck *crypto.PrivateKey, applyInbox bool) error {
+	if client.State.Pending != nil {
+		sk, err := a.sk(client)
+		if err != nil {
+			return err
+		}
+		defer sk.Wipe()
+		master, err := client.AsMaster(url, sk)
+		if err != nil {
+			return err
+		}
+		if err := master.SyncPending(ck); err != nil {
+			return err
+		}
+	}
 	if err := a.acceptRemote(client, url, ck); err != nil {
 		return err
 	}
@@ -362,7 +376,11 @@ func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 		}
 	}
 	if client.State.Pending != nil {
-		r.Vault += "; a publication is not confirmed, run \"passmesh sync\""
+		if client.State.PushAttempted {
+			r.Vault += "; publication is not confirmed, run \"passmesh sync\""
+		} else {
+			r.Vault += "; a local publication is pending, run \"passmesh sync\""
+		}
 	}
 	var err error
 	if !isMaster {
