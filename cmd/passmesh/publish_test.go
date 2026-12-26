@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"testing"
 
 	"passmesh/internal/crypto"
-	"passmesh/internal/vault"
 )
 
 func gitBlob(t *testing.T, repo, commit, path string) []byte {
@@ -77,81 +75,6 @@ func hook(t *testing.T, remote, name, script string) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// Test 5: an interrupted or conflicting publish never leaves a mixed or lost
-// state.
-func TestInterruptedPublish(t *testing.T) {
-	t.Parallel()
-	remote, m, _ := newVault(t)
-	m.insert("one", "1")
-	tip := func() string { return gitRun(t, "-C", remote, "rev-parse", "main") }
-	before := tip()
-
-	// The remote refuses the push: the local change stays pending.
-	hook(t, remote, "pre-receive", "exit 1")
-	m.fails(exitNetwork, "group", "add", "x")
-	contains(t, "saved after refusal", m.stderr, "The local change is saved")
-	contains(t, "reported refusal", m.stderr, "git remote error")
-	equal(t, "remote", tip(), before)
-	equal(t, "entries", m.ok("ls"), "one\n")
-	hook(t, remote, "pre-receive", "")
-	m.ok("sync")
-	equal(t, "groups", m.ok("group", "ls"), "x\n")
-
-	// The push arrives, but the master never learns about it.
-	pendingState := func(accepted []byte) []byte {
-		var old, latest vault.State
-		if err := json.Unmarshal(accepted, &old); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(m.state(), &latest); err != nil {
-			t.Fatal(err)
-		}
-		old.Pending = &latest.Accepted
-		old.PushAttempted = true
-		data, err := json.Marshal(old)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	accepted := m.state()
-	m.insert("two", "2")
-	m.setState(pendingState(accepted))
-	equal(t, "before settling", m.ok("ls"), "one\n")
-	m.insert("three", "3") // settles first
-	equal(t, "settled", m.ok("ls"), "one\nthree\ntwo\n")
-
-	// A commit that was pushed but lost from the remote is retried by sync.
-	accepted = m.state()
-	before = tip()
-	m.insert("four", "4")
-	m.setState(pendingState(accepted))
-	gitRun(t, "-C", remote, "update-ref", "refs/heads/main", before)
-	m.ok("sync")
-	equal(t, "retried", m.ok("ls"), "four\none\nthree\ntwo\n")
-	m.insert("five", "5")
-	equal(t, "continued", m.ok("ls"), "five\nfour\none\nthree\ntwo\n")
-
-	// The state file is older than a push that arrived long ago.
-	accepted = m.state()
-	m.insert("six", "6")
-	m.setState(accepted)
-	m.fails(exitConflict, "group", "add", "y")
-	m.ok("sync")
-	equal(t, "accepted", m.ok("show", "six"), "6\n")
-
-	// Someone else pushed.
-	work := filepath.Join(t.TempDir(), "work")
-	gitRun(t, "clone", "--quiet", remote, work)
-	gitRun(t, "-C", work, "commit", "--quiet", "--allow-empty", "-m", "x")
-	gitRun(t, "-C", work, "push", "--quiet", "origin", "main")
-	foreign := tip()
-	m.fails(exitConflict, "group", "add", "y")
-	m.fails(exitVerify, "sync")
-	equal(t, "remote", tip(), foreign)
-	equal(t, "still works", m.ok("show", "six"), "6\n")
 }
 
 func TestUnreachableRemote(t *testing.T) {

@@ -4,7 +4,10 @@ import "testing"
 
 func TestWriteSavedWhenRemoteUnavailable(t *testing.T) {
 	t.Parallel()
-	remote, m, _ := newVault(t)
+	remote, m, fingerprint := newVault(t)
+	if fingerprint == "" {
+		t.Fatal("vault has no master fingerprint")
+	}
 	m.okURL("git@passmesh-offline.invalid:owner/vault.git")
 	m.okWith("offline\n", nil, "insert", "offline", "--stdin")
 	contains(t, "offline write", m.stderr, "Saved locally; the remote is unavailable")
