@@ -8,7 +8,7 @@ A small native Android client for a passmesh vault. The app has its own device I
 
 The app enrolls the device as read-only or read-and-write, syncs a catalog, browses and searches it, and opens or copies shared fields. Writers can create, edit and delete entries they can read by submitting signed proposals for master approval, and can use their own creates and updates on this phone before the master applies them. It fills usernames and passwords in other apps and in the browsers it trusts. It works without Google Play Services.
 
-Out of scope: sharing changes, renames, background synchronization and notifications, multiple vaults, and downloading every entry for offline use. For autofill: saving or updating logins, one-time codes, passkeys, keyboard suggestions, web pages inside other apps, and Android's compatibility mode for browsers.
+Out of scope: sharing changes, renames, background synchronization and notifications, multiple vaults, and downloading every entry for offline use. For autofill: saving or updating logins, one-time codes, passkeys, web pages inside other apps, and Android's compatibility mode for browsers.
 
 ## 2. Technology and layout
 
@@ -106,13 +106,13 @@ Copying a secret or an entry path marks the clip as sensitive (`ClipDescription.
 
 ### Autofill
 
-passmesh is an Android autofill service, which the user turns on from the status screen. When a login field gets focus, Android shows one row, *Fill with passmesh*. It says the same whether or not an entry is linked, and never names one, because it is drawn over another app. Tapping it opens the fill screen, where the user links an entry to the app or site, selects it, and unlocks SK.
+passmesh is an Android autofill service, which the user turns on from the status screen. When a login field gets focus, Android shows one row, *Fill with passmesh*: in the keyboard if it supports suggestions, and else beside the field. It says the same whether or not an entry is linked, and never names one, because the keyboard or another app shows it. Tapping it opens the fill screen, where the user links an entry to the app or site, selects it, and unlocks SK.
 
 - **Fields.** Only a username or email and a current password are filled, from the entry's `username` and `password` fields, and only those the form asked for. What the app or page declares about a field decides; its names are used only when it declares nothing. Fields for new passwords and one-time codes are skipped. passmesh never submits a form and never offers to save one.
 - **Apps** are identified by package name and signing certificate, as Android reports them. A certificate that Android accepts as the successor of the linked one keeps the link. Only apps with a launcher icon, or that open web links, are visible to passmesh.
-- **Sites** are identified by exact host, over HTTPS, and only in Chrome, Firefox and Brave with their publishers' signing certificates (`trustedBrowsers` in `FillTarget.kt`, which says how to add one). Android does not report the port, so all ports of a host are one site. A form is refused when its fields come from different origins, or from another origin than the page's. Other browsers, and web pages inside apps, get no row. Chrome and Brave also need *Autofill using another service* in their own settings.
+- **Sites** are identified by exact host, over HTTPS, and only in Chrome, Firefox and Brave with their publishers' signing certificates (`trustedBrowsers` in `FillTarget.kt`, which says how to add one). Android does not report the port, so all ports of a host are one site. A form is refused when its fields come from different origins, or from another origin than the page's. Other browsers, and web pages inside apps, get no row. Chrome and Brave also need *Autofill using another service* in their own settings, and a restart from there.
 - **Links** are the user's permission to fill one entry in one app or site. They are exact and stay on this phone (Core section 9). Creating one is confirmed, and is a separate step from filling. A link is dropped when its entry is gone or has another path or ID, and can be removed from the status screen.
-- **Release.** A request fills at most once. It ends after 60 seconds, when the fill screen is left, and when the device locks. The app, the site and the stored link are checked again before the entry is opened and just before its values are released to Android. The fill screen hides other apps' overlays.
+- **Release.** A request fills at most once, and Android is told not to keep the values, so filling the same form again asks for another unlock. A request ends after 60 seconds, when the fill screen is left, and when the device locks. The app, the site and the stored link are checked again before the entry is opened and just before its values are released to Android. The fill screen hides other apps' overlays.
 - **Pending changes.** An entry fills the version that its screen shows by default: the local one while an update waits, and the approved one if that update will conflict. A new entry that the master will reject, or that has no local copy, is not offered.
 
 ### Downloaded entries

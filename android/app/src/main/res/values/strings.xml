@@ -194,7 +194,7 @@
     <string name="autofill">Autofill</string>
     <string name="autofill_enable">Fill logins in other apps</string>
     <string name="autofill_enabled">passmesh fills logins in other apps.</string>
-    <string name="autofill_browsers">Sites are filled in Chrome, Firefox and Brave. Chrome and Brave also need “Autofill using another service” in their settings.</string>
+    <string name="autofill_browsers">Sites are filled in Chrome, Firefox and Brave. Chrome and Brave also need “Autofill using another service” in their settings, and a restart.</string>
     <string name="unlink">Unlink</string>
     <string name="unlink_entry">Unlink %1$s</string>
     <plurals name="unapplied_notice">

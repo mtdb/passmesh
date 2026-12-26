@@ -10,6 +10,7 @@ import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
+import android.widget.inline.InlinePresentationSpec
 import io.github.mtdb.passmesh.keys.DeviceFiles
 import io.github.mtdb.passmesh.ui.FillActivity
 import kotlin.random.Random
@@ -25,7 +26,8 @@ class PassmeshAutofillService : AutofillService() {
         callback: FillCallback,
     ) {
         val structure = request.fillContexts.last().structure
-        callback.onSuccess(loginRequest(structure)?.let(::response))
+        val keyboard = request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull()
+        callback.onSuccess(loginRequest(structure)?.let { response(it, keyboard) })
     }
 
     /** passmesh never asks to save what the user types in other apps. */
@@ -40,7 +42,8 @@ class PassmeshAutofillService : AutofillService() {
         return LoginRequest.of(app, form)
     }
 
-    private fun response(login: LoginRequest): FillResponse {
+    /** [keyboard] is the style that the keyboard asks for, if it shows suggestions. */
+    private fun response(login: LoginRequest, keyboard: InlinePresentationSpec?): FillResponse {
         // Android requires a mutable intent, to add its own extras. It cannot replace the component
         // or the extras set here.
         val authentication =
@@ -51,7 +54,7 @@ class PassmeshAutofillService : AutofillService() {
                 PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
         return FillResponse.Builder()
-            .addDataset(lockedDataset(this, login, authentication.intentSender))
+            .addDataset(lockedDataset(this, login, authentication.intentSender, keyboard))
             .build()
     }
 }

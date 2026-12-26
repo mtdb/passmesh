@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFF5F5F4</color>
+    <!-- Between the two amber tones of the app, to show on light and dark keyboards. -->
+    <color name="autofill_icon">#FFD97706</color>
 </resources>

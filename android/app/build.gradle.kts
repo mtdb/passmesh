@@ -117,6 +117,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.autofill)
     implementation(libs.camera.camera2)
     implementation(libs.camera.core)
     implementation(libs.camera.lifecycle)
