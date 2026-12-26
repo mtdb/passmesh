@@ -18,7 +18,7 @@ MUST marks a requirement.
 
 - **Master device.** The device that initializes the vault. It is the only writer to `main`: it creates entries, manages groups and devices, and signs vault files. Its newly generated SK is the vault's master key.
 - **Reader devices.** Read-access clients never write. Writer devices can submit signed proposals to their own inbox branch; only the master applies proposals to `main`.
-- **Entry.** One secret item with one or more fields, stored as one encrypted file. It is the smallest unit of sharing.
+- **Entry.** One secret item with one or more fields, one of which can be a [note](#note), stored as one encrypted file. It is the smallest unit of sharing.
 - **Group.** A label that connects devices to entries. A device can read an entry if they have at least one group in common. An entry with no group is readable only by the master.
 - **Catalog.** One encrypted file per device that lists the names of the entries it can read. It contains no secret values.
 - **Local change.** A writer's own create or update, kept on the device that made it so that it can be used before the master applies it. It is not part of the vault, and is always shown as not yet approved ([Pending changes](#pending-changes)).
@@ -148,6 +148,26 @@ This file is not signed. A client MUST use the key only if its fingerprint match
 ```
 
 Every device that can read an entry can read all its fields. Keep recovery codes or OTP seeds in a separate entry if some devices should not have them.
+
+### Note
+
+The field named `note` holds the entry's note: free text, such as recovery codes. It is the only field that is meant to have line breaks, which are `\n`. In everything else it is a field like any other, so its name is in the catalog, and a client can tell without SK that there is a note. Clients show it apart from the other fields, do not count it as one, and keep its line breaks.
+
+As text, which writers edit and `show --all` prints, an entry has its password on the first line, then one `name: value` per line, then a line `---` and the note:
+
+```text
+example-password
+username: myuser
+---
+Recovery codes
+code-one
+```
+
+- Only the first line `---` after the password separates. Everything below it is the note, including text that looks like a field and further `---` lines.
+- Every line break of the note becomes `\n`, and the final one is not part of it. Without any text below `---` there is no note.
+- A line `note: value` is an error, and so is any other line above `---` that is not a field.
+
+`testdata/text/vectors.json` contains texts that every client must read, write or reject.
 
 ### One-time codes
 

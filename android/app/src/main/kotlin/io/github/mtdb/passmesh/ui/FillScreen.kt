@@ -186,7 +186,7 @@ private fun EntryChoices(
     LazyColumn {
         items(entries, key = { "${it.path}:${it.id}" }) { entry ->
             Column {
-                EntryListItem(entry.path, entry.fields.size, labels[entry], { onEntry(entry) }) {}
+                EntryListItem(entry.path, entry.contents, labels[entry], { onEntry(entry) }) {}
                 HorizontalDivider()
             }
         }

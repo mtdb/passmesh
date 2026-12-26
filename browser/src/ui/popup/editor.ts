@@ -2,7 +2,7 @@
 // Values stay in this view's memory and go only into the proposal request.
 
 import { validPath } from '../../shared/names.js';
-import { parseStoredText, type TextField } from '../../shared/stored-text.js';
+import { NOTE_FIELD, parseStoredText, type TextField } from '../../shared/stored-text.js';
 import { isRecord, send } from '../api.js';
 import { sentText, submitFailureText } from '../change-text.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
@@ -36,7 +36,8 @@ type Editor = Omit<EditorOptions, 'path'> & {
   form: HTMLElement;
 };
 
-const PLACEHOLDER = 'correct-horse-battery-staple\nusername: alice@example.com\notp: otpauth://totp/…';
+const PLACEHOLDER =
+  'correct-horse-battery-staple\nusername: alice@example.com\notp: otpauth://totp/…\n---\nRecovery codes or any other text';
 
 export function renderEntryEditor(panel: HTMLElement, options: EditorOptions): void {
   const editor = buildEditor(options);
@@ -112,7 +113,8 @@ function formatHelp(): HTMLDetailsElement {
     ['The first line is the password. Leave it empty for an entry without one.'],
     ['Every further line is one field: ', 'name: value', '.'],
     ['A field named ', 'otp', ' holds a TOTP seed or an ', 'otpauth://totp/', ' URI.'],
-    ['Values cannot span lines. Blank lines are ignored.'],
+    ['Field values cannot span lines. Blank lines between fields are ignored.'],
+    ['A line with only ', '---', ' starts the note: all text below it, kept as you type it.'],
   ]) {
     const item = element('li');
     // Odd parts are literal syntax.
@@ -133,13 +135,20 @@ function showCheck(editor: Editor): TextField[] | null {
   }
   try {
     const fields = parseStoredText(editor.body.value);
-    const names = fields.map((field) => field.name).join(', ');
-    setCheck(editor, `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}: ${names}`, false);
+    setCheck(editor, contentsText(fields.map((field) => field.name)), false);
     return fields;
   } catch (error) {
     setCheck(editor, error instanceof Error ? error.message : 'This text is not valid.', true);
     return null;
   }
+}
+
+/** The fields by name, and whether there is a note. */
+function contentsText(names: string[]): string {
+  const fields = names.filter((name) => name !== NOTE_FIELD);
+  if (fields.length === 0) return 'Only a note';
+  const note = fields.length < names.length ? ', and a note' : '';
+  return `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}: ${fields.join(', ')}${note}`;
 }
 
 function setCheck(editor: Editor, text: string, invalid: boolean): void {

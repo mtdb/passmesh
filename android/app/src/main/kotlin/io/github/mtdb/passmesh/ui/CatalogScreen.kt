@@ -134,7 +134,7 @@ private fun SearchResults(
             entry ->
             Column {
                 if (position > 0) HorizontalDivider()
-                EntryListItem(entry.path, entry.fields.size, labels[entry], { onEntry(entry) }) {
+                EntryListItem(entry.path, entry.contents, labels[entry], { onEntry(entry) }) {
                     status(entry)
                 }
             }
@@ -171,7 +171,7 @@ private fun CatalogRows(
                     }
                 } else {
                     index.entry(row)?.let { entry ->
-                        EntryListItem(name, entry.fields.size, labels[entry], { onEntry(entry) }) {
+                        EntryListItem(name, entry.contents, labels[entry], { onEntry(entry) }) {
                             status(entry)
                         }
                     }

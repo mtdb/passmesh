@@ -21,7 +21,18 @@ data class CatalogEntry(
     val id: String = "",
     val sha256: String = "",
     val localChange: String? = null,
-)
+) {
+    val contents: EntryContents
+        get() = EntryContents(fields)
+}
+
+/** The field that holds an entry's note, the only one whose value may have line breaks. */
+const val NOTE_FIELD = "note"
+
+/** What an entry holds, as it is shown: its note apart from its other [fields]. */
+data class EntryContents(val fields: List<String>, val hasNote: Boolean) {
+    constructor(names: List<String>) : this(names - NOTE_FIELD, NOTE_FIELD in names)
+}
 
 /** Why an entry's text cannot be read; see [EntryTextCheck]. */
 enum class TextProblem {
@@ -31,6 +42,8 @@ enum class TextProblem {
     FORM,
     /** A line repeats a field name. */
     REPEATED,
+    /** A line gives the note as a field, not below a line `---`. */
+    NOTE,
 }
 
 /**
@@ -146,6 +159,7 @@ object Reader {
                     "" -> null
                     Mobile.TextEmpty -> TextProblem.EMPTY
                     Mobile.TextRepeated -> TextProblem.REPEATED
+                    Mobile.TextNote -> TextProblem.NOTE
                     else -> TextProblem.FORM
                 }
             return EntryTextCheck(

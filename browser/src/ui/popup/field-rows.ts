@@ -1,6 +1,7 @@
 // The fields of one version of an entry. Each value is read, revealed or
 // copied only after an explicit request, and is hidden again after a while.
 
+import { NOTE_FIELD } from '../../shared/stored-text.js';
 import { isRecord, send, sessionState } from '../api.js';
 import { createButton, element, paragraph } from '../dom.js';
 import { icon, setIcon } from '../icons.js';
@@ -12,12 +13,15 @@ const MAX_REVEAL_MS = 15 * 60_000;
 /** Where a value is read from: an approved entry, or a change of this browser. The worker picks no other. */
 export type FieldSource = { entryId: string } | { proposalId: string };
 export type FieldContext = { source: FieldSource; unlockHost: HTMLElement; status: HTMLParagraphElement };
-type FieldControls = { value: HTMLInputElement; reveal: HTMLButtonElement; copy: HTMLButtonElement };
+type ValueControl = HTMLInputElement | HTMLTextAreaElement;
+type FieldControls = { value: ValueControl; reveal: HTMLButtonElement; copy: HTMLButtonElement };
 
+/** One value of an entry. The note has a text area, because an input drops line breaks. */
 export function fieldRow(context: FieldContext, name: string): HTMLDivElement {
   const row = element('div', 'field-row');
-  const value = element('input');
-  value.type = 'password';
+  const value: ValueControl = element(name === NOTE_FIELD ? 'textarea' : 'input');
+  if (value instanceof HTMLInputElement) value.type = 'password';
+  else value.rows = 1;
   value.placeholder = '••••••••••';
   value.readOnly = true;
   value.disabled = true;
@@ -78,6 +82,11 @@ async function copyField(context: FieldContext, name: string): Promise<void> {
 async function toggleReveal(context: FieldContext, name: string, controls: FieldControls): Promise<void> {
   const { value, reveal } = controls;
   if (value.value) {
+    if (value instanceof HTMLTextAreaElement) {
+      // A text area cannot mask its text, so hiding the note drops it.
+      hideValue(controls);
+      return;
+    }
     value.type = value.type === 'password' ? 'text' : 'password';
     setIcon(reveal, value.type === 'password' ? 'eye' : 'hide');
     reveal.setAttribute('aria-label', `${value.type === 'password' ? 'Reveal' : 'Hide'} ${name}`);
@@ -118,12 +127,12 @@ async function revealLifetime(): Promise<number> {
 }
 
 /** The timer that hides each revealed value; a new reveal replaces it. */
-const hideTimers = new WeakMap<HTMLInputElement, number>();
+const hideTimers = new WeakMap<ValueControl, number>();
 
 function showValue(controls: FieldControls, text: string, lifetime: number): void {
   controls.value.value = text;
   controls.value.disabled = false;
-  controls.value.type = 'text';
+  if (controls.value instanceof HTMLInputElement) controls.value.type = 'text';
   setIcon(controls.reveal, 'hide');
   controls.reveal.setAttribute(
     'aria-label',
@@ -140,7 +149,7 @@ function showValue(controls: FieldControls, text: string, lifetime: number): voi
 function hideValue(controls: FieldControls): void {
   controls.value.value = '';
   controls.value.disabled = true;
-  controls.value.type = 'password';
+  if (controls.value instanceof HTMLInputElement) controls.value.type = 'password';
   setIcon(controls.reveal, 'eye');
   controls.reveal.setAttribute(
     'aria-label',
@@ -152,7 +161,7 @@ function hideValue(controls: FieldControls): void {
 /** Clears every revealed value under `root`, for lock, sync and timeout changes. */
 export function clearRevealedValues(root: HTMLElement): void {
   for (const row of root.querySelectorAll<HTMLElement>('.field-row')) {
-    const value = row.querySelector('input');
+    const value = row.querySelector<ValueControl>('input, textarea');
     const [reveal, copy] = row.querySelectorAll('button');
     if (value && reveal && copy) hideValue({ value, reveal, copy });
   }

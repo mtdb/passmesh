@@ -57,6 +57,8 @@ func TestReadEntryTextNamesTheLine(t *testing.T) {
 		{"pw\n: value", TextForm, 2},
 		{"pw\na: 1\na: 2", TextRepeated, 3},
 		{"pw\npassword: x", TextRepeated, 2},
+		{"pw\nurl: x\nnote: y", TextNote, 3},
+		{"\n---\n", TextEmpty, 0},
 	} {
 		text := ReadEntryText([]byte(c.text))
 		if text.Problem != c.problem || text.Line != c.line {

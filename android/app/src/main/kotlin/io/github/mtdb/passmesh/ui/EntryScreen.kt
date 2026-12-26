@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.NOTE_FIELD
 import io.github.mtdb.passmesh.core.PendingChange
 import io.github.mtdb.passmesh.core.VerifiedField
 import kotlinx.coroutines.delay
@@ -192,20 +192,9 @@ internal fun EntryRoute(home: HomeState) {
         if (storedText != null) {
             item(key = "raw-text") { RawText(storedText, home::hideStored) }
         } else {
-            items(entry.fields, key = { it }) { field ->
-                val value = home.revealed[field]
-                SecretFieldRow(
-                    name = field,
-                    value = value,
-                    nowSeconds = nowSeconds,
-                    busy = home.busy,
-                    onToggleVisibility = {
-                        if (value != null) home.hide(field)
-                        else home.request(SecretAction.Reveal(field))
-                    },
-                    onCopy = { home.request(SecretAction.Copy(field)) },
-                )
-            }
+            val contents = entry.contents
+            items(contents.fields, key = { "field:$it" }) { SecretField(home, it, nowSeconds) }
+            if (contents.hasNote) item(key = "note") { Note(home) }
             if (entry.localChange == null || change?.hasLocal == true) {
                 item(key = "show-as-stored") {
                     ShowAsStoredRow(enabled = !home.busy) { home.request(SecretAction.ShowStored) }
@@ -280,7 +269,7 @@ private fun EntryChange(home: HomeState, entry: CatalogEntry, change: PendingCha
 @Composable
 private fun FieldCount(entry: CatalogEntry) {
     Text(
-        pluralStringResource(R.plurals.entry_field_count, entry.fields.size, entry.fields.size),
+        contentsSummary(entry.contents),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -357,15 +346,10 @@ private fun OtpExpiryEffect(
     }
 }
 
+/** One field: its name, its value once revealed, and its actions. */
 @Composable
-private fun SecretFieldRow(
-    name: String,
-    value: VerifiedField?,
-    nowSeconds: Long,
-    busy: Boolean,
-    onToggleVisibility: () -> Unit,
-    onCopy: () -> Unit,
-) {
+private fun SecretField(home: HomeState, name: String, nowSeconds: Long) {
+    val value = home.revealed[name]
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier =
@@ -385,29 +369,60 @@ private fun SecretFieldRow(
                 )
                 if (value != null) EntryValue(value, nowSeconds) else HiddenValue()
             }
-            FieldIcon(
-                if (value != null) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
-                stringResource(
-                    if (value != null) R.string.hide_field else R.string.reveal_field,
-                    name,
-                ),
-                MaterialTheme.colorScheme.onSurfaceVariant,
-                busy,
-                onToggleVisibility,
-            )
-            FieldIcon(
-                R.drawable.ic_content_copy,
-                stringResource(R.string.copy_field, name),
-                MaterialTheme.colorScheme.primary,
-                busy,
-                onCopy,
-            )
+            FieldActions(home, name, revealed = value != null)
         }
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 16.dp),
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant,
         )
+    }
+}
+
+/**
+ * The note, below the fields: its text has the full width under its title and actions, and keeps
+ * its line breaks.
+ */
+@Composable
+private fun Note(home: HomeState) {
+    val value = home.revealed[NOTE_FIELD]
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.note),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            FieldActions(home, NOTE_FIELD, revealed = value != null)
+        }
+        if (value == null) HiddenValue()
+        else {
+            Text(
+                value.text(0),
+                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            )
+        }
+    }
+}
+
+/** Show or hide, and copy, for the value of the field [name]. */
+@Composable
+private fun FieldActions(home: HomeState, name: String, revealed: Boolean) {
+    FieldIcon(
+        if (revealed) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
+        stringResource(if (revealed) R.string.hide_field else R.string.reveal_field, name),
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        home.busy,
+    ) {
+        if (revealed) home.hide(name) else home.request(SecretAction.Reveal(name))
+    }
+    FieldIcon(
+        R.drawable.ic_content_copy,
+        stringResource(R.string.copy_field, name),
+        MaterialTheme.colorScheme.primary,
+        home.busy,
+    ) {
+        home.request(SecretAction.Copy(name))
     }
 }
 

@@ -408,13 +408,20 @@ func metadataField(name string) (string, error) {
 	return name, nil
 }
 
-// readValue reads the value of one field, which is never an argument.
-func (a *app) readValue(stdin bool) (string, error) {
+// readValue reads the value of a field, which is never an argument. Only the
+// note may have several lines, and only from standard input.
+func (a *app) readValue(name string, stdin bool) (string, error) {
 	var value string
 	if stdin {
 		text, err := a.readStdin()
 		if err != nil {
 			return "", err
+		}
+		if name == format.NoteField {
+			if value = format.NoteValue(text); value == "" {
+				return "", errors.New("the note must not be empty")
+			}
+			return value, nil
 		}
 		value = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
 	} else {
@@ -446,7 +453,7 @@ func (a *app) appendField(c *call) error {
 				return err
 			}
 		}
-		value, err := a.readValue(c.has("stdin"))
+		value, err := a.readValue(name, c.has("stdin"))
 		if err != nil {
 			return err
 		}

@@ -55,6 +55,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
+import io.github.mtdb.passmesh.core.EntryContents
 import io.github.mtdb.passmesh.core.EntryTextCheck
 import io.github.mtdb.passmesh.core.Reader
 import io.github.mtdb.passmesh.core.TextProblem
@@ -298,17 +299,22 @@ private fun editorTextStyle(): TextStyle =
 @Composable
 private fun checkText(check: EntryTextCheck): String =
     when (check.problem) {
-        null ->
-            pluralStringResource(
-                R.plurals.entry_text_fields,
-                check.fields.size,
-                check.fields.size,
-                check.fields.joinToString(", "),
-            )
+        null -> readText(EntryContents(check.fields))
         TextProblem.EMPTY -> stringResource(R.string.entry_text_empty)
         TextProblem.FORM -> stringResource(R.string.entry_text_form, check.line)
         TextProblem.REPEATED -> stringResource(R.string.entry_text_repeated, check.line)
+        TextProblem.NOTE -> stringResource(R.string.entry_text_note, check.line)
     }
+
+/** The field names that the parser read, and whether there is a note. */
+@Composable
+private fun readText(contents: EntryContents): String {
+    val count = contents.fields.size
+    if (count == 0) return stringResource(R.string.entry_only_note)
+    val names = contents.fields.joinToString(", ")
+    val fields = pluralStringResource(R.plurals.entry_text_fields, count, count, names)
+    return if (contents.hasNote) stringResource(R.string.entry_text_and_note, fields) else fields
+}
 
 @Composable
 private fun FormatHelp() {

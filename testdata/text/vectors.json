@@ -4,16 +4,21 @@
     "pw\na: b\n",
     "\na: b\n",
     "\na: \n",
-    "pw\na: x: y\nb: \n"
+    "pw\na: x: y\nb: \n",
+    "pw\nusername: a\n---\nRecovery codes\n\n  code-one\nusername: b\nusername: c\n---\nlast\n",
+    "\n---\nonly a note\n",
+    "pw\n---\n\nblank lines around\n\n",
+    "---\na: b\n",
+    "pw\n---: x\n"
   ],
   "parsed": [
     {
-      "text": "pw\r\n\nusername: alice\r\n  otp :  otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ\nnote:",
+      "text": "pw\r\n\nusername: alice\r\n  otp :  otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ\nempty:",
       "fields": [
         {"name": "password", "value": "pw"},
         {"name": "username", "value": "alice"},
         {"name": "otp", "value": " otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ"},
-        {"name": "note", "value": ""}
+        {"name": "empty", "value": ""}
       ]
     },
     {
@@ -23,6 +28,18 @@
     {
       "text": " \n",
       "fields": [{"name": "password", "value": " "}]
+    },
+    {
+      "text": "pw\r\n---\r\none\r\ntwo\rthree\r",
+      "fields": [{"name": "password", "value": "pw"}, {"name": "note", "value": "one\ntwo\nthree"}]
+    },
+    {
+      "text": "pw\n---",
+      "fields": [{"name": "password", "value": "pw"}]
+    },
+    {
+      "text": "pw\n---\n\n",
+      "fields": [{"name": "password", "value": "pw"}]
     }
   ],
   "rejected": [
@@ -32,9 +49,17 @@
     "pw\n: value",
     "pw\na: 1\na: 2",
     "pw\npassword: x",
-    "pw\notpauth://totp/x"
+    "pw\notpauth://totp/x",
+    "pw\nusername: a\nusername: b\n---\nRecovery codes\ncode-one",
+    "pw\nusername: a\nRecovery codes\ncode-one",
+    "pw\n --- \ntext",
+    "pw\nnote: x",
+    "pw\nnote:\n---\ntext",
+    "\n---\n"
   ],
   "not_text": [
-    [{"name": "note", "value": "two\nlines"}]
+    [{"name": "url", "value": "two\nlines"}],
+    [{"name": "password", "value": "pw"}, {"name": "note", "value": ""}],
+    [{"name": "note", "value": "one\r\ntwo"}]
   ]
 }

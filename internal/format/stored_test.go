@@ -69,3 +69,17 @@ func TestStoredText(t *testing.T) {
 		}
 	}
 }
+
+// Appending a field puts it after the note, which the text still shows last.
+func TestStoredTextShowsTheNoteLast(t *testing.T) {
+	fields := []Field{{Name: "note", Value: "one\ntwo"}, {Name: "url", Value: "x"}, {Name: "password", Value: "pw"}}
+	text, err := StoredText(fields)
+	if want := "pw\nurl: x\n---\none\ntwo\n"; err != nil || text != want {
+		t.Fatalf("StoredText = %q, %v; want %q", text, err, want)
+	}
+	other := slices.Clone(fields)
+	other[0].Value = "one"
+	if !SameFields(fields, fields) || SameFields(fields, other) {
+		t.Error("SameFields does not compare the note")
+	}
+}

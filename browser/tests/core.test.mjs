@@ -181,6 +181,12 @@ test('entry text follows every shared vector', async () => {
   for (const { text, fields } of vectors.parsed) assert.deepEqual(parseStoredText(text), fields, text);
   for (const text of vectors.rejected) assert.throws(() => parseStoredText(text), text);
   for (const fields of vectors.not_text) assert.equal(storedText(fields), null);
+  // The text shows the note last, wherever the entry has it.
+  const noteFirst = [
+    { name: 'note', value: 'one\ntwo' },
+    { name: 'url', value: 'x' },
+  ];
+  assert.equal(storedText(noteFirst), '\nurl: x\n---\none\ntwo\n');
   // Errors name a line, never its content.
   assert.throws(
     () => parseStoredText('pw\nsynthetic-secret'),

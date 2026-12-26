@@ -482,12 +482,29 @@ button.tab[aria-selected="true"] {
 .field-row .field-name {
   grid-column: 1 / -1;
 }
-.field-row input {
+.field-row input,
+.field-row textarea {
   grid-column: 1;
   border: 0;
   background: transparent;
   padding: 7px 8px 7px 0;
   font-family: ui-monospace, monospace;
+}
+/* The note grows with its text, under its buttons, up to a height that keeps them in view. */
+.field-row textarea {
+  field-sizing: content;
+  width: 100%;
+  min-height: 0;
+  max-height: 240px;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.field-row:has(textarea) {
+  align-items: start;
+}
+.detail-values {
+  display: grid;
+  gap: 12px;
 }
 .field-row .field-action {
   width: 30px;
@@ -655,7 +672,7 @@ body.popup .detail-title .heading-sm {
 body.popup .field-name {
   text-transform: capitalize;
 }
-body.popup .field-row input::placeholder {
+body.popup .field-row :is(input, textarea)::placeholder {
   color: #c4c6cf;
   opacity: 1;
 }

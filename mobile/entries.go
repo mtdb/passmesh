@@ -140,7 +140,8 @@ func (s *Secret) FieldName(i int) string { return s.fields[i].Name }
 func (s *Secret) FieldValue(i int) []byte { return []byte(s.fields[i].Value) }
 
 // StoredText returns the whole entry as the CLI's "edit" shows it: the
-// password on the first line, then one "name: value" per line.
+// password on the first line, then one "name: value" per line, then the note
+// after a line "---".
 func (s *Secret) StoredText() ([]byte, error) {
 	text, err := format.StoredText(s.fields)
 	if err != nil {

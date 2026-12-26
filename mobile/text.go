@@ -14,15 +14,18 @@ const (
 	TextForm = "form"
 	// TextRepeated is a line that repeats a field name.
 	TextRepeated = "repeated"
+	// TextNote is a line that gives the note as a field "note: value".
+	TextNote = "note"
 )
 
 // EntryText is an entry's text read as the CLI's "edit" reads it: the
-// password on the first line, then one "name: value" per line. It tells the
-// field names, or the problem and its line, so that the app can check the
+// password on the first line, then one "name: value" per line, then the note
+// after a line "---". The note counts as the field "note". It tells the field
+// names, or the problem and its line, so that the app can check the
 // text as it is typed. It returns no values.
 type EntryText struct {
-	// Problem is "" for a text that can be read, or TextEmpty, TextForm or
-	// TextRepeated.
+	// Problem is "" for a text that can be read, or TextEmpty, TextForm,
+	// TextRepeated or TextNote.
 	Problem string
 	// Line is the line of the problem, counted from 1, or 0.
 	Line   int
@@ -43,6 +46,8 @@ func ReadEntryText(text []byte) *EntryText {
 		return &EntryText{Problem: TextEmpty}
 	case textErr.Repeated:
 		return &EntryText{Problem: TextRepeated, Line: textErr.Line}
+	case textErr.Note:
+		return &EntryText{Problem: TextNote, Line: textErr.Line}
 	default:
 		return &EntryText{Problem: TextForm, Line: textErr.Line}
 	}

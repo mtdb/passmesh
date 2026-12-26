@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.mtdb.passmesh.R
+import io.github.mtdb.passmesh.core.EntryContents
 
 /**
  * The catalog's app bar: the app name at the top of the catalog, otherwise the folder's own name
@@ -266,7 +267,7 @@ internal fun FolderListItem(
 @Composable
 internal fun EntryListItem(
     name: String,
-    fieldCount: Int,
+    contents: EntryContents,
     @StringRes state: Int?,
     onClick: () -> Unit,
     status: @Composable () -> Unit,
@@ -275,10 +276,7 @@ internal fun EntryListItem(
         headlineContent = { ItemName(name) },
         modifier = Modifier.clickable(onClick = onClick),
         supportingContent = {
-            ItemDetails(
-                pluralStringResource(R.plurals.entry_field_count, fieldCount, fieldCount),
-                state,
-            )
+            ItemDetails(contentsSummary(contents), state)
         },
         leadingContent = {
             Icon(painterResource(R.drawable.ic_key), stringResource(R.string.entry))
@@ -293,6 +291,15 @@ internal fun EntryListItem(
             }
         },
     )
+}
+
+/** The number of fields, and whether there is a note, which is not counted as one. */
+@Composable
+internal fun contentsSummary(contents: EntryContents): String {
+    val count = contents.fields.size
+    if (count == 0 && contents.hasNote) return stringResource(R.string.entry_only_note)
+    val fields = pluralStringResource(R.plurals.entry_field_count, count, count)
+    return if (contents.hasNote) stringResource(R.string.entry_and_note, fields) else fields
 }
 
 @Composable

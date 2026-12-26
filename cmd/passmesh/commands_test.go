@@ -100,6 +100,34 @@ func TestShowAllRoundTrip(t *testing.T) {
 	contains(t, "round trip", m.stderr, "Nothing to change")
 }
 
+func TestNote(t *testing.T) {
+	t.Parallel()
+	_, m, _ := newVault(t)
+	text := "hunter2\nusername: someone\n---\nRecovery codes\n\n  code-one\nusername: other\n---\n"
+	m.okWith(text, nil, "insert", "a", "--stdin")
+	equal(t, "all", m.ok("show", "--all", "a"), text)
+	equal(t, "username", m.ok("show", "a", "username"), "someone\n")
+	equal(t, "note", m.ok("show", "a", "note"), "Recovery codes\n\n  code-one\nusername: other\n---\n")
+	equal(t, "fields", m.ok("fields", "a"), "password\nusername\nnote\n")
+	m.okWith(text, nil, "edit", "a", "--stdin")
+	contains(t, "round trip", m.stderr, "Nothing to change")
+
+	// Other changes keep the note, and a new field is shown above it.
+	password := m.ok("generate", "a", "8", "--force")
+	m.okWith("x", nil, "append", "a", "url", "--stdin")
+	m.okWith("one\r\ntwo\r\n", nil, "append", "a", "note", "--stdin", "--force")
+	equal(t, "changed", m.ok("show", "--all", "a"), password+"username: someone\nurl: x\n---\none\ntwo\n")
+
+	if _, code := m.runWith("\n", nil, "append", "a", "note", "--stdin", "--force"); code != exitError {
+		t.Errorf("an empty note: exit %d", code)
+	}
+	if _, code := m.runWith("pw\nRecovery codes\n", nil, "edit", "a", "--stdin"); code != exitError {
+		t.Errorf("a note without a separator: exit %d", code)
+	}
+	contains(t, "message", m.stderr, `a note goes below a line "---"`)
+	lacks(t, "message", m.stderr, []string{"Recovery"})
+}
+
 func TestSetAccess(t *testing.T) {
 	t.Parallel()
 	remote, m, fingerprint := newVault(t)

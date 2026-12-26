@@ -22,16 +22,20 @@ import {
 
 test.use({ variant: 'reader-test' });
 
-/** Creates an entry in the text editor, after checking that a malformed line blocks it. */
+const NOTE = 'Recovery codes\n\n  code-one\nusername: not a field\n---\nlast';
+
+/** Creates an entry with a note in the text editor, after checking that a malformed line blocks it. */
 async function createEntryAsText(home, path) {
   await home.getByLabel('Path').fill(path);
   const contents = home.getByLabel('Contents');
   await contents.fill('synthetic-browser-password\nusername');
-  await expect(home.locator('.editor-check')).toHaveText('Line 2 is not in the form "name: value".');
+  await expect(home.locator('.editor-check')).toHaveText(
+    'Line 2 is not in the form "name: value". A note goes below a line "---".',
+  );
   await home.getByRole('button', { name: 'Save and send to master' }).click();
   await expect(home.getByLabel('Secret key passphrase')).toBeHidden();
-  await contents.fill('synthetic-browser-password\nusername: synthetic@example.test\n');
-  await expect(home.locator('.editor-check')).toHaveText('2 fields: password, username');
+  await contents.fill(`synthetic-browser-password\nusername: synthetic@example.test\n---\n${NOTE}\n`);
+  await expect(home.locator('.editor-check')).toHaveText('2 fields: password, username, and a note');
   await home.getByRole('button', { name: 'Save and send to master' }).click();
   await home.getByLabel('Secret key passphrase').fill(SAMPLE_PASSPHRASE);
   await home.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -48,6 +52,23 @@ async function expectLocalEntry(home, path) {
   await expect(home.getByRole('button', { name: 'Entry actions' })).toHaveCount(0);
   await home.getByRole('button', { name: 'Reveal password' }).click();
   await expect(home.getByLabel('password value')).toHaveValue('synthetic-browser-password');
+  await expectNote(home);
+}
+
+/** The note has its own card, keeps its line breaks, and is dropped when it is hidden or the key is locked. */
+async function expectNote(home) {
+  const note = home.getByLabel('note value');
+  await expect(home.locator('.field-rows')).toHaveCount(2);
+  await expect(home.locator('.field-rows').last().locator('.field-row')).toHaveCount(1);
+  await expect(note).toHaveValue('');
+  await home.getByRole('button', { name: 'Reveal note' }).click();
+  await expect(note).toHaveValue(NOTE);
+  await home.getByRole('button', { name: 'Hide note' }).click();
+  await expect(note).toHaveValue('');
+  await home.getByRole('button', { name: 'Reveal note' }).click();
+  await expect(note).toHaveValue(NOTE);
+  await home.getByRole('button', { name: 'Lock now' }).click();
+  await expect(note).toHaveValue('');
 }
 
 /** Fills the login form from the popup, and checks the state shown beside the choice. */

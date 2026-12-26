@@ -9,7 +9,7 @@ import {
   isUnresolved,
   localVersion,
 } from '../../shared/pending.js';
-import { storedText, type TextField } from '../../shared/stored-text.js';
+import { NOTE_FIELD, storedText, type TextField } from '../../shared/stored-text.js';
 import { type CatalogView, isRecord, send, sendOk, sessionState } from '../api.js';
 import { noteText, sentText, stateLabel, submitFailureText } from '../change-text.js';
 import { createButton, element, paragraph, statusLine } from '../dom.js';
@@ -92,12 +92,20 @@ function otherVersion({ catalog, version }: DetailView, change: ChangeView): Ent
   return approved === undefined ? null : approvedVersion(approved);
 }
 
+/** The fields in one card and the note, if there is one, in its own card below. */
 function detailFields(version: EntryVersion, hosts: Hosts): HTMLElement {
-  const fields = element('div', 'field-rows');
+  const values = element('div', 'detail-values');
   const source = version.local === null ? { entryId: version.id } : { proposalId: version.local };
-  for (const name of version.fields) fields.append(fieldRow({ source, ...hosts }, name));
-  if (version.fields.length === 0) fields.append(paragraph('This entry has no fields.', 'hint'));
-  return fields;
+  const card = (names: string[]): HTMLElement => {
+    const rows = element('div', 'field-rows');
+    rows.append(...names.map((name) => fieldRow({ source, ...hosts }, name)));
+    return rows;
+  };
+  const names = version.fields.filter((name) => name !== NOTE_FIELD);
+  if (names.length > 0) values.append(card(names));
+  if (version.fields.includes(NOTE_FIELD)) values.append(card([NOTE_FIELD]));
+  if (version.fields.length === 0) values.append(paragraph('This entry has no fields.', 'hint'));
+  return values;
 }
 
 function detailTitle(
@@ -216,7 +224,7 @@ function parseLoadedText(result: unknown): { text: string; baseSha256: string | 
   if (!isRecord(result) || result.ok !== true || !Array.isArray(result.fields))
     return 'Could not load this entry. Check the passphrase and try again.';
   const text = storedText(result.fields.filter(isTextField));
-  if (text === null) return 'This entry has a value with a line break, so it cannot be edited as text.';
+  if (text === null) return 'This entry has a field with a line break, so it cannot be edited as text.';
   return { text, baseSha256: typeof result.baseSha256 === 'string' ? result.baseSha256 : null };
 }
 

@@ -341,11 +341,11 @@ func TestEditKeepsTypedText(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", private)
 	t.Setenv("VISUAL", "")
 	// The first run adds a bad line, and the second one corrects it.
-	t.Setenv("EDITOR", writeScript(t, "editor", `if grep -q bad "$1"; then sed -i 's/^bad$/note: typed/' "$1"; else echo bad >>"$1"; fi`))
+	t.Setenv("EDITOR", writeScript(t, "editor", `if grep -q bad "$1"; then sed -i 's/^bad$/url: typed/' "$1"; else echo bad >>"$1"; fi`))
 	m.fails(exitError, "edit", "a", "--no-prompt")
 	hook(t, remote, "pre-receive", `[ -e "$PWD/refused" ] || { touch "$PWD/refused"; exit 1; }`)
 	m.okWith("", []string{"y", "y"}, "edit", "a")
-	equal(t, "edited", m.ok("show", "--all", "a"), "old\nusername: someone\nnote: typed\n")
+	equal(t, "edited", m.ok("show", "--all", "a"), "old\nusername: someone\nurl: typed\n")
 	if left, err := os.ReadDir(private); err != nil || len(left) > 0 {
 		t.Errorf("the editor file was left behind: %v, %v", left, err)
 	}

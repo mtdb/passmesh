@@ -36,7 +36,14 @@ class WriterSecurityTest {
             EntryTextCheck(listOf("password", "username"), null, 0),
             Reader.checkEntryText("synthetic secret\r\nusername: someone\n"),
         )
-        assertEquals(EntryTextCheck(listOf("note"), null, 0), Reader.checkEntryText("\nnote:"))
+        assertEquals(
+            EntryTextCheck(listOf("url", "note"), null, 0),
+            Reader.checkEntryText("\nurl:\n---\nRecovery codes\nusername: not a field"),
+        )
+        assertEquals(
+            EntryTextCheck(emptyList(), TextProblem.NOTE, 2),
+            Reader.checkEntryText("synthetic secret\nnote: text"),
+        )
         assertEquals(EntryTextCheck(emptyList(), TextProblem.EMPTY, 0), Reader.checkEntryText(""))
         assertEquals(
             EntryTextCheck(emptyList(), TextProblem.FORM, 3),
