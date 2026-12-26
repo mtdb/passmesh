@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"passmesh/internal/format"
+	"passmesh/internal/vault"
 )
 
 func TestEntryCommands(t *testing.T) {
@@ -213,6 +214,8 @@ func TestSKTimeout(t *testing.T) {
 	m.fails(exitLocked, "--no-prompt", "group", "ls")
 	setTimeout("-1s")
 	m.fails(exitError, "group", "ls")
+	setTimeout("4294967296s")
+	m.fails(exitError, "group", "ls")
 }
 
 func TestWithoutSecretService(t *testing.T) {
@@ -229,6 +232,45 @@ func TestWithoutSecretService(t *testing.T) {
 	m.secrets.unavailable = false
 	if len(m.secrets.values) != 0 {
 		t.Error("CK reached the Secret Service")
+	}
+}
+
+func TestQuietCatalogKeyHonorsZeroTimeout(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.secrets.unavailable = true
+	remote := newRemote(t)
+	m.okWith("", []string{masterPass, masterPass, "ck pass", "ck pass"}, "init", "--backup", "backup", remote)
+	m.passphrase = masterPass
+	m.okWith("", []string{"ck pass"}, "ls")
+	m.ok("group", "ls")
+	client, err := vault.Load(m.dirs.vault())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := ckName(client)
+	if _, ok := m.kernel.values[name]; !ok {
+		t.Fatal("test setup did not cache the catalog key")
+	}
+	path := filepath.Join(m.dirs.config, "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := regexp.MustCompile(`"sk_timeout":"[^"]*"`).ReplaceAllString(string(data), `"sk_timeout":"0"`)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := m.ok("status")
+	if _, ok := m.kernel.values[name]; ok {
+		t.Error("status kept a cached catalog key with sk_timeout 0")
+	}
+	if _, ok := m.kernel.values[skName(client)]; ok {
+		t.Error("status kept a cached secret key with sk_timeout 0")
+	}
+	contains(t, "status with zero timeout", status, "Secret key:  locked")
+	if m.prompt.asked != 0 {
+		t.Errorf("status prompted %d times", m.prompt.asked)
 	}
 }
 

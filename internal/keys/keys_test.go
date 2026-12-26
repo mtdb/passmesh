@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 func TestWriteFile(t *testing.T) {
@@ -94,6 +95,46 @@ func TestKernelKeyringDeletes(t *testing.T) {
 	}
 	if _, err := kernel.Get(name); !errors.Is(err, ErrLocked) {
 		t.Errorf("the key was not deleted: %v", err)
+	}
+}
+
+func TestKernelTimeoutSeconds(t *testing.T) {
+	max := time.Duration(^uint32(0)) * time.Second
+	for _, test := range []struct {
+		name    string
+		timeout time.Duration
+		want    uint32
+		ok      bool
+	}{
+		{"one second", time.Second, 1, true},
+		{"round up", time.Second + 1, 2, true},
+		{"maximum", max, ^uint32(0), true},
+		{"overflow", max + time.Second, 0, false},
+		{"zero", 0, 0, false},
+		{"negative", -time.Second, 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := timeoutSeconds(test.timeout)
+			if (err == nil) != test.ok || got != test.want {
+				t.Fatalf("timeoutSeconds(%v) = %d, %v; want %d, ok=%v", test.timeout, got, err, test.want, test.ok)
+			}
+		})
+	}
+}
+
+func TestMissingKernelKeyErrors(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want bool
+	}{
+		{unix.ENOKEY, true},
+		{unix.ENOENT, true},
+		{unix.EPERM, false},
+		{errors.New("other error"), false},
+	} {
+		if got := missingKey(test.err); got != test.want {
+			t.Errorf("missingKey(%v) = %v, want %v", test.err, got, test.want)
+		}
 	}
 }
 

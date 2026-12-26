@@ -24,7 +24,10 @@ type clipboard struct{ copy, paste, clear []string }
 
 func findClipboard() (*clipboard, error) {
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
-		if _, err := exec.LookPath("wl-copy"); err == nil {
+		if _, copyErr := exec.LookPath("wl-copy"); copyErr == nil {
+			if _, pasteErr := exec.LookPath("wl-paste"); pasteErr != nil {
+				return nil, errors.New("no clipboard: install wl-clipboard (Wayland)")
+			}
 			return &clipboard{[]string{"wl-copy", "--type", "text/plain"},
 				[]string{"wl-paste", "--no-newline"}, []string{"wl-copy", "--clear"}}, nil
 		}
@@ -59,9 +62,6 @@ func (a *app) copyToClipboard(value string) error {
 	if err != nil {
 		return err
 	}
-	if err := board.run(board.copy, value); err != nil {
-		return err
-	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -76,14 +76,34 @@ func (a *app) copyToClipboard(value string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	if err := board.run(board.copy, value); err != nil {
+		_ = pipe.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
 	if _, err := io.WriteString(pipe, value); err != nil {
+		_ = pipe.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		a.clearClipboardIfMatches(board, value)
 		return err
 	}
 	if err := pipe.Close(); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		a.clearClipboardIfMatches(board, value)
 		return err
 	}
 	a.note("Copied to the clipboard, which is cleared in %d seconds.", clipboardSeconds)
 	return cmd.Process.Release()
+}
+
+func (a *app) clearClipboardIfMatches(board *clipboard, value string) {
+	current, err := board.get()
+	if err == nil && bytes.Equal(current, []byte(value)) {
+		_ = board.run(board.clear, "")
+	}
 }
 
 // runClearClipboard waits, and clears the clipboard if it still holds the
@@ -115,20 +135,27 @@ func (a *app) runClearClipboard(args []string) int {
 	return exitOK
 }
 
-// memoryDir returns the user's runtime directory if it is held in memory.
+// memoryDir returns an owner-only runtime directory on a memory filesystem.
 func memoryDir() (string, error) {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
+	info, err := os.Lstat(dir)
 	var fs unix.Statfs_t
-	if !filepath.IsAbs(dir) || unix.Statfs(dir, &fs) != nil ||
+	if !filepath.IsAbs(dir) || err != nil {
+		return "", errors.New("XDG_RUNTIME_DIR must be an owner-only directory on a memory filesystem; use \"edit --stdin\"")
+	}
+	owner, owned := info.Sys().(*syscall.Stat_t)
+	if info.Mode()&os.ModeSymlink != 0 ||
+		!info.IsDir() || !owned || owner.Uid != uint32(os.Getuid()) || info.Mode().Perm() != 0o700 ||
+		unix.Statfs(dir, &fs) != nil ||
 		fs.Type != unix.TMPFS_MAGIC && fs.Type != unix.RAMFS_MAGIC {
-		return "", errors.New("XDG_RUNTIME_DIR is not held in memory, so editing there is not safe; use \"edit --stdin\"")
+		return "", errors.New("XDG_RUNTIME_DIR must be an owner-only directory on a memory filesystem; use \"edit --stdin\"")
 	}
 	return dir, nil
 }
 
-// editText opens text in the user's editor. The file is held in memory, in a
-// private directory that is removed afterwards.
-func (a *app) editText(text string) (string, error) {
+// editText opens text in the user's editor in a private runtime directory,
+// which is removed afterwards.
+func (a *app) editText(text string) (edited string, resultErr error) {
 	runtimeDir, err := memoryDir()
 	if err != nil {
 		return "", err
@@ -137,7 +164,11 @@ func (a *app) editText(text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			resultErr = errors.Join(resultErr, errors.New("could not remove the temporary editor file"))
+		}
+	}()
 	path := filepath.Join(dir, "entry.txt")
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return "", err

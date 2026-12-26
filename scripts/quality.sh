@@ -8,6 +8,19 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$ROOT" || exit 2
 
+# Git exports repository-local variables to hooks. Go tests run Git commands
+# against disposable repositories, which must not inherit the hook's repo.
+GIT_CONTEXT_VARS=$(git rev-parse --local-env-vars) || exit 2
+run_without_git_context() {
+  local variable
+  local -a unset_vars=()
+  while IFS= read -r variable; do
+    [[ -n $variable ]] && unset_vars+=(--unset="$variable")
+  done <<<"$GIT_CONTEXT_VARS"
+  env "${unset_vars[@]}" "$@"
+}
+go_test() { run_without_git_context go test "$@"; }
+
 MODE=fast
 STAGED=0
 BASE=${BASE:-main}
@@ -184,8 +197,8 @@ check_gofmt() {
 check_android() {
   local tmp status
   tmp=$(mktemp -d) || return 1
-  go test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample" &&
-    android/gradlew --project-dir android --quiet ktfmtCheck testDebugUnitTest lintDebug \
+  go_test ./internal/vault -run '^TestSampleVault$' -count=1 -args -sample "$tmp/sample" &&
+    run_without_git_context android/gradlew --project-dir android --quiet ktfmtCheck testDebugUnitTest lintDebug \
       -Ppassmesh.testdata="$ROOT/testdata" -Ppassmesh.sample="$tmp/sample"
   status=$?
   rm -rf "$tmp"
@@ -195,7 +208,7 @@ check_android() {
 printf 'quality: mode=%s\n' "$MODE"
 
 if affected scripts '^scripts/|^\.pre-commit-config\.yaml$'; then
-  start script-tests python3 -B -m unittest discover -s scripts -p 'test_*.py'
+  start script-tests run_without_git_context python3 -B -m unittest discover -s scripts -p 'test_*.py'
 fi
 
 if affected go '\.go$|^go\.(mod|sum)$|^testdata/'; then
@@ -203,9 +216,9 @@ if affected go '\.go$|^go\.(mod|sum)$|^testdata/'; then
   # go.mod ignores android/ and browser/, so ./... does not enter their build output.
   start go-vet go vet ./...
   if [[ $MODE == full ]]; then
-    start go-test-race go test -race ./...
+    start go-test-race go_test -race ./...
   else
-    start go-test go test ./...
+    start go-test go_test ./...
   fi
 fi
 
@@ -218,7 +231,7 @@ if affected browser '^(browser|internal|testdata)/|^go\.(mod|sum)$'; then
   run_browser=1
   start browser-lint pnpm --dir browser run lint
   start browser-types pnpm --dir browser run typecheck
-  start browser-unit pnpm --dir browser run test:core
+  start browser-unit run_without_git_context pnpm --dir browser run test:core
   start browser-build pnpm --dir browser run build
 fi
 
@@ -245,7 +258,7 @@ wait
 if ((run_browser)); then
   # The E2E fixtures launch this binary; see browser/README.md.
   if [[ -x ${PASSMESH_CHROMIUM:-/usr/bin/chromium} ]]; then
-    start browser-e2e pnpm --dir browser run test:e2e
+    start browser-e2e run_without_git_context pnpm --dir browser run test:e2e
     wait
   else
     printf 'skip %-14s no Chromium; set PASSMESH_CHROMIUM to run browser E2E\n' browser-e2e

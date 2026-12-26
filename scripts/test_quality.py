@@ -1,3 +1,5 @@
+import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +40,97 @@ class GoChecksTest(unittest.TestCase):
             ["scripts/quality.sh", "--fast", "--staged"], cwd=self.root, capture_output=True, text=True
         )
         return result.returncode, result.stdout
+
+    def git_context(self, extra=None):
+        env = os.environ.copy()
+        env.update(
+            GIT_DIR=str(self.root / ".git"),
+            GIT_WORK_TREE=str(self.root),
+            GIT_INDEX_FILE=str(self.root / ".git/index"),
+            GIT_PREFIX="hook-prefix",
+        )
+        if extra:
+            env.update(extra)
+        return env
+
+    def test_go_tests_do_not_inherit_hook_git_context(self):
+        log = self.root / "go-environment.jsonl"
+        fake_go = self.root / "fake-bin/go"
+        fake_go.parent.mkdir()
+        fake_go.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['GO_ENV_LOG'], 'a', encoding='utf-8') as output:\n"
+            "    output.write(json.dumps({'args': sys.argv[1:], 'git_dir': os.getenv('GIT_DIR'), "
+            "'git_work_tree': os.getenv('GIT_WORK_TREE'), 'git_index_file': os.getenv('GIT_INDEX_FILE'), "
+            "'git_prefix': os.getenv('GIT_PREFIX')}) + '\\n')\n"
+        )
+        fake_go.chmod(0o755)
+        env = self.git_context(
+            {
+                "PATH": f"{fake_go.parent}:{os.environ['PATH']}",
+                "GO_ENV_LOG": str(log),
+            }
+        )
+        result = subprocess.run(
+            ["scripts/quality.sh", "--fast", "--staged"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        vet = next(row for row in rows if row["args"][:1] == ["vet"])
+        test = next(row for row in rows if row["args"][:1] == ["test"])
+        self.assertEqual(vet["git_dir"], env["GIT_DIR"])
+        self.assertIsNone(test["git_dir"])
+        self.assertIsNone(test["git_work_tree"])
+        self.assertIsNone(test["git_index_file"])
+        self.assertIsNone(test["git_prefix"])
+
+    def test_browser_tests_do_not_inherit_hook_git_context(self):
+        self.write("browser/fixture.ts", "export {};\n")
+        self.git("add", "browser/fixture.ts")
+        log = self.root / "pnpm-environment.jsonl"
+        fake_pnpm = self.root / "fake-bin/pnpm"
+        fake_chromium = self.root / "fake-bin/chromium"
+        fake_pnpm.parent.mkdir()
+        fake_pnpm.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['PNPM_ENV_LOG'], 'a', encoding='utf-8') as output:\n"
+            "    output.write(json.dumps({'args': sys.argv[1:], 'git_dir': os.getenv('GIT_DIR'), "
+            "'git_work_tree': os.getenv('GIT_WORK_TREE'), 'git_index_file': os.getenv('GIT_INDEX_FILE'), "
+            "'git_prefix': os.getenv('GIT_PREFIX')}) + '\\n')\n"
+        )
+        fake_pnpm.chmod(0o755)
+        fake_chromium.write_text("#!/bin/sh\nexit 0\n")
+        fake_chromium.chmod(0o755)
+        env = self.git_context(
+            {
+                "PATH": f"{fake_pnpm.parent}:{os.environ['PATH']}",
+                "PNPM_ENV_LOG": str(log),
+                "PASSMESH_CHROMIUM": str(fake_chromium),
+            }
+        )
+        result = subprocess.run(
+            ["scripts/quality.sh", "--fast", "--staged"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        for task in ("test:core", "test:e2e"):
+            test = next(row for row in rows if row["args"][-1] == task)
+            self.assertIsNone(test["git_dir"])
+            self.assertIsNone(test["git_work_tree"])
+            self.assertIsNone(test["git_index_file"])
+            self.assertIsNone(test["git_prefix"])
+        lint = next(row for row in rows if row["args"][-1] == "lint")
+        self.assertEqual(lint["git_dir"], env["GIT_DIR"])
 
     def test_build_output_is_not_checked(self):
         self.write("browser/dist/output.go", "not Go")

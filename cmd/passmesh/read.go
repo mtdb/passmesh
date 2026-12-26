@@ -390,7 +390,7 @@ func (a *app) collectStatus(client *vault.Client) (statusReport, error) {
 }
 
 func (a *app) secretKeyState(client *vault.Client) string {
-	if _, err := a.kernel.Get(skName(client)); err == nil {
+	if _, err := a.cachedQuietly(skName(client)); err == nil {
 		return "unlocked"
 	}
 	return "locked"

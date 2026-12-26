@@ -15,6 +15,7 @@ import (
 )
 
 const defaultSKTimeout = 5 * time.Minute
+const maxKernelTimeout = time.Duration(^uint32(0)) * time.Second
 
 func newConfig(url string) config { return config{URL: url, SKTimeout: "5m"} }
 
@@ -95,8 +96,8 @@ func (a *app) readConfig() (config, time.Duration, error) {
 		return c, defaultSKTimeout, nil
 	}
 	timeout, err := time.ParseDuration(c.SKTimeout)
-	if err != nil || timeout < 0 || timeout%time.Second != 0 {
-		return c, 0, errors.New("sk_timeout in config.json must be \"0\" or whole seconds, such as \"5m\"")
+	if err != nil || timeout < 0 || timeout%time.Second != 0 || timeout > maxKernelTimeout {
+		return c, 0, errors.New("sk_timeout in config.json must be \"0\" or whole seconds up to 4294967295s, such as \"5m\"")
 	}
 	return c, timeout, nil
 }
@@ -198,9 +199,26 @@ func (a *app) ck(c *vault.Client) (*crypto.PrivateKey, error) {
 // ckQuietly returns the catalog key only if no prompt is needed.
 func (a *app) ckQuietly(c *vault.Client) (*crypto.PrivateKey, error) {
 	if c.Identity.CK.Store == vault.CKInFile {
-		return a.fromKernel(ckName(c))
+		return a.cachedQuietly(ckName(c))
 	}
 	return a.ckFromService(c, false)
+}
+
+// cachedQuietly reads a cached key only when caching is enabled. Quiet paths
+// such as completion and status must enforce the same zero-timeout policy as
+// the normal unlock path, without prompting for the passphrase.
+func (a *app) cachedQuietly(name string) (*crypto.PrivateKey, error) {
+	_, timeout, err := a.readConfig()
+	if err != nil {
+		return nil, err
+	}
+	if timeout == 0 {
+		if err := a.kernel.Delete(name); err != nil {
+			return nil, err
+		}
+		return nil, keys.ErrLocked
+	}
+	return a.fromKernel(name)
 }
 
 func (a *app) ckFromService(c *vault.Client, prompt bool) (*crypto.PrivateKey, error) {

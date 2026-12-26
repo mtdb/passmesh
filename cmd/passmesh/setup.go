@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -184,9 +185,10 @@ func (a *app) newCKPassphrase(skPassphrase []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if string(passphrase) != string(skPassphrase) {
+		if !bytes.Equal(passphrase, skPassphrase) {
 			return passphrase, nil
 		}
+		clear(passphrase)
 		a.note("It must differ from the passphrase of the secret key.")
 	}
 }

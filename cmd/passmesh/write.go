@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -183,11 +184,13 @@ func (a *app) askPassword(echo bool) ([]format.Field, error) {
 		if err != nil {
 			return nil, err
 		}
+		defer clear(first)
 		second, err := a.prompt.secret("Repeat the password: ")
 		if err != nil {
 			return nil, err
 		}
-		if string(first) != string(second) {
+		defer clear(second)
+		if !bytes.Equal(first, second) {
 			return nil, errors.New("the passwords do not match")
 		}
 		password = string(first)

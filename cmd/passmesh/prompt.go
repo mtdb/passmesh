@@ -95,17 +95,21 @@ func (a *app) newPassphrase(label string) ([]byte, error) {
 			return nil, err
 		}
 		if len(first) == 0 {
+			clear(first)
 			a.note("The passphrase must not be empty.")
 			continue
 		}
 		second, err := a.prompt.secret("Repeat the passphrase: ")
 		if err != nil {
+			clear(first)
 			return nil, err
 		}
 		if bytes.Equal(first, second) {
 			clear(second)
 			return first, nil
 		}
+		clear(first)
+		clear(second)
 		a.note("The passphrases do not match.")
 	}
 }
