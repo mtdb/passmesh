@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +24,23 @@ import io.github.mtdb.passmesh.core.ConfirmedHost
 import io.github.mtdb.passmesh.core.JoinCandidate
 
 // The inputs for a repository, shared by enrollment and by moving to a new repository.
+
+/** The choice between a join code and a repository address typed by hand. */
+@Composable
+internal fun RepositoryInputTabs(manual: Boolean, onManual: (Boolean) -> Unit) {
+    TabRow(selectedTabIndex = if (manual) 1 else 0) {
+        Tab(
+            selected = !manual,
+            onClick = { onManual(false) },
+            text = { Text(stringResource(R.string.join_code_tab)) },
+        )
+        Tab(
+            selected = manual,
+            onClick = { onManual(true) },
+            text = { Text(stringResource(R.string.manual_tab)) },
+        )
+    }
+}
 
 /** A join code, typed or scanned, and a button that reads it. */
 @Composable

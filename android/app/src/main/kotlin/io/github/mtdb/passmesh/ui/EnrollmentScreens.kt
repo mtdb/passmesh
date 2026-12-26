@@ -17,8 +17,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -154,18 +152,7 @@ internal fun PendingRoute(home: HomeState) {
     NewEnrollmentButton(home)
     Text(stringResource(R.string.join_vault_step), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.join_vault_instructions))
-    TabRow(selectedTabIndex = if (manual) 1 else 0) {
-        Tab(
-            selected = !manual,
-            onClick = { manual = false },
-            text = { Text(stringResource(R.string.join_code_tab)) },
-        )
-        Tab(
-            selected = manual,
-            onClick = { manual = true },
-            text = { Text(stringResource(R.string.manual_tab)) },
-        )
-    }
+    RepositoryInputTabs(manual) { manual = it }
     if (!manual) {
         JoinCodeInput(joinCode, { joinCode = it }, home.busy, R.string.review_join_code) { code ->
             home.readJoinCode(code) { if (joinCode == code) candidate = it }

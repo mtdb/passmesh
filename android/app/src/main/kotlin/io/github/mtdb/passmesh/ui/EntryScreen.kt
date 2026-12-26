@@ -112,11 +112,6 @@ private fun EntryOverflowMenu(home: HomeState, rawVisible: Boolean, onHideRaw: (
                 WriterMenuItems(home, selected, close) { confirmDelete = true }
             }
             MenuItem(R.string.hide_all_fields, close, home.revealed.isNotEmpty(), home::hideAll)
-            if (home.biometricEnabled) {
-                MenuItem(R.string.disable_biometric, close, onClick = home::disableBiometric)
-            } else {
-                MenuItem(R.string.enable_biometric, close) { home.showBiometricSetup = true }
-            }
         }
     }
     if (confirmDelete && selected != null) {

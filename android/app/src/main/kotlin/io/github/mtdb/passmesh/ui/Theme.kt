@@ -27,6 +27,9 @@ private val PassmeshLight =
         surface = WarmWhite,
         onSurface = Graphite,
         surfaceVariant = Color(0xFFE7E5E4),
+        surfaceContainer = Color(0xFFEFEDEC),
+        surfaceContainerHigh = Color(0xFFEBE9E8),
+        surfaceContainerHighest = Color(0xFFE5E3E2),
         onSurfaceVariant = LightMuted,
     )
 
@@ -43,6 +46,9 @@ private val PassmeshDark =
         surface = Graphite,
         onSurface = WarmWhite,
         surfaceVariant = Color(0xFF333337),
+        surfaceContainer = Color(0xFF232327),
+        surfaceContainerHigh = Color(0xFF2B2B2F),
+        surfaceContainerHighest = Color(0xFF353539),
         onSurfaceVariant = DarkMuted,
     )
 

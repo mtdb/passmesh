@@ -1,10 +1,20 @@
 package io.github.mtdb.passmesh.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.CatalogEntry
+
+/** A page of the settings. Every page but [MAIN] is opened from [MAIN]. */
+internal enum class SettingsPage(@param:StringRes val title: Int) {
+    MAIN(R.string.settings),
+    LINKS(R.string.linked_logins),
+    DEVICE(R.string.this_device),
+    REPOSITORY(R.string.repository),
+}
 
 /**
  * Where the user is in the accepted catalog. The system back button retraces it one step at a time,
@@ -16,23 +26,25 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
     var currentFolder by mutableStateOf("")
     var query by mutableStateOf("")
     var selected by mutableStateOf<CatalogEntry?>(null)
-    var showStatus by mutableStateOf(false)
+    /** The open settings page. The unapplied changes, and an entry of theirs, open over it. */
+    var settings by mutableStateOf<SettingsPage?>(null)
     var showUnapplied by mutableStateOf(false)
 
     val canGoBack: Boolean
         get() =
-            showStatus ||
-                selected != null ||
+            selected != null ||
                 showUnapplied ||
+                settings != null ||
                 query.isNotEmpty() ||
                 currentFolder.isNotEmpty()
 
     /** Goes back one step. The order follows the screens stacked in `HomeRoute`. */
     fun back() {
         when {
-            showStatus -> showStatus = false
             selected != null -> closeEntry()
             showUnapplied -> showUnapplied = false
+            settings == SettingsPage.MAIN -> settings = null
+            settings != null -> settings = SettingsPage.MAIN
             query.isNotEmpty() -> query = ""
             currentFolder.isNotEmpty() -> up()
         }
@@ -52,6 +64,7 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
     fun openFolder(folder: String) {
         if (selected != null) closeEntry()
         showUnapplied = false
+        settings = null
         currentFolder = folder
     }
 
@@ -69,7 +82,7 @@ internal class HomeNavigation(private val onLeaveEntry: () -> Unit) {
         if (selected != null) closeEntry()
         currentFolder = ""
         query = ""
-        showStatus = false
+        settings = null
         showUnapplied = false
     }
 }

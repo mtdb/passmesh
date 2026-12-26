@@ -53,6 +53,7 @@ fun HomeScreen() {
                 HomeRoute.CATALOG -> CatalogTopBar(home)
                 HomeRoute.ENTRY -> EntryTopBar(home)
                 HomeRoute.UNAPPLIED -> UnappliedTopBar(home)
+                HomeRoute.SETTINGS -> SettingsTopBar(home)
                 else -> Unit
             }
         },
@@ -76,7 +77,7 @@ fun HomeScreen() {
                     }
                 HomeRoute.PENDING -> FormLayout(home) { PendingRoute(home) }
                 HomeRoute.SYNC_REQUIRED -> FormLayout(home) { SyncRequiredScreen(home) }
-                HomeRoute.STATUS -> FormLayout(home) { StatusRoute(home) }
+                HomeRoute.SETTINGS -> SettingsRoute(home)
                 HomeRoute.CATALOG -> CatalogRoute(home)
                 HomeRoute.ENTRY -> EntryRoute(home)
                 HomeRoute.UNAPPLIED -> UnappliedRoute(home)
@@ -129,7 +130,7 @@ internal fun BusyIndicator() {
     LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = description })
 }
 
-/** Enrollment, sync and status: a scrolling column under the app's name. */
+/** Enrollment and the first sync: a scrolling column under the app's name. */
 @Composable
 private fun FormLayout(home: HomeState, content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -165,6 +166,12 @@ internal fun HomeMessage(home: HomeState, modifier: Modifier = Modifier) {
 private fun SyncRequiredScreen(home: HomeState) {
     Text(stringResource(R.string.cache_missing))
     Button(onClick = home::sync, enabled = !home.busy) { Text(stringResource(R.string.sync)) }
+    TextButton(
+        onClick = { home.navigation.settings = SettingsPage.MAIN },
+        enabled = !home.busy,
+    ) {
+        Text(stringResource(R.string.settings))
+    }
     NewEnrollmentButton(home)
 }
 
@@ -185,7 +192,7 @@ private fun CatalogTopBar(home: HomeState) {
         onUp = navigation::up,
         onSync = home::sync,
         onLock = home::lock,
-        onStatus = { navigation.showStatus = true },
+        onSettings = { navigation.settings = SettingsPage.MAIN },
         onUnapplied =
             { navigation.showUnapplied = true }.takeIf {
                 unappliedChanges(home.pendingChanges).isNotEmpty()

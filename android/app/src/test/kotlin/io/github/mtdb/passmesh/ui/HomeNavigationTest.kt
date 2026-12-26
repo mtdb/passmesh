@@ -76,19 +76,47 @@ class HomeNavigationTest {
     }
 
     @Test
-    fun backClosesStatusBeforeAnythingUnderIt() {
-        var locks = 0
-        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+    fun backFromASettingsPageReturnsToTheSettingsAndThenToTheFolder() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
         navigation.currentFolder = "mail"
-        navigation.selected = entry
-        navigation.showStatus = true
+        navigation.settings = SettingsPage.REPOSITORY
 
         navigation.back()
+        assertEquals(SettingsPage.MAIN, navigation.settings)
+        navigation.back()
+        assertNull(navigation.settings)
+        assertEquals("mail", navigation.currentFolder)
+    }
 
-        assertFalse(navigation.showStatus)
-        assertEquals(entry, navigation.selected)
-        assertEquals(0, locks)
+    @Test
+    fun backFromUnappliedChangesOpenedInSettingsReturnsToSettings() {
+        var locks = 0
+        val navigation = HomeNavigation(onLeaveEntry = { locks++ })
+        navigation.settings = SettingsPage.MAIN
+        navigation.showUnapplied = true
+        navigation.selected = entry
+
+        navigation.back()
+        assertNull(navigation.selected)
+        assertEquals(1, locks)
+        navigation.back()
+        assertFalse(navigation.showUnapplied)
+        assertEquals(SettingsPage.MAIN, navigation.settings)
         assertTrue(navigation.canGoBack)
+    }
+
+    @Test
+    fun aBreadcrumbLeavesTheSettingsUnderTheEntry() {
+        val navigation = HomeNavigation(onLeaveEntry = {})
+        navigation.settings = SettingsPage.MAIN
+        navigation.showUnapplied = true
+        navigation.selected = entry
+
+        navigation.openFolder("mail")
+
+        assertNull(navigation.settings)
+        assertFalse(navigation.showUnapplied)
+        assertEquals("mail", navigation.currentFolder)
     }
 
     @Test
@@ -129,7 +157,7 @@ class HomeNavigationTest {
         navigation.currentFolder = "mail"
         navigation.query = "work"
         navigation.selected = entry
-        navigation.showStatus = true
+        navigation.settings = SettingsPage.DEVICE
 
         navigation.reset()
         assertFalse(navigation.canGoBack)

@@ -482,7 +482,7 @@ internal class HomeState(
             }
         }) { view ->
             showVault(view)
-            navigation.showStatus = false
+            navigation.settings = null
         }
     }
 

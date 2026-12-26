@@ -23,20 +23,33 @@ class HomeRouteTest {
     }
 
     @Test
-    fun withoutACatalogStatusAndEntriesAreNotShown() {
-        navigation.showStatus = true
+    fun withoutACatalogOnlyTheSettingsOpen() {
         navigation.selected = CatalogEntry("mail", listOf("password"))
-
+        navigation.showUnapplied = true
         assertEquals(HomeRoute.SYNC_REQUIRED, route(hasCatalog = false))
+
+        // Moving to another repository must not need the old one.
+        navigation.settings = SettingsPage.REPOSITORY
+        assertEquals(HomeRoute.SETTINGS, route(hasCatalog = false))
     }
 
     @Test
-    fun statusCoversTheCatalogAndAnOpenEntry() {
+    fun beforeJoiningThereAreNoSettings() {
+        navigation.settings = SettingsPage.MAIN
+
+        assertEquals(HomeRoute.ENROLL, route(enrolled = false, joined = false))
+        assertEquals(HomeRoute.PENDING, route(joined = false, hasCatalog = false))
+    }
+
+    @Test
+    fun unappliedChangesAndTheirEntriesOpenOverTheSettings() {
         assertEquals(HomeRoute.CATALOG, route())
+        navigation.settings = SettingsPage.MAIN
+        assertEquals(HomeRoute.SETTINGS, route())
+        navigation.showUnapplied = true
+        assertEquals(HomeRoute.UNAPPLIED, route())
         navigation.selected = CatalogEntry("mail", listOf("password"))
         assertEquals(HomeRoute.ENTRY, route())
-        navigation.showStatus = true
-        assertEquals(HomeRoute.STATUS, route())
     }
 
     @Test

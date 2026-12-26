@@ -56,7 +56,7 @@ import io.github.mtdb.passmesh.R
 
 /**
  * The catalog's app bar: the app name at the top of the catalog, otherwise the folder's own name
- * with an Up icon. Lock stays one tap away; Status is in the overflow menu, and so are the
+ * with an Up icon. Lock stays one tap away; Settings is in the overflow menu, and so are the
  * unapplied changes when there are any.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,7 +68,7 @@ internal fun CatalogTopAppBar(
     onUp: () -> Unit,
     onSync: () -> Unit,
     onLock: () -> Unit,
-    onStatus: () -> Unit,
+    onSettings: () -> Unit,
     onUnapplied: (() -> Unit)?,
 ) {
     TopAppBar(
@@ -87,7 +87,7 @@ internal fun CatalogTopAppBar(
         actions = {
             TooltipIconButton(R.drawable.ic_sync, R.string.sync, onSync, !busy)
             TooltipIconButton(lockIcon(unlocked), lockLabel(unlocked), onLock, !busy)
-            OverflowMenu(busy, onStatus, onUnapplied)
+            OverflowMenu(busy, onSettings, onUnapplied)
         },
     )
 }
@@ -104,15 +104,15 @@ internal fun PassmeshName(
 }
 
 @Composable
-private fun OverflowMenu(busy: Boolean, onStatus: () -> Unit, onUnapplied: (() -> Unit)?) {
+private fun OverflowMenu(busy: Boolean, onSettings: () -> Unit, onUnapplied: (() -> Unit)?) {
     var expanded by remember { mutableStateOf(false) }
     TooltipIconButton(R.drawable.ic_more_vert, R.string.more_options, { expanded = true }, !busy)
     DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
         DropdownMenuItem(
-            text = { Text(stringResource(R.string.status)) },
+            text = { Text(stringResource(R.string.settings)) },
             onClick = {
                 expanded = false
-                onStatus()
+                onSettings()
             },
         )
         if (onUnapplied != null) {
