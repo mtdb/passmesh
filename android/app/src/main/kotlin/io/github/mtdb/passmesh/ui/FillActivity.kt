@@ -58,9 +58,12 @@ class FillActivity : ComponentActivity() {
 
     private fun fill(request: LoginRequest, values: Map<LoginField, String>) {
         val dataset = filledDataset(this, request, values)
+        // Without "ephemeral", Android keeps the values and offers them again without an unlock.
         setResult(
             RESULT_OK,
-            Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset),
+            Intent()
+                .putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
+                .putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true),
         )
         finish()
     }

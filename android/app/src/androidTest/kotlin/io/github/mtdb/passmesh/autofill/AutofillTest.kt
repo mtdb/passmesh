@@ -99,12 +99,13 @@ class AutofillTest {
             waitFor(LoginActivity.RECEIVED).text,
         )
 
-        // The link stays, but the next fill asks for the key again.
-        openRow()
+        // The link stays and Android offers the row again, but it must not have kept the values.
+        write("", "the filled password")
+        click(LoginActivity.PASSWORD)
+        click(text(R.string.autofill_row))
         waitFor(text(R.string.fill_link_another))
         click(ENTRY)
         waitFor(text(R.string.unlock_title))
-        assertNull(received())
     }
 
     @Test
@@ -127,14 +128,19 @@ class AutofillTest {
 
     private fun unlock(passphrase: String) {
         waitFor(text(R.string.unlock_title))
-        val field = waitUntil("the passphrase field") { find { it.isEditable && it.isPassword } }
+        write(passphrase, "the passphrase field")
+        click(text(R.string.unlock))
+    }
+
+    /** Replaces the text of the only password field on the screen, which is [what]. */
+    private fun write(value: String, what: String) {
+        val field = waitUntil(what) { find { it.isEditable && it.isPassword } }
         val arguments = Bundle()
         arguments.putCharSequence(
             AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-            passphrase,
+            value,
         )
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
-        click(text(R.string.unlock))
     }
 
     private fun received() = find { it.text?.startsWith(LoginActivity.RECEIVED) == true }
