@@ -209,8 +209,8 @@ func (a *app) printFields(c *call, entry *format.Entry) error {
 func (a *app) printSecret(text string) error {
 	if a.terminal {
 		for _, r := range text {
-			if r != '\n' && r != '\t' && unicode.IsControl(r) {
-				return errors.New("cannot display control characters on a terminal; use --json or redirect output")
+			if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+				return errors.New("cannot display control characters on a terminal; redirect output to a trusted program")
 			}
 		}
 	}

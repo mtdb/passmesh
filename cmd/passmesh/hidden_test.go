@@ -66,9 +66,11 @@ func TestHiddenPrompt(t *testing.T) {
 	defer slave.Close()
 	fd := int(slave.Fd())
 	before := terminalSettings(t, fd)
+	var got []byte
 	done := make(chan error, 1)
 	go func() {
-		_, err := readHidden(slave, "?", nil)
+		var err error
+		got, err = readHidden(slave, "?", nil)
 		done <- err
 	}()
 	var label [1]byte
@@ -84,6 +86,7 @@ func TestHiddenPrompt(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	equal(t, "hidden input", string(got), "typed")
 	if terminalSettings(t, fd) != before {
 		t.Error("terminal settings not restored")
 	}
