@@ -162,7 +162,11 @@ func readRequest(arg string) ([]byte, error) {
 	if strings.HasPrefix(arg, format.RequestPrefix) {
 		return format.FromText(format.RequestPrefix, arg)
 	}
-	return os.ReadFile(arg)
+	data, err := readLimitedFile(arg, format.MaxRequestSize)
+	if errors.Is(err, errInputTooLarge) {
+		return nil, format.Invalid("the file is too large")
+	}
+	return data, err
 }
 
 // askGroups asks which groups a new device joins.

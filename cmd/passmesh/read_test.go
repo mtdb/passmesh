@@ -240,3 +240,26 @@ func TestReaderCacheClear(t *testing.T) {
 	}
 	contains(t, "cache clear", stderr.String(), "Git cache was deleted")
 }
+
+func TestTerminalFieldControls(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{terminal: true, out: &out}
+	entry := &format.Entry{Fields: []format.Field{{Name: format.PasswordField, Value: "before\x1b[2J"}}}
+	for _, c := range []*call{newCall(nil), newCall(nil, "all")} {
+		if err := a.printFields(c, entry); err == nil || out.Len() != 0 {
+			t.Fatal("unsafe terminal output was not rejected before writing")
+		}
+	}
+	if err := a.printFields(newCall(nil, "json"), entry); err != nil || !strings.Contains(out.String(), `\u001b`) {
+		t.Fatal("expected escaped JSON")
+	}
+	out.Reset()
+	if err := a.printSecret("line\n\ttext"); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	a.terminal = false
+	if err := a.printFields(newCall(nil), entry); err != nil || out.String() != "before\x1b[2J\n" {
+		t.Fatal("redirected output changed")
+	}
+}

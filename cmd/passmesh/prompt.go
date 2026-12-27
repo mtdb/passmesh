@@ -64,8 +64,7 @@ func (t terminal) secretUntil(label string, stop <-chan bool) ([]byte, error) {
 		case <-done:
 		}
 	}()
-	fmt.Fprint(tty, label)
-	value, err := readHidden(fd, stop)
+	value, err := readHidden(tty, label, stop)
 	fmt.Fprintln(tty)
 	return value, err
 }

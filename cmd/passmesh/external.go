@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+	"passmesh/internal/format"
 )
 
 // memoryDir returns an owner-only runtime directory on a memory filesystem.
@@ -65,7 +66,7 @@ func (a *app) editText(text string) (edited string, resultErr error) {
 	if err := runEditor(path); err != nil {
 		return "", fmt.Errorf("the editor failed, and nothing was changed: %w", err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := readLimitedFile(path, format.MaxEntrySize)
 	return string(data), err
 }
 

@@ -31,7 +31,7 @@ func TestReadHidden(t *testing.T) {
 	}
 
 	typeText("typed\n")
-	if got, err := readHidden(fd, make(chan bool)); err != nil || string(got) != "typed" {
+	if got, err := readHidden(slave, "", make(chan bool)); err != nil || string(got) != "typed" {
 		t.Errorf("typed line = %q, %v", got, err)
 	}
 
@@ -39,7 +39,7 @@ func TestReadHidden(t *testing.T) {
 	stopped := func(discard bool) {
 		t.Helper()
 		stop <- discard
-		if _, err := readHidden(fd, stop); !errors.Is(err, errStopped) {
+		if _, err := readHidden(slave, "", stop); !errors.Is(err, errStopped) {
 			t.Errorf("stopped prompt: %v", err)
 		}
 	}
@@ -58,5 +58,33 @@ func TestReadHidden(t *testing.T) {
 
 	if terminalSettings(t, fd) != before {
 		t.Error("the terminal settings were not restored")
+	}
+}
+
+func TestHiddenPrompt(t *testing.T) {
+	master, slave := openTerminal(t)
+	defer slave.Close()
+	fd := int(slave.Fd())
+	before := terminalSettings(t, fd)
+	done := make(chan error, 1)
+	go func() {
+		_, err := readHidden(slave, "?", nil)
+		done <- err
+	}()
+	var label [1]byte
+	if _, err := master.Read(label[:]); err != nil || label[0] != '?' {
+		t.Fatalf("prompt: %q, %v", label, err)
+	}
+	if terminalSettings(t, fd).Lflag&unix.ECHO != 0 {
+		t.Error("echo enabled at secret prompt")
+	}
+	if _, err := master.WriteString("typed\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if terminalSettings(t, fd) != before {
+		t.Error("terminal settings not restored")
 	}
 }

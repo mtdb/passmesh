@@ -100,6 +100,8 @@ To use it, enroll a finger in the system settings or with `fprintd-enroll`, and 
 
 `append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is not empty, and is one line except for the note. It does not change the password. Attachments are not supported.
 
+**Terminal output.** To prevent terminal commands embedded in values from running, plain-text `show` and `meta` refuse to print control characters other than tabs and newlines to a terminal. Use `--json` for escaped output or redirect to a trusted program for the original text.
+
 **Notes.** An entry can have a [note](core.md#note) of several lines, below a line `---` in the text of `edit`, `insert --stdin` and `show --all`. `show <path> note` prints only the note, `-c` copies it, and `append <path> note --stdin` adds or replaces it.
 
 **One-time codes.** A field named `otp` holds a TOTP seed, as defined in [Core](core.md#one-time-codes). `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. `show --all` and `edit` keep the seed.

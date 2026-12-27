@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"passmesh/internal/crypto"
 	"passmesh/internal/format"
@@ -198,10 +199,22 @@ func (a *app) printFields(c *call, entry *format.Entry) error {
 		if err != nil {
 			return fmt.Errorf("%w; use --json", err)
 		}
-		_, err = fmt.Fprint(a.out, text)
-		return err
+		return a.printSecret(text)
 	}
-	_, err := fmt.Fprintln(a.out, entry.Fields[0].Value)
+	return a.printSecret(entry.Fields[0].Value + "\n")
+}
+
+// Check the whole output before writing any of it. Stored values may contain
+// terminal commands, including escape sequences that replace the clipboard.
+func (a *app) printSecret(text string) error {
+	if a.terminal {
+		for _, r := range text {
+			if r != '\n' && r != '\t' && unicode.IsControl(r) {
+				return errors.New("cannot display control characters on a terminal; use --json or redirect output")
+			}
+		}
+	}
+	_, err := fmt.Fprint(a.out, text)
 	return err
 }
 
