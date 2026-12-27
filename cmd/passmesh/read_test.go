@@ -250,16 +250,18 @@ func TestTerminalFieldControls(t *testing.T) {
 			t.Fatal("unsafe terminal output was not rejected before writing")
 		}
 	}
-	if err := a.printFields(newCall(nil, "json"), entry); err != nil || !strings.Contains(out.String(), `\u001b`) {
-		t.Fatal("expected escaped JSON")
+	if err := a.printFields(newCall(nil, "json"), entry); err != nil {
+		t.Fatal(err)
 	}
+	contains(t, "escaped JSON", out.String(), `\u001b`)
 	out.Reset()
 	if err := a.printSecret("line\n\ttext"); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
 	a.terminal = false
-	if err := a.printFields(newCall(nil), entry); err != nil || out.String() != "before\x1b[2J\n" {
-		t.Fatal("redirected output changed")
+	if err := a.printFields(newCall(nil), entry); err != nil {
+		t.Fatal(err)
 	}
+	equal(t, "redirected output", out.String(), "before\x1b[2J\n")
 }

@@ -18,6 +18,9 @@ func TestInputLimits(t *testing.T) {
 	if got, err := readLimited(r, 1); err != nil || string(got) != "d" {
 		t.Fatal("exact limit rejected")
 	}
+}
+
+func TestOversizedRequestFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "request.json")
 	if err := os.WriteFile(path, make([]byte, format.MaxRequestSize+1), 0o600); err != nil {
 		t.Fatal(err)
