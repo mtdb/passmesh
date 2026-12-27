@@ -100,6 +100,8 @@ To use it, enroll a finger in the system settings or with `fprintd-enroll`, and 
 
 `append` and `meta` follow the [pass-meta](https://github.com/mtdb/pass-meta) extension for `pass`, where metadata is every field except `password`. `append` asks for the value, because values are never arguments, and shows it while it is typed; use `--stdin` to avoid that. The value is not empty, and is one line except for the note. It does not change the password. Attachments are not supported.
 
+**Terminal output.** Plain-text `show` and `meta` reject Unicode bidirectional formatting controls and all control characters except tabs and newlines when writing to a terminal. This prevents stored values from reordering displayed text or sending terminal commands. Ordinary right-to-left text is supported. Redirect output to a trusted program for the original text.
+
 **Notes.** An entry can have a [note](core.md#note) of several lines, below a line `---` in the text of `edit`, `insert --stdin` and `show --all`. `show <path> note` prints only the note, `-c` copies it, and `append <path> note --stdin` adds or replaces it.
 
 **One-time codes.** A field named `otp` holds a TOTP seed, as defined in [Core](core.md#one-time-codes). `show` and `meta` print its current code instead of the seed, and `-c` and `--json` use the code too. `show --all` and `edit` keep the seed.
@@ -146,7 +148,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 - `edit` and `show --all` refuse an entry that this format cannot hold, such as a field other than the note with line breaks. `show --all --json` prints it.
 - If the edited text has a mistake or a publish attempt fails, `edit` asks whether to try again and keeps the text in memory until then. If a commit is saved locally but cannot be published because the remote is unavailable, it reports that state and succeeds; `sync` can retry it. A failed publish does not remove a commit already saved locally. It does not replace an entry that has changed since it was opened.
 - From `pass` come also `-m` and `-e` for `insert`, and `-n`, `-c` and `-i` for `generate`, whose default length is 25. `mv` keeps the entry's own name if the destination ends in `/`, and never replaces an entry.
-- `-c` asks a small background process to clear the clipboard after 30 seconds if its content has not changed. Cleanup is best-effort: desktop clipboard managers may keep history, and failures in the background process cannot be reported. It needs `wl-clipboard` on Wayland or `xclip` on X11.
+- `-c` uses `wl-clipboard` on Wayland or `xclip` on X11. After 30 seconds a background process checks whether the clipboard still matches the copied value. If it matches, a separate command clears it. Anything copied between the check and the clear can be erased. Cleanup is best-effort. The background process cannot report failures, and clipboard managers may retain a history.
 
 ### Completion
 

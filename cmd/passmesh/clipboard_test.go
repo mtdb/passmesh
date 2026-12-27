@@ -71,3 +71,22 @@ func TestClipboardRequiresWaylandPaste(t *testing.T) {
 		t.Fatal("findClipboard succeeded without wl-paste")
 	}
 }
+
+func TestClipboardPreservesReplacement(t *testing.T) {
+	path, _ := fakeClipboard(t)
+	board, err := findClipboard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, replacement := range []string{"same prefix", "sam", "else"} {
+		if err := os.WriteFile(path, []byte(replacement), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := board.clearIfMatches([]byte("same")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != replacement {
+			t.Fatal("replacement clipboard was changed")
+		}
+	}
+}

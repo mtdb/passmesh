@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"passmesh/internal/format"
 )
 
 const clipboardSeconds = 30
@@ -46,8 +48,30 @@ func (b *clipboard) run(command []string, value string) error {
 	return nil
 }
 
-func (b *clipboard) get() ([]byte, error) {
-	return exec.Command(b.paste[0], b.paste[1:]...).Output()
+// A replacement clipboard may be arbitrarily large. Compare only up to
+// the original length plus one and never clear after a failed paste.
+func (b *clipboard) clearIfMatches(value []byte) error {
+	cmd := exec.Command(b.paste[0], b.paste[1:]...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	current, readErr := readLimited(out, len(value))
+	_ = out.Close()
+	err = cmd.Wait()
+	if errors.Is(readErr, errInputTooLarge) {
+		return nil
+	}
+	if readErr != nil || err != nil {
+		return errors.Join(readErr, err)
+	}
+	if !bytes.Equal(current, value) {
+		return nil
+	}
+	return b.run(b.clear, "")
 }
 
 func (a *app) copyToClipboard(value string) error {
@@ -72,14 +96,13 @@ func (a *app) copyToClipboard(value string) error {
 		stopClipboardTimer(cmd, pipe)
 		return err
 	}
-	if _, err := io.WriteString(pipe, value); err != nil {
-		stopClipboardTimer(cmd, pipe)
-		a.clearClipboardIfMatches(board, value)
-		return err
+	_, err = io.WriteString(pipe, value)
+	if err == nil {
+		err = pipe.Close()
 	}
-	if err := pipe.Close(); err != nil {
+	if err != nil {
 		stopClipboardTimer(cmd, pipe)
-		a.clearClipboardIfMatches(board, value)
+		_ = board.clearIfMatches([]byte(value))
 		return err
 	}
 	a.note("Copied to the clipboard, which is cleared in %d seconds.", clipboardSeconds)
@@ -92,13 +115,6 @@ func stopClipboardTimer(cmd *exec.Cmd, pipe io.Closer) {
 	_ = cmd.Wait()
 }
 
-func (a *app) clearClipboardIfMatches(board *clipboard, value string) {
-	current, err := board.get()
-	if err == nil && bytes.Equal(current, []byte(value)) {
-		_ = board.run(board.clear, "")
-	}
-}
-
 func (a *app) runClearClipboard(args []string) int {
 	if len(args) != 1 {
 		return exitUsage
@@ -107,7 +123,7 @@ func (a *app) runClearClipboard(args []string) int {
 	if err != nil {
 		return exitUsage
 	}
-	value, err := io.ReadAll(a.in)
+	value, err := readLimited(a.in, format.MaxEntrySize)
 	if err != nil {
 		return exitError
 	}
@@ -116,11 +132,7 @@ func (a *app) runClearClipboard(args []string) int {
 		return exitError
 	}
 	time.Sleep(time.Duration(seconds) * time.Second)
-	current, err := board.get()
-	if err != nil || !bytes.Equal(current, value) {
-		return exitOK
-	}
-	if err := board.run(board.clear, ""); err != nil {
+	if err := board.clearIfMatches(value); err != nil {
 		return exitError
 	}
 	return exitOK

@@ -240,3 +240,43 @@ func TestReaderCacheClear(t *testing.T) {
 	}
 	contains(t, "cache clear", stderr.String(), "Git cache was deleted")
 }
+
+func TestTerminalFieldControls(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{terminal: true, out: &out}
+	entry := &format.Entry{Fields: []format.Field{{Name: format.PasswordField, Value: "before\x1b[2J"}}}
+	for _, c := range []*call{newCall(nil), newCall(nil, "all")} {
+		if err := a.printFields(c, entry); err == nil || out.Len() != 0 {
+			t.Fatal("unsafe terminal output was not rejected before writing")
+		}
+	}
+	if err := a.printFields(newCall(nil, "json"), entry); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, "escaped JSON", out.String(), `\u001b`)
+	out.Reset()
+	if err := a.printSecret("line\n\ttext"); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "allowed terminal text", out.String(), "line\n\ttext")
+	out.Reset()
+	a.terminal = false
+	if err := a.printFields(newCall(nil), entry); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "redirected output", out.String(), "before\x1b[2J\n")
+}
+
+func TestTerminalBidiControls(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{terminal: true, out: &out}
+	for _, control := range "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" {
+		if err := a.printSecret("before" + string(control) + "after"); err == nil || out.Len() != 0 {
+			t.Fatalf("failed to reject %U before writing", control)
+		}
+	}
+	if err := a.printSecret("שלום"); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "ordinary right-to-left text", out.String(), "שלום")
+}

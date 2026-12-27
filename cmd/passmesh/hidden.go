@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -12,17 +13,21 @@ import (
 const pollInterval = 100
 
 // readHidden reads a line without showing it, until stop receives a value.
-func readHidden(fd int, stop <-chan bool) ([]byte, error) {
-	if stop == nil {
-		return term.ReadPassword(fd)
-	}
+func readHidden(tty *os.File, label string, stop <-chan bool) ([]byte, error) {
+	fd := int(tty.Fd())
 	restore, err := hideTyping(fd)
 	if err != nil {
 		return nil, err
 	}
 	defer restore()
-	if err := waitForLine(fd, stop); err != nil {
+	// A caller may start typing as soon as the prompt is visible.
+	if _, err := tty.WriteString(label); err != nil {
 		return nil, err
+	}
+	if stop != nil {
+		if err := waitForLine(fd, stop); err != nil {
+			return nil, err
+		}
 	}
 	return term.ReadPassword(fd)
 }

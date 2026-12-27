@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,6 @@ const (
 	maxLength     = 4096
 	letters       = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	symbols       = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-	maxInput      = 1 << 20
 )
 
 // master runs use with the unlocked master while holding the lock.
@@ -150,16 +150,32 @@ func unless(force bool, ask approval) approval {
 	return ask
 }
 
-// readStdin reads standard input up to its limit.
-func (a *app) readStdin() (string, error) {
-	data, err := io.ReadAll(io.LimitReader(a.in, maxInput+1))
+// Read one extra byte so oversized input is rejected, never silently truncated.
+func readLimited(r io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(data) > maxInput {
-		return "", errors.New("the input is too large")
+	if len(data) > limit {
+		return nil, errInputTooLarge
 	}
-	return string(data), nil
+	return data, nil
+}
+
+var errInputTooLarge = errors.New("the input is too large")
+
+func readLimitedFile(path string, limit int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readLimited(f, limit)
+}
+
+func (a *app) readStdin() (string, error) {
+	data, err := readLimited(a.in, format.MaxEntrySize)
+	return string(data), err
 }
 
 func (a *app) readInput() ([]format.Field, error) {
