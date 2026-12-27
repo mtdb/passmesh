@@ -1,0 +1,62 @@
+name: Pull request checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android platform and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-37.2' 'ndk;30.0.16248370'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install browser dependencies and Chromium
+        working-directory: browser
+        run: |
+          npm install --global pnpm@12.18.0
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          chromium=$(node -p "require('@playwright/test').chromium.executablePath()")
+          test -x "$chromium"
+          echo "PASSMESH_CHROMIUM=$chromium" >> "$GITHUB_ENV"
+
+      - name: Initialize RepoWise and install pre-commit
+        run: |
+          pipx install repowise==0.65.0
+          pipx install pre-commit
+          repowise init --yes --no-prose --no-editor-setup
+
+      - name: Check changed files with pre-push hooks
+        run: pre-commit run --hook-stage pre-push --from-ref "$BASE" --to-ref HEAD
+
+      - name: Run full quality gate
+        run: ./scripts/quality.sh --full --base "$BASE"
