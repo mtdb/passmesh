@@ -53,7 +53,11 @@ jobs:
         run: |
           pipx install repowise==0.65.0
           pipx install pre-commit
+          git diff --exit-code --stat HEAD
           repowise init --yes --no-prose --no-editor-setup
+          # Keep the generated index, but run checks with the PR's tracked settings.
+          git status --short
+          git restore --source=HEAD --worktree -- .gitignore .repowise/config.yaml
 
       - name: Check changed files with pre-push hooks
         run: pre-commit run --hook-stage pre-push --from-ref "$BASE" --to-ref HEAD
