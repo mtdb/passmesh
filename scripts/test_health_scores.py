@@ -42,6 +42,13 @@ class HealthScoresTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check({"status": "unavailable"}, [])
 
+    def test_configuration_only_diff_has_no_scores(self):
+        result = {"status": "unavailable", "scope": {"eligible": 0}, "gate": {"passed": True}}
+        changes = [("A", ".github/workflows/pr.yml")]
+        self.assertEqual(check(result, changes), [])
+        with self.assertRaises(ValueError):
+            check(result, changes + [("M", "a.go")])
+
     def test_deleted_and_unscored_files_are_ignored(self):
         changes = [("D", "a.go"), ("A", "notes.md"), ("A", "browser/src/ui/popup.css"), ("A", "tools/x.ts")]
         self.assertFalse(check(report(), changes))

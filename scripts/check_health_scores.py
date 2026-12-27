@@ -50,7 +50,18 @@ def check_file(status, path, row):
     return existing_file_error(path, base, head)
 
 
+def no_eligible_files(report):
+    # RepoWise reports configuration-only diffs as unavailable.
+    return (
+        report.get("status") == "unavailable"
+        and report.get("scope", {}).get("eligible") == 0
+        and report.get("gate", {}).get("passed") is True
+    )
+
+
 def check(report, changes):
+    if no_eligible_files(report) and not any(scored(path) and status != "D" for status, path in changes):
+        return []
     if report.get("status") not in ("available", "partial"):
         raise ValueError("health comparison is unavailable")
     rows = {row["path"]: row for row in report["files"]}
