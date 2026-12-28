@@ -44,21 +44,62 @@ keytool -genkeypair -keystore ~/passmesh-release.jks -alias passmesh \
   -keyalg RSA -keysize 4096 -validity 10000 -dname CN=passmesh
 ```
 
-`keytool` asks for the password. The certificate is public in every APK, so its name is only `passmesh`. Keep the keystore and its password outside the checkout and back both up offline. Never commit them or put the password in a command line or environment variable. The key never goes to GitHub: releases are built and signed on the maintainer's machine.
+`keytool` asks for the password. The certificate is public in every APK, so its name is only `passmesh`. Keep the keystore and its password outside the checkout and back both up offline. Never commit them or put the password in a command line or environment variable. The key never goes to GitHub: release APKs are signed on the maintainer's machine.
 
 ## Making a release
 
-1. Merge the release changes into `main`. Set `VERSION` there, commit it with the message `chore: release <version>` and push it.
-2. On that commit, run `./scripts/quality.sh --full --base <previous tag>`, or `--base main` for the first release.
-3. Tag it locally: `git tag v<version>`.
-4. Build: `PASSMESH_ANDROID_KEYSTORE=~/passmesh-release.jks make release`. `apksigner` asks for the keystore password. The script stops unless the checkout is clean and HEAD has the tag, and prints the signer certificate and the checksums.
-5. Test the files: `./install.sh` from an extracted archive, then `passmesh --version`; load the extracted extension in Chromium; install the APK with `adb install`, and with `adb install -r` over the previous release to check the upgrade.
-6. Write the release notes: the clients that changed and how, the APK's signer certificate SHA-256 digest, its ABIs and minimum Android version, and the minimum Chromium version (127).
-7. Publish:
+The release workflow builds unsigned artifacts after a release tag is pushed. It
+checks that the tag matches `VERSION` and that its commit is the current remote
+`main` tip when the workflow starts. If `main` advances before that check, the
+workflow fails: review the newer commit and create a new release from it. The
+local pre-push hook also checks the remote tip before accepting a new tag; run
+`./scripts/install-hooks.sh` after updating the hook. Tag deletions, replacements
+and multiple-ref pushes remain unsupported by the hook.
+
+1. Merge the release changes into `main`. Set `VERSION` there, commit it with
+   the message `chore: release <version>` and push it.
+2. On that commit, run `./scripts/quality.sh --full --base <previous tag>` (for
+   the first release, use a suitable earlier commit as the base). The GitHub
+   workflow runs the fast gate, including Chromium E2E; it does not replace the
+   local full gate.
+3. Check out the commit at the current remote `main` tip, create `git tag
+   v<version>`, and push only that tag with `git push origin v<version>`.
+   The GitHub Actions **Prepare release** workflow builds the Linux archives,
+   extension and unsigned APK, with intermediate checksums. The artifacts
+   expire after 14 days. A failed workflow can be rerun while the tagged commit
+   is still the current `main` tip.
+4. With `gh` authenticated to this repository and Android SDK build tools
+   installed, find the successful workflow run ID and prepare the signed files:
 
    ```sh
-   gh release create v<version> --target "$(git rev-parse HEAD)" \
-     --title "passmesh <version>" --notes-file <notes> --prerelease dist/release/*
+   PASSMESH_ANDROID_KEYSTORE=~/passmesh-release.jks make release-prepare RUN_ID=<run-id>
    ```
 
-   Leave out `--prerelease` from 1.0.0 on. `gh` creates the tag on GitHub at the pushed commit, because the pre-push hook does not push tags.
+   `apksigner` prompts for the password. The script downloads the exact run's
+   artifacts, checks their checksums, signs and verifies the APK, and writes the
+   final files, checksums and certificate details to `dist/final-release`.
+   The unsigned artifact and its checksums are intermediates, not release
+   files. Checksums detect corruption; they do not independently authenticate a
+   compromised workflow or GitHub account.
+5. Test the files: `./install.sh` from an extracted archive, then `passmesh
+   --version`; load the extracted extension in Chromium; install the APK with
+   `adb install`, and with `adb install -r` over the previous release to check
+   the upgrade. Compare the APK certificate digest with the trusted digest from
+   the previous release.
+6. Write release notes in a file: the clients that changed and how, the APK's
+   signer certificate SHA-256 digest (from `android-certificate.txt`), its ABIs
+   and minimum Android version, and the minimum Chromium version (127).
+7. Create a draft, review it on GitHub, and publish it:
+
+   ```sh
+   make release-draft NOTES_FILE=<notes-file>
+   ```
+
+   The command checks the final checksums, uploads the four release files and
+   `SHA256SUMS`, and marks 0.x as a pre-release. It never uploads the keystore.
+   Existing drafts and release assets are not overwritten. The notes file must
+   be outside the checkout or ignored when preparing the artifacts.
+
+For an entirely local build, the original `PASSMESH_ANDROID_KEYSTORE=... make
+release` remains available; it requires a clean checkout tagged at HEAD and
+signs the APK interactively.

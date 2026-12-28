@@ -1,0 +1,62 @@
+name: Prepare release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate tag and main
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]
+          [[ "$TAG" == "v$(cat VERSION)" ]]
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$EVENT_SHA^{commit}")" ]]
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse refs/remotes/origin/main)" ]]
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - name: Install Android SDK components
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+      - run: pnpm --dir browser install --frozen-lockfile
+      - name: Install Chromium for tests
+        run: |
+          pnpm --dir browser exec playwright install --with-deps chromium
+          echo "PASSMESH_CHROMIUM=$(cd browser && node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Run quality checks
+        run: |
+          test -x "$PASSMESH_CHROMIUM" || { echo 'Chromium is required for release tests' >&2; exit 1; }
+          ./scripts/quality.sh --fast
+      - name: Build unsigned artifacts
+        run: ./scripts/release.sh --unsigned
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passmesh-unsigned-${{ github.ref_name }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14

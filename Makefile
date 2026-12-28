@@ -9,7 +9,7 @@ AVD ?= passmesh-api33
 AVD_IMAGE ?= system-images;android-33;default;x86_64
 export ANDROID_HOME
 
-.PHONY: build test install uninstall install-fingerprint uninstall-fingerprint setup-zsh android-avd android-emulator android-run browser-pack release
+.PHONY: build test install uninstall install-fingerprint uninstall-fingerprint setup-zsh android-avd android-emulator android-run browser-pack release release-prepare release-draft
 
 # Static, reproducible binaries, their completion files and the installer.
 build:
@@ -36,6 +36,15 @@ browser-pack:
 # See docs/release.md.
 release:
 	./scripts/release.sh
+
+# Sign the CI artifacts locally, then create a draft after testing them.
+# Supply RUN_ID and NOTES_FILE as make variables or environment variables.
+export RUN_ID NOTES_FILE
+release-prepare:
+	./scripts/finalize-release.sh prepare "$$RUN_ID"
+
+release-draft:
+	./scripts/finalize-release.sh draft "$$NOTES_FILE"
 
 # These do not build, so that sudo never runs the compiler as root.
 install:
