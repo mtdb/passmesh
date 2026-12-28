@@ -16,6 +16,8 @@ case $1 in
     [[ -z $(git status --porcelain) ]] || { echo 'Checkout must be clean' >&2; exit 1; }
     commit=$(git rev-parse --verify "$tag^{commit}")
     [[ $commit == "$(git rev-parse HEAD)" ]] || { echo 'HEAD must match the release tag' >&2; exit 1; }
+    git fetch --no-tags origin refs/heads/main
+    git merge-base --is-ancestor "$commit" FETCH_HEAD || { echo 'Tagged commit is not in remote main history' >&2; exit 1; }
     gh run view "$run" --json event,conclusion,headSha,headBranch,workflowName | python3 -c '
 import json, sys
 x = json.load(sys.stdin)
@@ -40,7 +42,7 @@ if (x["event"], x["conclusion"], x["headSha"], x["headBranch"], x["workflowName"
     (cd "$tmp" && sha256sum -- "passmesh-$version-linux-amd64.tar.gz" "passmesh-$version-linux-arm64.tar.gz" "passmesh-extension-$version.zip" "passmesh-android-$version.apk" > SHA256SUMS)
     printf '%s\n' "$commit" > "$tmp/commit"
     mkdir -p "$(dirname "$out")"
-    mv -- "$tmp" "$out"
+    mv -T -- "$tmp" "$out"
     trap - EXIT
     echo "Signed files are in $out. Test them before creating the draft."
     ;;

@@ -76,7 +76,8 @@ and multiple-ref pushes remain unsupported by the hook.
    ```
 
    `apksigner` prompts for the password. The script downloads the exact run's
-   artifacts, checks their checksums, signs and verifies the APK, and writes the
+   artifacts only after checking that the tagged commit is in remote `main`
+   history, checks their checksums, signs and verifies the APK, and writes the
    final files, checksums and certificate details to `dist/final-release`.
    The unsigned artifact and its checksums are intermediates, not release
    files. Checksums detect corruption; they do not independently authenticate a
