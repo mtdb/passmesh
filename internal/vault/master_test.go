@@ -19,7 +19,7 @@ func (v *testVault) sealedPolicy(raise int64, signer *crypto.PrivateKey) []byte 
 	return sealFor(v.t, policy, signer, v.sk)
 }
 
-// Test 3 for the master: it accepts a newer version of its own, and nothing
+// The master accepts a newer version of its own, and nothing
 // else that the server offers.
 func TestAcceptRemote(t *testing.T) {
 	v := newTestVault(t)

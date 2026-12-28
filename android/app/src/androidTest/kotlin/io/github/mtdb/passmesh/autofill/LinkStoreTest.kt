@@ -12,7 +12,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** A31: links are exact, encrypted, and end with their entry. */
+/** Links are exact, encrypted, and end with their entry. */
 @RunWith(AndroidJUnit4::class)
 class LinkStoreTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext

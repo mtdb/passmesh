@@ -136,7 +136,7 @@ class BiometricPromptTest {
     }
 
     /**
-     * A9: the device PIN, confirmed in a credential-only prompt bound to the decryption cipher,
+     * The device PIN, confirmed in a credential-only prompt bound to the decryption cipher,
      * cannot authorize the biometric SK copy, while a fingerprint can. The host touches the sensor
      * for the setup and the final unlock, and enters the PIN in between.
      */

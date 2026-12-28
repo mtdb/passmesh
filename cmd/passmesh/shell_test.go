@@ -186,7 +186,7 @@ var shellCompletions = []struct{ typed, want string }{
 	{"device add my\tX", "device|add|my request.json|X"},
 }
 
-// Test 14: in each shell, completion inserts what the user expects, including
+// In each shell, completion inserts what the user expects, including
 // names with spaces.
 func TestShellCompletion(t *testing.T) {
 	t.Parallel()

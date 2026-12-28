@@ -8,12 +8,7 @@ It uses DuckDuckGo Autofill for form detection and insertion, with a passmesh-ow
 
 Browser extensions cannot open SSH connections, so the extension reads the repository through the GitHub API. It supports GitHub only.
 
-```text
-Extension  ->  HTTPS  ->  GitHub API
- search, fill, keys, decryption
-```
-
-### Setup as the user sees it
+### Setup
 
 Setup runs on the extension's options page, which opens in a tab so it survives switching to a terminal or GitHub. The toolbar popup only links to it until the master approves the device.
 
@@ -24,25 +19,21 @@ Setup runs on the extension's options page, which opens in a tab so it survives 
 5. The user enters the master fingerprint and checks for approval, which synchronizes the verified catalog. The first verified sync marks the device as approved. "Start over" removes the local enrollment during steps 4 and 5.
 6. To fill a login, the user clicks the passmesh icon in a login field and selects an entry in the trusted popup. If no entry is linked yet, that popup lets the user explicitly link one to the exact HTTPS origin derived from the browser's pending document, then select it to fill. If the secret key is locked, the popup asks for the passphrase inline and sends it with that fill.
 
-After setup, the popup shows one view at a time: a pending fill request, or two tabs. "This site" lists and edits the links for the active tab's origin. "All entries" searches entry names and opens an entry, whose fields are revealed or copied only on explicit request. A header control shows the lock state and the remaining unlock time. The popup uses a reverified encrypted catalog cache when available; sync also runs on browser startup and extension installation. Every sync locks the secret key; an unlock keeps a fill request that is already open.
+### Using the popup
 
-The site link picker opens on request. Entry details show masked fields and a single unlock action while a timed session is locked; once unlocked, each field can be revealed or copied independently. The [note](core.md#note) has its own card below the fields and grows with its text, which keeps its line breaks. One-time mode asks for the passphrase for each action. A revealed value is hidden again when the unlock ends, after 15 seconds in one-time mode, and a one-time code when it expires. Copying puts the value on the system clipboard, where other applications can read it; passmesh does not clear the clipboard afterwards, because a browser extension cannot guarantee that.
+*This site* manages links for the active origin. *All entries* searches names. The extension reverifies the cached catalog and syncs on startup and installation. Sync locks SK. Unlocking preserves an open fill request.
+
+Reveal or copy fields individually. One-time mode prompts per action and hides values after 15 seconds. Timed unlock hides them on lock and codes disappear on expiry. Other apps can read copied values and the extension does not clear the clipboard.
 
 Writers create and edit an entry as text in the CLI's `edit` format ([Linux CLI](linux-cli.md)): the password on the first line, then one `name: value` per line, then the note below a line `---`. The editor is a plain-text area that shows values in clear text, with a collapsible format summary. As the user types, it lists the field names the text parses to and says whether there is a note, or the first line that does not parse; messages name lines, never their content. Editing an entry first loads its current text, which needs the secret key like a reveal. An entry with a line break in a field other than the note cannot be shown in this format, and the editor does not open it. Sending a change asks for the passphrase inline when the secret key is locked, or in one-time mode. Ctrl+Enter sends. The tabs and the sync button are hidden while the editor is open, so unsaved text is discarded only by Cancel, which asks first and is not available while a change is being sent.
 
-A writer can use its own create or update in this browser profile before the master applies it ([Core section 7](core.md#pending-changes)). A pending create appears in "All entries" and search like any entry, and one created from "This site" can be filled there at once. Rows, entry details and fill choices say the state in words: "Delivery not confirmed", "Waiting for master" or "Deletion pending". An entry with a waiting update opens its local version and offers "Show approved version"; switching hides revealed values. An entry with a pending change has no edit or delete action. A notice stays while any change is unapplied or unconfirmed, and opens the list of them, where one that was not applied can be viewed, edited again or discarded, and an unconfirmed one sent again or discarded. Removing this browser device first says how many pending changes it deletes.
+[Pending changes](core.md#pending-changes) appear in search and fill choices with their status. Creates from *This site* can fill there immediately. *Show approved version* hides revealed values before switching. Use the pending notice to review, retry or discard changes. Removing the device deletes pending changes.
 
-Entry icons default to a generated initial and color. From entry details, the user can choose a local raster image or explicitly import `/favicon.ico` from a linked HTTPS origin; importing contacts that site without credentials and rejects redirects. Images are size-limited, converted to small PNGs and stored in this browser profile by entry ID. Users can restore the generated icon. Icons are device-local and are removed with local enrollment reset; they are not stored in the vault.
+### Profile settings
 
-When the user links an entry from the site tab and the entry has no saved icon, the extension saves the active tab’s cached favicon as that entry's icon, converted like an imported image. Restoring the generated icon removes it.
+Use Options to sync, set the unlock timeout, review linked sites, replace a token or remove the device.
 
-Icons on the site tab use this order: the entry's saved icon, then the active tab’s cached favicon, then a colored initial. Linked entry rows fall back to the entry's initial. The site heading shows the saved icon of the linked entry when exactly one entry is linked and it has one; otherwise it uses the cached favicon or an initial derived from the domain. The fallback handles common country-code suffixes heuristically; uncommon suffixes can produce a different initial. The favicon permission reads Chrome’s local favicon cache and does not request the site’s icon over the network.
-
-The extension and field icons use the passmesh mark. The toolbar icon is a graphite tile, so it reads on light and dark toolbars; Chrome has no light or dark manifest icons. A field shows the light mark (graphite strokes) or the dark mark (warm-white strokes), chosen from the field's opaque background color or, if that is transparent or unknown, its text color. It defaults to the light mark. The choice reads only the page's own styles.
-
-The options page then holds settings: vault details and manual sync, the secret key timeout, every linked site, token replacement, and device removal.
-
-The token only gives access to encrypted files. Steps 4 and 5 are what allow this device to open entries.
+Icons stay in this profile until reset. Linking can save a cached favicon without a network request. You can choose a local image or explicitly import `/favicon.ico` from a linked HTTPS origin without credentials or redirects. Images are size-limited and converted to PNG.
 
 ### Reading
 
@@ -88,15 +79,3 @@ The manifest requests `activeTab`, `alarms` (to end a stored unlock at its deadl
 - Web pages and content scripts MUST NOT have access to keys, the token or the catalog. A content script receives only the values being filled.
 - The extension MUST NOT load remote code.
 - A malicious update or a compromised dependency could steal the keys and the SK passphrase. Pin dependencies, and give this device only the groups it needs.
-
-## Not in the first version
-
-- A native host that reuses the CLI's Go code, which could add SSH, other Git hosts and key storage outside the browser.
-- Firefox.
-- Clearing the clipboard.
-
-## Open for the first release
-
-- Independent security review.
-- A manual write check against a private GitHub test repository. `scripts/check-github-live.sh` covers reading.
-- A smoke test on Microsoft Edge. Chromium is the tested browser.

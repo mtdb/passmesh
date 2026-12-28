@@ -1,4 +1,4 @@
-// B-P1 to B-P12 of browser/docs/acceptance-tests.md, against the real worker
+// Exercise pending changes against the real worker
 // modules with an in-memory GitHub and a synthetic master.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +34,7 @@ const open = (entries = { [EXISTING]: 'approved-password' }) => Browser.create(w
 const publishes = (browser) => browser.vault.requests.filter((item) => /^(POST|PATCH) \/git\/refs/.test(item)).length;
 const unavailable = () => new Response('', { status: 503 });
 
-test('B-P1: a local version is readable with SK, also after a restart, and not with CK', async () => {
+test('a local version is readable with SK, also after a restart, and not with CK', async () => {
   const browser = await open();
   const created = await browser.create(NEW, 'new-password');
   assert.deepEqual({ ok: created.ok, state: created.state }, { ok: true, state: 'waiting' });
@@ -57,7 +57,7 @@ test('B-P1: a local version is readable with SK, also after a restart, and not w
   assert.equal((await browser.api.crypto.openLocal(new Uint8Array(copy), browser.keys.sk)).entry.path, NEW);
 });
 
-test('B-P2: an altered, moved or differently signed local copy is rejected', async () => {
+test('an altered, moved or differently signed local copy is rejected', async () => {
   const browser = await open();
   const first = await browser.create(NEW, 'first-password');
   const second = await browser.create(`${NEW}-2`, 'second-password');
@@ -93,7 +93,7 @@ test('B-P2: an altered, moved or differently signed local copy is rejected', asy
   }
 });
 
-test('B-P3: a repository file signed by the device is rejected and never replaced by the local version', async () => {
+test('a repository file signed by the device is rejected and never replaced by the local version', async () => {
   const browser = await open();
   const { vault, ids, keys } = browser;
   const id = ids[EXISTING];
@@ -122,7 +122,7 @@ test('B-P3: a repository file signed by the device is rejected and never replace
   assert.equal(await browser.provider.resolve(id, ORIGIN, ['password'], PASSPHRASE), null);
 });
 
-test('B-P4: a stop before the save publishes and keeps nothing', async () => {
+test('a stop before the save publishes and keeps nothing', async () => {
   const browser = await open();
   const reached = stopAt(browser, 'beforeWrite', (keys) => keys.includes(PENDING_KEY));
   void browser.create(NEW, 'new-password');
@@ -154,7 +154,7 @@ for (const [when, stop, arrived] of [
     true,
   ],
 ]) {
-  test(`B-P4: a stop ${when} reconciles, with one applied change`, async () => {
+  test(`a stop ${when} reconciles, with one applied change`, async () => {
     const browser = await open();
     const reached = stop(browser);
     void browser.create(NEW, 'new-password', { origin: ORIGIN });
@@ -179,7 +179,7 @@ for (const [when, stop, arrived] of [
   });
 }
 
-test('B-P4: a change that was applied before its delivery was recorded is settled by the catalog alone', async () => {
+test('a change that was applied before its delivery was recorded is settled by the catalog alone', async () => {
   const browser = await open();
   browser.hooks.publish = (apply) => {
     apply();
@@ -191,7 +191,7 @@ test('B-P4: a change that was applied before its delivery was recorded is settle
   assert.deepEqual(await browser.changes(), []);
 });
 
-test('B-P5: an uncertain push that arrived becomes waiting', async () => {
+test('an uncertain push that arrived becomes waiting', async () => {
   for (const lost of [unavailable, () => new Response('not json'), () => Promise.reject(new TypeError('network'))]) {
     const browser = await open();
     browser.hooks.publish = (apply) => {
@@ -205,7 +205,7 @@ test('B-P5: an uncertain push that arrived becomes waiting', async () => {
   }
 });
 
-test('B-P5: an uncertain push that did not arrive is sent again with the same bytes and without SK', async () => {
+test('an uncertain push that did not arrive is sent again with the same bytes and without SK', async () => {
   const browser = await open();
   browser.hooks.publish = unavailable;
   const change = await browser.create(NEW, 'new-password');
@@ -239,7 +239,7 @@ test('a refused push keeps nothing, so the editor can send its text again', asyn
   assert.deepEqual(browser.copies(), []);
 });
 
-test('B-P6: full storage stops a submission before any request to GitHub', async () => {
+test('full storage stops a submission before any request to GitHub', async () => {
   const browser = await open();
   const requests = browser.vault.requests.length;
   browser.hooks.beforeWrite = () => {
@@ -255,7 +255,7 @@ test('B-P6: full storage stops a submission before any request to GitHub', async
   assert.deepEqual(browser.copies(), []);
 });
 
-test('B-P6: the copies have a total limit that the largest entry fits in, beside the largest catalog', async () => {
+test('the copies have a total limit that the largest entry fits in, beside the largest catalog', async () => {
   const browser = await open();
   const { MAX_PENDING_BYTES } = browser.api.pending;
   const megabyte = 1024 * 1024;
@@ -285,7 +285,7 @@ test('B-P6: the copies have a total limit that the largest entry fits in, beside
   assert.ok(stored + MAX_PENDING_BYTES < 10 * megabyte - 2 * megabyte, `the catalog cache takes ${stored} bytes`);
 });
 
-test('B-P7: conflict, rejected and unknown changes stay until they are discarded or replaced', async () => {
+test('conflict, rejected and unknown changes stay until they are discarded or replaced', async () => {
   for (const [status, options, state] of [
     ['conflict', {}, 'conflict'],
     ['rejected', {}, 'rejected'],
@@ -305,7 +305,7 @@ test('B-P7: conflict, rejected and unknown changes stay until they are discarded
   }
 });
 
-test('B-P7: a waiting proposal that the master deleted without an outcome becomes unknown', async () => {
+test('a waiting proposal that the master deleted without an outcome becomes unknown', async () => {
   const browser = await open();
   const change = await browser.create(NEW, 'new-password');
   assert.deepEqual(await browser.send('discard-change', { proposalId: change.proposalId }), { ok: false });
@@ -321,7 +321,7 @@ test('B-P7: a waiting proposal that the master deleted without an outcome become
   assert.deepEqual(await browser.states(), ['unknown']);
 });
 
-test('B-P7: a replacement hides the old change, and a refused one brings it back', async () => {
+test('a replacement hides the old change, and a refused one brings it back', async () => {
   const browser = await open();
   const first = await browser.create(NEW, 'first-password', { origin: ORIGIN });
   await browser.vault.process('rejected');
@@ -347,7 +347,7 @@ test('B-P7: a replacement hides the old change, and a refused one brings it back
   assert.deepEqual(refused, { ok: false, reason: 'invalid' });
 });
 
-test('B-P4: a stop while a change is replaced leaves only the replacement', async () => {
+test('a stop while a change is replaced leaves only the replacement', async () => {
   const browser = await open();
   const first = await browser.create(NEW, 'first-password');
   await browser.vault.process('rejected');
@@ -364,7 +364,7 @@ test('B-P4: a stop while a change is replaced leaves only the replacement', asyn
   assert.deepEqual(browser.copies(), [browser.copyKeys(change.proposalId).local]);
 });
 
-test('B-P7: a reset removes the changes and their copies, also in the middle of a submission', async () => {
+test('a reset removes the changes and their copies, also in the middle of a submission', async () => {
   const browser = await open();
   await browser.create(NEW, 'new-password');
   let release;
@@ -390,7 +390,7 @@ test('B-P7: a reset removes the changes and their copies, also in the middle of 
   assert.deepEqual([...browser.local.keys()], []);
 });
 
-test('B-P8: a second change to a pending entry is refused', async () => {
+test('a second change to a pending entry is refused', async () => {
   const browser = await open();
   await browser.update(EXISTING, 'first-update');
   const refused = { ok: false, reason: 'entry-pending' };
@@ -402,7 +402,7 @@ test('B-P8: a second change to a pending entry is refused', async () => {
   assert.deepEqual(await browser.create(NEW, 'other-password'), refused);
 });
 
-test('B-P8: a new change while another is unconfirmed first checks it, and is refused if it did not arrive', async () => {
+test('a new change while another is unconfirmed first checks it, and is refused if it did not arrive', async () => {
   const browser = await open();
   browser.hooks.publish = unavailable;
   await browser.create(NEW, 'new-password');
@@ -423,7 +423,7 @@ test('B-P8: a new change while another is unconfirmed first checks it, and is re
   assert.deepEqual(await browser.states(), ['waiting', 'waiting']);
 });
 
-test('B-P8: collisions, a changed base and a missing approved entry are noted', async () => {
+test('collisions, a changed base and a missing approved entry are noted', async () => {
   const browser = await open({ [EXISTING]: 'one', 'synthetic/leaves': 'two' });
   const { vault, ids } = browser;
   for (const [path, id] of Object.entries(ids)) await browser.api.originMappings.set(ORIGIN, id, path);
@@ -461,7 +461,7 @@ test('B-P8: collisions, a changed base and a missing approved entry are noted', 
   assert.equal(proposal.base_sha256, seen);
 });
 
-test('B-P9: a pending create fills only on its linked origins, and stops when it is not applied', async () => {
+test('a pending create fills only on its linked origins, and stops when it is not applied', async () => {
   const browser = await open();
   const { entryId } = await browser.create(NEW, 'new-password', { origin: ORIGIN });
   const fill = (origin) => browser.provider.resolve(entryId, origin, ['username', 'password'], PASSPHRASE);
@@ -488,7 +488,7 @@ test('B-P9: a pending create fills only on its linked origins, and stops when it
   );
 });
 
-test('B-P9: the links survive a stop while the create is being applied', async () => {
+test('the links survive a stop while the create is being applied', async () => {
   const browser = await open();
   const { entryId } = await browser.create(NEW, 'new-password', { origin: ORIGIN });
   await browser.vault.process();
@@ -512,7 +512,7 @@ test('B-P9: the links survive a stop while the create is being applied', async (
   assert.deepEqual(filled, { password: 'new-password' });
 });
 
-test('B-P10: a fill that was requested before the pending changes changed fails', async () => {
+test('a fill that was requested before the pending changes changed fails', async () => {
   const browser = await open();
   const id = browser.ids[EXISTING];
   await browser.api.originMappings.set(ORIGIN, id, EXISTING);
@@ -610,7 +610,7 @@ test('a delete that is waiting still fills the approved entry', async () => {
   assert.equal(await browser.localPassword(proposalId), null);
 });
 
-test('B-P11: pages and content scripts cannot list, read, resend or discard changes', async () => {
+test('pages and content scripts cannot list, read, resend or discard changes', async () => {
   const browser = await open();
   browser.hooks.publish = unavailable;
   const { proposalId } = await browser.create(NEW, 'new-password');
@@ -637,7 +637,7 @@ test('B-P11: pages and content scripts cannot list, read, resend or discard chan
   assert.deepEqual(browser.provider.candidates(ORIGIN), []);
 });
 
-test('B-P12: names and values are stored only encrypted, and errors do not contain them', async () => {
+test('names and values are stored only encrypted, and errors do not contain them', async () => {
   const browser = await open();
   browser.hooks.publish = unavailable;
   await browser.create(NEW, 'new-password', { origin: ORIGIN });
@@ -655,7 +655,7 @@ test('B-P12: names and values are stored only encrypted, and errors do not conta
   assert.equal(invalid.ok, false);
 });
 
-test('B-P12: a record from before local copies still loads and resolves', async () => {
+test('a record from before local copies still loads and resolves', async () => {
   const browser = await open();
   const { vault, keys } = browser;
   const entryId = randomUUID();

@@ -1,8 +1,6 @@
 # passmesh
 
-passmesh is a password manager for people who want to control where their secrets live and which devices can read them. It stores OpenPGP-encrypted entries in a private Git repository and brings them to a Linux CLI, an Android app and a Chromium extension.
-
-Inspired by `pass`, it keeps the vault in a format that can be recovered with standard OpenPGP tools. Its clients aim to be minimal and keep dependencies to what they need. The goal is to make selective sharing practical without hiding how the system works.
+passmesh stores OpenPGP-encrypted entries in a private Git repository. You choose where to host it and which devices can read each entry. You can recover the vault with standard OpenPGP tools.
 
 > **Status:** 0.x releases are for testing; the format and behavior may change before 1.0. See [releases](docs/release.md).
 
@@ -16,13 +14,7 @@ Devices may be read-only or allowed to submit signed changes. A writer can use i
 
 ### Two keys per device
 
-Each device has two independent keys, so you can browse the names available to it without unlocking the secrets themselves:
-
-```text
-Device
-  ├─ Catalog key (CK) ──> its catalog: entry and field names
-  └─ Secret key  (SK) ──> the contents of entries shared with it
-```
+The catalog key (CK) opens entry and field names. The secret key (SK) opens the entries shared with the device.
 
 The catalog key is normally unlocked with the device's system session; the secret key is protected by a passphrase, with optional device-protected unlock where supported. This makes browsing convenient, but it also means anyone or any program using your unlocked session may be able to read entry names. The master's secret key has an additional role: it signs the vault and can decrypt every entry.
 
@@ -95,7 +87,7 @@ Run the fast quality gate from the repository root:
 ./scripts/quality.sh --fast
 ```
 
-It covers the Go, Android and browser projects; its toolchain requirements and the full release gate are described in [AGENTS.md](AGENTS.md). Browser dependencies use Node 24 and pnpm 12.18.0; install them with `pnpm install --frozen-lockfile` in `browser/`.
+For environment setup and the full quality gate, see [AGENTS.md](AGENTS.md). For extension dependencies, see [browser/README.md](browser/README.md).
 
 ## License
 

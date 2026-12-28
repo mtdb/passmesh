@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A30 and A31: which apps and sites can be a target, and where a link holds. */
+/** Which apps and sites can be a target, and where a link holds. */
 class FillTargetTest {
     private val chrome = "com.android.chrome"
     private val chromeSigner = trustedBrowsers.getValue(chrome)

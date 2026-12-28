@@ -1,12 +1,10 @@
 # Releases
 
-**Status:** 20 December 2026. The first release is 0.1.0.
-
-The Linux CLI, the Android app and the browser extension are released together, from one tag, as one GitHub release.
+The CLI, Android app and extension ship together from one tag.
 
 ## Versions
 
-All three clients share one version, `MAJOR.MINOR.PATCH`, kept in the `VERSION` file at the repository root. Every build reads it: `make build` sets the CLI's `passmesh --version`, the Android build sets `versionName`, and the extension build sets the manifest's `version`.
+Set `MAJOR.MINOR.PATCH` in the root `VERSION` file for all three clients.
 
 | Part | Increase when |
 | --- | --- |
@@ -50,9 +48,8 @@ keytool -genkeypair -keystore ~/passmesh-release.jks -alias passmesh \
 
 The release workflow builds unsigned artifacts after a release tag is pushed. It
 checks that the tag matches `VERSION` and that its commit is the current remote
-`main` tip when the workflow starts. If `main` advances before that check, the
-workflow fails: review the newer commit and create a new release from it. The
-local pre-push hook also checks the remote tip before accepting a new tag; run
+`main` tip when the workflow starts.
+The local pre-push hook also checks the remote tip before accepting a new tag. Run
 `./scripts/install-hooks.sh` after updating the hook. Tag deletions, replacements
 and multiple-ref pushes remain unsupported by the hook.
 

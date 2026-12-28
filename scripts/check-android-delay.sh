@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the A8 delayed-SSH-read, A28 pending-change, A32 autofill and A34 move
+# Runs the delayed SSH read, pending change, autofill and move
 # instrumentation tests (DelayedSshReadTest, PendingChangeTest, AutofillTest and
 # RepositoryMoveTest) against a throwaway local sshd that serves the sample
 # vault and delays every SSH command. Gradle uninstalls the app afterwards, with

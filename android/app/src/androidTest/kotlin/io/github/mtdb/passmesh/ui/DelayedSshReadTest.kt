@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A8: a real SSH fetch, delayed by the local server, blocks the Go reader while the user session
+ * A real SSH fetch, delayed by the local server, blocks the Go reader while the user session
  * ends. Every late result must be discarded, the entry must still be downloaded and verified, and
  * SK must not be adopted or reused.
  *

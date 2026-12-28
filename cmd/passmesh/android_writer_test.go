@@ -100,8 +100,7 @@ func assertAndroidWriterOutcome(t *testing.T, device *mobile.Device, key *mobile
 	}
 }
 
-// TestAndroidEnrollment is test A7 of docs/android.md, with the rejections
-// in mobile's TestEnrollmentErrors. It enrolls the app's Go core through the CLI: the request
+// TestAndroidEnrollment enrolls the app's Go core through the CLI: the request
 // as text, the deploy key, the join code, and the first catalog over SSH.
 func TestDeployKeyAccessInstructions(t *testing.T) {
 	t.Parallel()

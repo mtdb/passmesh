@@ -120,9 +120,9 @@ func (s *sample) joinCode(url, master string) *JoinCode {
 	return must(ReadJoinCode(format.ToText(format.JoinPrefix, data)))(s.t)
 }
 
-// TestSampleVault is test A2 of docs/android.md: the reader finds exactly the
+// TestSampleVault checks that the reader finds exactly the
 // sample vault's entries, and rejects every case in sample.json at its stage.
-// It is also test A6: opening one entry does not download the others.
+// Opening one entry does not download the others.
 func TestSampleVault(t *testing.T) {
 	s := newSample(t)
 	_, url := s.repository(s.genuine)
@@ -192,7 +192,7 @@ func (s *sample) reject(stage, path string, files map[string][]byte) error {
 	return err
 }
 
-// TestKeySeparation is test A3: CK cannot open entries, and SK cannot open
+// TestKeySeparation checks that CK cannot open entries, and SK cannot open
 // catalogs.
 func TestKeySeparation(t *testing.T) {
 	s := newSample(t)
@@ -211,7 +211,7 @@ func TestKeySeparation(t *testing.T) {
 	}
 }
 
-// TestRollbackAfterClearAndRestart is test A5: an older catalog is rejected
+// TestRollbackAfterClearAndRestart checks that an older catalog is rejected
 // after clearing the cache and after restarting the app.
 func TestRollbackAfterClearAndRestart(t *testing.T) {
 	s := newSample(t)

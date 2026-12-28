@@ -79,7 +79,7 @@ class HomeStateTest {
     }
 
     /**
-     * A9: enabling biometric unlock after a sensor touch creates the Keystore key and the encrypted
+     * Enabling biometric unlock after a sensor touch creates the Keystore key and the encrypted
      * SK copy, and disabling it removes both while the device's CK key stays.
      */
     @Test

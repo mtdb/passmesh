@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A28: a writer reads its own change before the master applies it, and its values clear on lock and
+ * A writer reads its own change before the master applies it, and its values clear on lock and
  * at a retention of `0`, and are in no unencrypted file.
  *
  * `scripts/check-android-delay.sh` runs it against a local SSH vault. Without `passmesh.ssh.url`
