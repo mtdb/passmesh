@@ -27,7 +27,7 @@ Reveal or copy fields individually. One-time mode prompts per action and hides v
 
 Writers create and edit an entry as text in the CLI's `edit` format ([Linux CLI](linux-cli.md)): the password on the first line, then one `name: value` per line, then the note below a line `---`. The editor is a plain-text area that shows values in clear text, with a collapsible format summary. As the user types, it lists the field names the text parses to and says whether there is a note, or the first line that does not parse; messages name lines, never their content. Editing an entry first loads its current text, which needs the secret key like a reveal. An entry with a line break in a field other than the note cannot be shown in this format, and the editor does not open it. Sending a change asks for the passphrase inline when the secret key is locked, or in one-time mode. Ctrl+Enter sends. The tabs and the sync button are hidden while the editor is open, so unsaved text is discarded only by Cancel, which asks first and is not available while a change is being sent.
 
-[Pending changes](core.md#pending-changes) appear in search and fill choices with their status. Creates from *This site* can fill there immediately. *Show approved version* hides revealed values before switching. Use the pending notice to review, retry or discard changes. Removing the device deletes pending changes.
+Only eligible creates and updates in `sending` or `waiting` appear as local versions in search and autofill. See [Pending changes](core.md#pending-changes) for eligibility rules. Review other changes under *Unapplied changes*. Removing the device deletes pending changes.
 
 ### Profile settings
 
