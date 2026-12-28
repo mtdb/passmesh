@@ -44,6 +44,47 @@ def validate_history(local_sha, remote_sha):
     return None
 
 
+def validate_tag_ref(fields):
+    local_ref, local_sha, remote_ref, remote_sha = fields
+    if not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", s) for s in (local_sha, remote_sha)):
+        return "invalid object ID"
+    if len(local_sha) != len(remote_sha):
+        return "invalid object ID"
+    if not re.fullmatch(r"refs/tags/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]?)\.(?:0|[1-9][0-9]?)", remote_ref):
+        return "release tag must be vMAJOR.MINOR.PATCH with MINOR and PATCH below 100"
+    if local_ref != remote_ref or set(local_sha) == {"0"} or set(remote_sha) != {"0"}:
+        return "only creation of a matching local release tag is supported"
+    return None
+
+
+def validate_tag(fields, remote):
+    error = validate_tag_ref(fields)
+    if error:
+        return error
+    local_ref, local_sha, remote_ref, _ = fields
+    if git("rev-parse", "--verify", local_ref) != local_sha:
+        return "local tag changed after Git captured the pushed object"
+    commit = git("rev-parse", "--verify", local_sha + "^{commit}")
+    if commit != git("rev-parse", "HEAD"):
+        return "the tagged commit must be checked out as HEAD"
+    if remote_ref != "refs/tags/v" + git("show", commit + ":VERSION"):
+        return "tag does not match VERSION in the tagged commit"
+    advertised = git("ls-remote", "--heads", remote, "refs/heads/main").splitlines()
+    if len(advertised) != 1 or advertised[0].split() != [commit, "refs/heads/main"]:
+        return "tagged commit must be the current remote main tip"
+    return None
+
+
+def push_tag(fields):
+    if len(sys.argv) != 3:
+        return fail("missing Git remote")
+    error = validate_tag(fields, sys.argv[2])
+    if error:
+        return fail(error)
+    print("pre-push quality: release tag matches the remote main tip", flush=True)
+    return 0
+
+
 def main():
     lines = sys.stdin.read().splitlines()
     if not lines:
@@ -53,6 +94,8 @@ def main():
     fields = lines[0].split()
     if len(fields) != 4:
         return fail("invalid Git pre-push input")
+    if fields[2].startswith("refs/tags/"):
+        return push_tag(fields)
     error = validate_refs(*fields) or validate_history(fields[1], fields[3])
     if error:
         return fail(error)

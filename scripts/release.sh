@@ -3,9 +3,15 @@
 # the CLI for Linux amd64 and arm64, the browser extension, the signed Android
 # APK and SHA256SUMS. See docs/release.md.
 #
-# Needs a clean checkout whose HEAD is tagged v<VERSION>, and the release
-# keystore in PASSMESH_ANDROID_KEYSTORE. apksigner asks for its password.
+# Needs a clean checkout whose HEAD is tagged v<VERSION>. --unsigned prepares
+# CI artifacts; otherwise PASSMESH_ANDROID_KEYSTORE is required for signing.
 set -euo pipefail
+
+mode=${1:-signed}
+if [[ $mode != signed && $mode != --unsigned ]] || (($# > 1)); then
+  echo 'Usage: scripts/release.sh [--unsigned]' >&2
+  exit 2
+fi
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd -- "$root"
@@ -24,15 +30,17 @@ if ! git tag --points-at HEAD | grep -qx -- "$tag"; then
   echo "HEAD is not tagged $tag." >&2
   exit 1
 fi
-keystore=${PASSMESH_ANDROID_KEYSTORE:-}
-if [[ ! -f $keystore ]]; then
-  echo 'Set PASSMESH_ANDROID_KEYSTORE to the release keystore.' >&2
-  exit 1
+if [[ $mode == signed ]]; then
+  keystore=${PASSMESH_ANDROID_KEYSTORE:-}
+  if [[ ! -f $keystore ]]; then
+    echo 'Set PASSMESH_ANDROID_KEYSTORE to the release keystore.' >&2
+    exit 1
+  fi
+  key_alias=${PASSMESH_ANDROID_KEY_ALIAS:-passmesh}
+  android_home=${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}
+  build_tools=$(find "$android_home/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+  apksigner=$build_tools/apksigner
 fi
-key_alias=${PASSMESH_ANDROID_KEY_ALIAS:-passmesh}
-android_home=${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}
-build_tools=$(find "$android_home/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-apksigner=$build_tools/apksigner
 
 out=$root/dist/release
 rm -rf -- "$out"
@@ -65,11 +73,15 @@ cp browser/dist/passmesh-extension.zip "$out/passmesh-extension-$version.zip"
 echo "== Android $version" >&2
 # Gradle must not read stdin, which may hold the keystore password.
 android/gradlew --project-dir android --quiet assembleRelease </dev/null
-apk=$out/passmesh-android-$version.apk
-"$apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --out "$apk" \
-  android/app/build/outputs/apk/release/app-release-unsigned.apk
-rm -f -- "$apk.idsig"
-"$apksigner" verify --print-certs "$apk" | grep -E 'certificate (DN|SHA-256 digest):' >&2
+if [[ $mode == --unsigned ]]; then
+  cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$out/passmesh-android-$version-unsigned.apk"
+else
+  apk=$out/passmesh-android-$version.apk
+  "$apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --out "$apk" \
+    android/app/build/outputs/apk/release/app-release-unsigned.apk
+  rm -f -- "$apk.idsig"
+  "$apksigner" verify --print-certs "$apk" | grep -E 'certificate (DN|SHA-256 digest):' >&2
+fi
 
 (cd -- "$out" && sha256sum -- * >SHA256SUMS)
 echo >&2

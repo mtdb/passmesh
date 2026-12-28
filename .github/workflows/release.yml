@@ -1,0 +1,66 @@
+name: Prepare release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tag and main
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]
+          [[ "$TAG" == "v$(cat VERSION)" ]]
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$EVENT_SHA^{commit}")" ]]
+          main_sha=$(curl --fail --silent --show-error --location \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" | \
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$main_sha" ]]
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 12.18.0
+      - name: Install Android SDK components
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+      - run: pnpm --dir browser install --frozen-lockfile
+      - name: Install Chromium for tests
+        run: |
+          pnpm --dir browser exec playwright install --with-deps chromium
+          echo "PASSMESH_CHROMIUM=$(cd browser && node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Run quality checks
+        run: |
+          test -x "$PASSMESH_CHROMIUM" || { echo 'Chromium is required for release tests' >&2; exit 1; }
+          ./scripts/quality.sh --fast
+      - name: Build unsigned artifacts
+        run: ./scripts/release.sh --unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: passmesh-unsigned-${{ github.ref_name }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14
