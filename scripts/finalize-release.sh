@@ -56,9 +56,7 @@ if (x["event"], x["conclusion"], x["headSha"], x["headBranch"], x["workflowName"
     remote_refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
     remote_commit=$(printf '%s\n' "$remote_refs" | awk -v ref="refs/tags/$tag" '$2 == ref { plain=$1 } $2 == ref "^{}" { peeled=$1 } END { print peeled ? peeled : plain }')
     [[ $commit == "$remote_commit" ]] || { echo 'Remote tag changed after preparation' >&2; exit 1; }
-    args=(release create "$tag" --verify-tag --draft --title "passmesh $version" --notes-file "$notes")
-    [[ $version != 0.* ]] || args+=(--prerelease)
-    gh "${args[@]}" "$out/passmesh-$version-linux-amd64.tar.gz" "$out/passmesh-$version-linux-arm64.tar.gz" "$out/passmesh-extension-$version.zip" "$out/passmesh-android-$version.apk" "$out/SHA256SUMS"
+    python3 scripts/release-draft.py "$tag" "$version" "$notes" "$out"
     ;;
   *) usage ;;
 esac

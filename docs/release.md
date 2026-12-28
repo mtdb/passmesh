@@ -56,6 +56,19 @@ local pre-push hook also checks the remote tip before accepting a new tag; run
 `./scripts/install-hooks.sh` after updating the hook. Tag deletions, replacements
 and multiple-ref pushes remain unsupported by the hook.
 
+Protect release tags on GitHub with a tag ruleset for `v*`: restrict creation to
+release maintainers and block updates and deletions, with any administrative
+bypass limited to a separately reviewed recovery. The local checks cannot make
+the tag and `main` checks atomic, nor prevent a remote tag from being moved.
+
+If `main` advances between the tag push and the workflow check, the build fails.
+Inspect the workflow and verify that no release was published for the stale tag.
+The simplest recovery is to leave the stale tag unused, review current `main`,
+increase `VERSION` in a new commit, and release with the corresponding new tag.
+If the stale tag must be removed, use the separately reviewed administrative
+process and the tag ruleset's authorized bypass; the pre-push hook rejects tag
+deletion. Never replace a tag that has been published.
+
 1. Merge the release changes into `main`. Set `VERSION` there, commit it with
    the message `chore: release <version>` and push it.
 2. On that commit, run `./scripts/quality.sh --full --base <previous tag>` (for
@@ -98,8 +111,12 @@ and multiple-ref pushes remain unsupported by the hook.
 
    The command checks the final checksums, uploads the four release files and
    `SHA256SUMS`, and marks 0.x as a pre-release. It never uploads the keystore.
-   Existing drafts and release assets are not overwritten. The notes file must
-   be outside the checkout or ignored when preparing the artifacts.
+   If an upload is interrupted, run the same command again with the same notes.
+   It resumes only a matching draft: it verifies existing asset digests against
+   the local files and uploads missing assets without overwriting any. It stops
+   on changed notes, mismatched or unexpected assets, or a published release;
+   inspect and resolve those cases manually. The notes file must be outside the
+   checkout or ignored when preparing the artifacts.
 
 For an entirely local build, the original `PASSMESH_ANDROID_KEYSTORE=... make
 release` remains available; it requires a clean checkout tagged at HEAD and

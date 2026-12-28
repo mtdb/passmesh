@@ -86,6 +86,9 @@ class PrePushQualityTests(unittest.TestCase):
         line = f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n"
         self.assertEqual(self.run_hook(line, remote).returncode, 0)
         self.assertFalse((self.root / "gate-args").exists())
+        # Git captured a different object even though the current ref is valid.
+        retagged = line.replace(f" {tag} ", f" {commit} ")
+        self.assertIn("local tag changed", self.run_hook(retagged, remote).stderr)
         self.assertNotEqual(self.run_hook(line.replace(zero, commit), remote).returncode, 0)
         self.git("tag", "v0.2.0")
         bad = f"refs/tags/v0.2.0 {commit} refs/tags/v0.2.0 {zero}\n"

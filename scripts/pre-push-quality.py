@@ -61,8 +61,10 @@ def validate_tag(fields, remote):
     error = validate_tag_ref(fields)
     if error:
         return error
-    local_ref, _, remote_ref, _ = fields
-    commit = git("rev-parse", "--verify", local_ref + "^{commit}")
+    local_ref, local_sha, remote_ref, _ = fields
+    if git("rev-parse", "--verify", local_ref) != local_sha:
+        return "local tag changed after Git captured the pushed object"
+    commit = git("rev-parse", "--verify", local_sha + "^{commit}")
     if commit != git("rev-parse", "HEAD"):
         return "the tagged commit must be checked out as HEAD"
     if remote_ref != "refs/tags/v" + git("show", commit + ":VERSION"):
