@@ -111,7 +111,7 @@ var masterCompletions = []struct {
 	{[]string{"help", ""}, ""},
 }
 
-// Test 14, for the choice of candidates.
+// Check completion candidates.
 func TestCompletion(t *testing.T) {
 	t.Parallel()
 	master, reader := completionVault(t)
@@ -138,7 +138,7 @@ func (m *machine) offersNothing(what string, words ...string) {
 	}
 }
 
-// Test 15: completion offers nothing, prints nothing and never prompts when a
+// Completion offers nothing, prints nothing and never prompts when a
 // key is locked or a file is missing, altered or not signed by the master.
 func TestCompletionWithLockedKey(t *testing.T) {
 	t.Parallel()
@@ -151,7 +151,7 @@ func TestCompletionWithLockedKey(t *testing.T) {
 	master.offersNothing("locked CK", "group", "rm", "")
 }
 
-// Test 15 for the master's names file.
+// Check locked or missing data in the master's names file.
 func TestCompletionWithoutTrustedNames(t *testing.T) {
 	t.Parallel()
 	master, _ := completionVault(t)
@@ -179,7 +179,7 @@ func TestCompletionWithoutTrustedNames(t *testing.T) {
 	}
 }
 
-// Test 15 for the reader's catalog.
+// Check locked or missing data in the reader's catalog.
 func TestCompletionWithoutTrustedCatalog(t *testing.T) {
 	t.Parallel()
 	_, reader := completionVault(t)

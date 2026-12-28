@@ -32,7 +32,7 @@ func parseCatalog(text string) error {
 	return c.Check()
 }
 
-// Test 4: malformed JSON, unsafe paths and oversized files are rejected.
+// Malformed JSON, unsafe paths and oversized files are rejected.
 func TestCatalogValidation(t *testing.T) {
 	valid := catalogJSON(entryJSON(idA, "dev/github"), entryJSON(idB, "dev/Github"))
 	for name, text := range map[string]string{

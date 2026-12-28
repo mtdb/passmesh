@@ -38,7 +38,7 @@ func arriveUnseen(ctx context.Context, remote fetch.Remote, device, id string, d
 	return inbox.ErrUncertain
 }
 
-// A19: the local version of a create and of an update is readable with SK,
+// The local version of a create and of an update is readable with SK,
 // also after a restart, and not with CK.
 func TestLocalChangeIsReadable(t *testing.T) {
 	t.Parallel()
@@ -66,7 +66,7 @@ func TestLocalChangeIsReadable(t *testing.T) {
 	}
 }
 
-// A19: CK does not open a local version, and neither does SK without a vault.
+// CK does not open a local version, and neither does SK without a vault.
 func TestLocalChangeNeedsKeyAndVault(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
@@ -83,7 +83,7 @@ func TestLocalChangeNeedsKeyAndVault(t *testing.T) {
 	}
 }
 
-// A20: a local copy is rejected unless this device's SK alone signed exactly
+// A local copy is rejected unless this device's SK alone signed exactly
 // the recorded change.
 func TestLocalCopyRejected(t *testing.T) {
 	t.Parallel()
@@ -120,7 +120,7 @@ func TestLocalCopyRejected(t *testing.T) {
 	}
 }
 
-// A21: an approved entry signed by the device's own SK or CK is an error, and
+// An approved entry signed by the device's own SK or CK is an error, and
 // the local version never takes its place.
 func TestApprovedEntryNeverFallsBackToLocal(t *testing.T) {
 	t.Parallel()
@@ -144,7 +144,7 @@ func TestApprovedEntryNeverFallsBackToLocal(t *testing.T) {
 	}
 }
 
-// A22: an interruption at each step leaves a state that reconciles.
+// An interruption at each step leaves a state that reconciles.
 func TestInterruptedSubmission(t *testing.T) {
 	t.Parallel()
 	build := func(v *writerVault) pendingRecord {
@@ -205,7 +205,7 @@ func TestInterruptedSubmission(t *testing.T) {
 	})
 }
 
-// A23: an uncertain push that arrived becomes waiting; one that did not is
+// An uncertain push that arrived becomes waiting; one that did not is
 // sent again with the same bytes, without SK.
 func TestUncertainPush(t *testing.T) {
 	t.Parallel()
@@ -270,7 +270,7 @@ func TestRefusedPush(t *testing.T) {
 	}
 }
 
-// A24: changes that were not applied stay until they are discarded or
+// Changes that were not applied stay until they are discarded or
 // replaced.
 func TestUnappliedChangesAreKept(t *testing.T) {
 	t.Parallel()
@@ -299,7 +299,7 @@ func TestUnappliedChangesAreKept(t *testing.T) {
 	}
 }
 
-// A24: a waiting change that the master deleted without an outcome is unknown,
+// A waiting change that the master deleted without an outcome is unknown,
 // but not while the inbox cannot be read. A later outcome is used.
 func TestVanishedProposalIsUnknown(t *testing.T) {
 	t.Parallel()
@@ -324,7 +324,7 @@ func (v *writerVault) decideLate(seq int64, status string) {
 	v.publish()
 }
 
-// A24: a replacement removes the old change, unless it is refused.
+// A replacement removes the old change, unless it is refused.
 func TestReplaceUnappliedChange(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
@@ -351,7 +351,7 @@ func TestReplaceUnappliedChange(t *testing.T) {
 	}
 }
 
-// A25: an entry or path has one unresolved change, and nothing is sent while
+// An entry or path has one unresolved change, and nothing is sent while
 // an earlier change is undelivered.
 func TestSecondChangeRefused(t *testing.T) {
 	t.Parallel()
@@ -400,7 +400,7 @@ func TestBaseIsTheVersionTheUserSaw(t *testing.T) {
 	wantCode(t, err, CodeInvalid)
 }
 
-// A26: the catalog's effect on a pending change.
+// The catalog's effect on a pending change.
 func TestPendingNotes(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)
@@ -432,7 +432,7 @@ func assertNotes(t *testing.T, v *writerVault, create, update string) {
 	}
 }
 
-// A27: records from before local copies load, wait and resolve as before.
+// Records from before local copies load, wait and resolve as before.
 func TestOldRecords(t *testing.T) {
 	t.Parallel()
 	v := newWriterVault(t)

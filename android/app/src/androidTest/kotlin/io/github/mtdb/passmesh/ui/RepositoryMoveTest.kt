@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A34: a phone without a catalog, whose old repository may be gone, can still open the settings and
+ * A phone without a catalog, whose old repository may be gone, can still open the settings and
  * move. `scripts/check-android-delay.sh` runs it against a local SSH vault.
  */
 @RunWith(AndroidJUnit4::class)

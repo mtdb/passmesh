@@ -1,16 +1,6 @@
 # passmesh Core
 
-passmesh is a password manager in the spirit of `pass`. Secrets are OpenPGP files in a private Git repository, and each device can decrypt only the entries shared with it.
-
-This document defines what every client shares: the security model, keys, file format and publishing rules. Each client has its own document:
-
-| Document | Roles |
-| --- | --- |
-| [Linux CLI](linux-cli.md) | Master and reader |
-| [Android app](android.md) | Writer and reader |
-| [Browser extension](browser-extension.md) | Writer and reader over the GitHub API |
-
-The clients share one version and are released together; see [Releases](release.md).
+This specification defines the shared security model, keys, file format and publishing rules. See the [client guides](../README.md#clients) for device-specific behavior and [releases](release.md) for versioning.
 
 MUST marks a requirement.
 

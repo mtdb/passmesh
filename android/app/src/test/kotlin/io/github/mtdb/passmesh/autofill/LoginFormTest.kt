@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** A29 and A30: which fields are a login, and which web origins are refused. */
+/** Which fields are a login, and which web origins are refused. */
 class LoginFormTest {
     private val text = InputType.TYPE_CLASS_TEXT
     private val secret = text or InputType.TYPE_TEXT_VARIATION_PASSWORD

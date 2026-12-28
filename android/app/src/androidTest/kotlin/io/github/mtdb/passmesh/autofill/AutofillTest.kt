@@ -25,8 +25,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A32 and A33: a login of another app is filled through Android's autofill framework, from the row
- * to the link, the unlock and the values, and nothing is filled without them.
+ * A login of another app is filled through Android's autofill framework, from the row to the link,
+ * the unlock and the values, and nothing is filled without them.
  *
  * `scripts/check-android-delay.sh` runs it against a local SSH vault. It needs the app's own
  * device, so it is skipped if one is enrolled, and also without `passmesh.ssh.url` or a screen

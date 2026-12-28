@@ -131,7 +131,7 @@ async function expectSentEntry(home, writerApi, path) {
   });
 }
 
-test('B-P13: a new site entry fills before approval, and the approved entry after the Go master applies it', async ({
+test('a new site entry fills before approval, and the approved entry after the Go master applies it', async ({
   context,
   worker,
   extensionId,

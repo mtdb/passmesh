@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestOneTimeCodes is test A4 of docs/android.md: every shared vector gives
+// TestOneTimeCodes checks that every shared vector gives
 // its code or is rejected.
 func TestOneTimeCodes(t *testing.T) {
 	data, err := os.ReadFile("../testdata/otp/vectors.json")

@@ -1,30 +1,10 @@
 # Test data
 
-Every client must pass the shared examples here. They hold public keys and
-synthetic values only.
+Use synthetic values and public keys only. All clients share these cases.
 
-## Format examples
-
-Every client must accept the files in `format/valid/` and reject those in
-`format/invalid/`. They show the content of vault files before encryption, as
-defined in `docs/core.md`. The part of the name before the first `-` or `.` is
-the kind of file.
-
-## One-time codes
-
-`otp/vectors.json` holds `otp` field values, as defined in `docs/core.md`, with
-the code each must give at a Unix time, and values that must be rejected. The
-codes include those of RFC 6238, Appendix B.
-
-## Entry text
-
-`text/vectors.json` holds entries as text, in the format of the CLI's `edit`
-command (`docs/linux-cli.md`): texts that read back unchanged, texts with the
-fields they give, texts that must be rejected, and fields that cannot be shown
-as text.
-The Go parser (`internal/format`), the Android app's Go core (`mobile`) and the
-browser extension's port (`browser/src/shared/stored-text.ts`) all test against
-them.
+- [Vault format](../docs/core.md#5-repository-format) — accept `format/valid/` and reject `format/invalid/` before encryption. The filename prefix up to the first dash or dot identifies the file type.
+- [One-time codes](../docs/core.md#one-time-codes) — `otp/vectors.json` covers Unix timestamps, RFC 6238 examples and invalid inputs.
+- [Entry text](../docs/linux-cli.md#behavior) — `text/vectors.json` covers round trips, parsed fields, rejected input and entries that cannot be represented as text.
 
 ## Sample vault
 
@@ -105,7 +85,7 @@ filtered fetch omits blobs and reading one entry fetches only that blob.
 
 ## Android delayed SSH read
 
-`scripts/check-android-delay.sh [DELAY_MILLIS]` runs the A8
+`scripts/check-android-delay.sh [DELAY_MILLIS]` runs
 `DelayedSshReadTest` on a booted emulator or device. It starts a throwaway
 local sshd that serves the sample vault's repository with the reader's SSH key
 and delays every SSH command, then forwards the device's loopback port to it

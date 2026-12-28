@@ -116,7 +116,7 @@ func TestInterruptedInit(t *testing.T) {
 	other.okWith("", []string{"p", "p"}, "init", "--backup", "backup", newRemote(t))
 }
 
-// Test 6: a backup restores on a clean machine, and existing readers accept
+// A backup restores on a clean machine, and existing readers accept
 // its next publication.
 func TestRestore(t *testing.T) {
 	t.Parallel()
@@ -175,7 +175,7 @@ func (m *machine) okURL(url string) {
 	}
 }
 
-// Test 7: standard gpg can decrypt and verify the policy and an entry from a
+// Standard gpg can decrypt and verify the policy and an entry from a
 // backup.
 func TestGnuPG(t *testing.T) {
 	t.Parallel()
@@ -280,7 +280,7 @@ func checkPrivateFiles(t *testing.T, dir string, secrets []string) {
 	}
 }
 
-// Test 13: no secret appears in arguments, logs, Git history or files.
+// No secret appears in arguments, logs, Git history or files.
 func TestNoSecretsLeak(t *testing.T) {
 	log := recordGit(t)
 	remote, master, fingerprint := newVault(t)
@@ -305,7 +305,7 @@ func TestNoSecretsLeak(t *testing.T) {
 	checkPrivateFiles(t, reader.home, all)
 }
 
-// Test 13 for "edit", whose temporary file holds the secrets in the clear.
+// Check for leaks from "edit", whose temporary file holds the secrets in the clear.
 func TestEditorLeavesNoSecrets(t *testing.T) {
 	log := recordGit(t)
 	private := privateRuntimeDir(t)

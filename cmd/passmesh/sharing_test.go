@@ -128,7 +128,7 @@ func TestJoinRejectsOtherMaster(t *testing.T) {
 	reader.ok("ls")
 }
 
-// Test 8: an older catalog is rejected, including after "cache clear".
+// An older catalog is rejected, including after "cache clear".
 func TestRollback(t *testing.T) {
 	t.Parallel()
 	remote, master, fingerprint := newVault(t)
@@ -157,7 +157,7 @@ func TestRollback(t *testing.T) {
 	master.fails(exitVerify, "sync")
 }
 
-// Test 9: a revoked device cannot open anything published afterwards, and the
+// A revoked device cannot open anything published afterwards, and the
 // list of exposed entries is correct.
 func TestRevoke(t *testing.T) {
 	t.Parallel()
@@ -226,7 +226,7 @@ func TestStatusLocation(t *testing.T) {
 	contains(t, "reader", reader.ok("status", "--json"), `"location": "`+cache+`"`)
 }
 
-// Test 10: reading one entry does not download the others.
+// Reading one entry does not download the others.
 func TestLazyReads(t *testing.T) {
 	t.Parallel()
 	remote, master, fingerprint := newVault(t)

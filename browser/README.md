@@ -1,50 +1,23 @@
 # passmesh browser extension
 
-A Chromium Manifest V3 extension that uses
-[DuckDuckGo Autofill](https://github.com/duckduckgo/duckduckgo-autofill) as its
-form detection and filling engine, with passmesh's own trust boundary: the page
-never sees account data, and every fill is authorized in the extension popup.
-Manual sync reads and verifies the device catalog from GitHub. A reader can
-unlock its secret key, link an entry to an exact HTTPS origin, and explicitly
-fill its login fields.
-The production manifest grants HTTPS host access and injects the content script
-on every HTTPS page; a fill still needs an exact-origin link and a selection in
-the popup. `dist/test` and `dist/reader-test` inject only into the localhost
-fixtures.
-
-- Behavior and security rules: [../docs/browser-extension.md](../docs/browser-extension.md)
-- Engine integration: [docs/duckduckgo-adapter.md](docs/duckduckgo-adapter.md)
-- Tests of each writer requirement: [docs/acceptance-tests.md](docs/acceptance-tests.md)
+See [setup and security](../docs/browser-extension.md) and the [DuckDuckGo adapter](docs/duckduckgo-adapter.md).
 
 ## Requirements
 
-Node 24 or later, pnpm, Chromium 127 or later, and `openssl` (for the throwaway
-test certificate). Nothing is installed on the reader computer except the
-extension.
+Use Node 24, pnpm 12.18.0, Chromium 127+ and `openssl` for the test certificate.
 
 ## Commands
 
-From the repository root, build a package for manual testing:
+Install dependencies in `browser/` with `pnpm install --frozen-lockfile`. From the repository root, run `make browser-pack` to build and audit `browser/dist/extension` and `browser/dist/passmesh-extension.zip`. See [releases](../docs/release.md) for distribution builds.
 
-```sh
-make browser-pack
-```
-
-Install dependencies with `cd browser && pnpm install --frozen-lockfile` first.
-The command builds and audits the extension, leaving the unpacked extension in
-`browser/dist/extension` and a ZIP at `browser/dist/passmesh-extension.zip`.
-The manifest version comes from the repository's `VERSION` file; release
-ZIPs are built by `make release` ([../docs/release.md](../docs/release.md)).
 In Chromium, open `chrome://extensions`, enable **Developer mode**, choose
 **Load unpacked**, and select `browser/dist/extension`. Alternatively, extract
 the ZIP and select the extracted directory. Rebuild and reload the extension
 after changes.
 
-Use Node 24 and pnpm 12.18.0. `./scripts/quality.sh --fast` from the repository
-root runs the same checks as `pnpm run check`.
+Run the following in `browser/`.
 
 ```sh
-pnpm install --frozen-lockfile   # dependency install scripts are disabled
 pnpm run lint                    # Biome lint and format check
 pnpm run typecheck
 pnpm run build                   # dist/extension, plus dist/test and dist/reader-test (TEST ONLY)
@@ -65,6 +38,8 @@ Fixtures are served on `https://alpha.localhost:<port>`,
 `https://beta.localhost:<port>`, `https://evil.localhost:<port>` and the synthetic
 GitHub API on `https://api.localhost:<port>`. Chromium accepts only the run's
 throwaway certificate.
+
+For live checks, use a [private test repository](../testdata/README.md#optional-live-github-checks) with synthetic entries. Check writes separately with a disposable writer and verify that only its inbox changes. Smoke-test the unpacked extension in Edge.
 
 Brand assets live in `src/brand`. Chrome does not accept SVG extension icons,
 so the PNGs in `src/brand/icons` are committed. After changing

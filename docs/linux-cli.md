@@ -1,18 +1,10 @@
 # passmesh Linux CLI
 
-The CLI is both the master client and a reader client. It implements the rules in [passmesh Core](core.md), which is required reading.
+The Linux CLI administers a vault as master or joins as a reader. Both roles follow [Core](core.md).
 
-## 1. Technology
+## 1. Requirements
 
-| Concern | Choice |
-| --- | --- |
-| Language | Go |
-| OpenPGP | GopenPGP v3. No GnuPG at runtime. |
-| Git and SSH | The installed `git` and `ssh` programs |
-| CK storage | Secret Service: GNOME Keyring, KWallet or KeePassXC, through `godbus/dbus` |
-| Temporary SK storage | Linux kernel keyring with a timeout |
-| Fingerprint unlock | Optional: `fprintd`, polkit's `pkexec` and `systemd-creds` (systemd 250 or later) |
-| Background process | None |
+Install Git, SSH and a Secret Service provider (GNOME Keyring, KWallet or KeePassXC). The CLI uses the kernel keyring for timed unlocks and needs neither GnuPG nor a background daemon. Optional fingerprint unlock requires `fprintd`, polkit's `pkexec` and `systemd-creds` (systemd 250 or later).
 
 `make build` builds the static binaries and the completion files in `dist/`, and `make install` installs the CLI and its completion files in `~/.local`, without root. A release archive has `./install.sh`, which does the same. Only [fingerprint unlock](#fingerprint-unlock) needs a part that belongs to root.
 
@@ -81,7 +73,7 @@ To use it, enroll a finger in the system settings or with `fprintd-enroll`, and 
 | --- | --- |
 | `init [url]` | Create the vault, its keys and the first backup; this device becomes the master. Without a URL the vault stays on this device. |
 | `remote add <url>` | Publish a vault that was created without a URL |
-| `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#9-backup-and-recovery). |
+| `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#8-backup-and-recovery). |
 | `insert <path> [--group <name>]` | Add an entry, or replace all fields of an existing one |
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
 | `append <path> <field>` | Add a field to an entry, or replace its value |
@@ -252,47 +244,11 @@ passmesh ls
 
 The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` variables change these locations. If a location needs the home directory and `HOME` is not set, every command fails. Files are readable only by their owner. Logs contain no values, paths, names or URLs.
 
-## 7. Code layout
+## 7. Manual checks
 
-| Package | Responsibility |
-| --- | --- |
-| `cmd/passmesh` | Commands, prompts and output |
-| `internal/format` | Format, validation, access rules and the checks before content is released; shared with the Android app |
-| `internal/vault` | Device state, reading from Git and publishing |
-| `internal/crypto` | The only package that uses GopenPGP |
-| `internal/git` | Runs `git` and `ssh`. `fetch` and `inbox` use go-git instead, for the Android app |
-| `internal/keys` | Secret Service, kernel keyring and key files |
-| `internal/fingerprint`, `cmd/passmesh-fingerprint` | Fingerprint unlock: the root helper and the client that starts it. The helper must not import `internal/crypto` or `internal/vault`. |
-| `internal/otp` | One-time codes from `otp` fields |
-| `testdata` | Format examples shared by the clients |
+Use `scripts/check-lazy-fetch.sh` against a real Git host to verify that opening an entry downloads only that entry. After login, `ls` and completion should take under 100 ms with 1,000 entries and never prompt. Check KWallet, KeePassXC and clipboard integration on a desktop with synthetic credentials.
 
-## 8. Tests
-
-The comments of the Go tests refer to these numbers.
-
-| # | Must be true |
-| --- | --- |
-| 1 | A device can open exactly the entries its groups allow, even with a full clone. |
-| 2 | CK cannot open entries, and SK cannot open catalogs. |
-| 3 | Files that are unsigned, altered, swapped, or signed by anyone but the master are rejected. This includes files signed by the device's own CK or SK. |
-| 4 | Malformed JSON, unsafe paths and oversized files are rejected. |
-| 5 | An interrupted or conflicting publish never leaves a mixed or lost state. |
-| 6 | A backup restores on a clean machine, and existing readers accept its next publication. |
-| 7 | Standard `gpg` can decrypt and verify the policy and an entry from a backup. |
-| 8 | An older catalog is rejected, including after `cache clear`. |
-| 9 | A revoked device cannot open anything published afterwards, and the list of exposed entries is correct. |
-| 10 | Reading one entry does not download the others. |
-| 11 | `ls` and completion work without a prompt after login and take under 100 ms with 1,000 entries. |
-| 12 | SK expires after `sk_timeout`, and is never cached when it is `0`. |
-| 13 | No secret appears in arguments, logs, Git history or files left on disk. |
-| 14 | In bash, zsh and fish, completion offers what section 3 lists for each argument, including names with spaces. |
-| 15 | Completion offers no names, prints nothing and never prompts when CK is locked or a file is missing, altered, or signed by anyone but the master, including the device's own CK. |
-| 16 | The helper releases a token only after `fprintd` itself reports a match for the calling user, never to another user, and not after the enrolled fingers changed. |
-| 17 | The passphrase works whenever a fingerprint does not, and `--no-prompt` never uses the reader. |
-
-`scripts/check-lazy-fetch.sh` measures test 10 against a real Git host. KWallet, KeePassXC and copying with a real clipboard have no automated test.
-
-## 9. Backup and recovery
+## 8. Backup and recovery
 
 A backup directory contains two things:
 

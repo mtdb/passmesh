@@ -176,7 +176,7 @@ func (v *testVault) openable(key *crypto.PrivateKey) []string {
 	return paths
 }
 
-// Tests 1 and 2: even with every file, SK opens exactly the entries that the
+// Even with every file, SK opens exactly the entries that the
 // device's groups allow, and CK opens only the device's own catalog.
 func TestKeysOpenOnlyTheirFiles(t *testing.T) {
 	v, readers := newAccessVault(t)
@@ -200,7 +200,7 @@ func TestKeysOpenOnlyTheirFiles(t *testing.T) {
 	}
 }
 
-// Test 1 for the client: a synced reader lists and reads what its groups allow.
+// A synced reader lists and reads what its groups allow.
 func TestReaderSeesItsEntries(t *testing.T) {
 	v, readers := newAccessVault(t)
 	for name, r := range readers {
@@ -219,7 +219,7 @@ func TestReaderSeesItsEntries(t *testing.T) {
 	}
 }
 
-// Test 3: catalogs that are altered, swapped, or signed by anyone but the
+// Catalogs that are altered, swapped, or signed by anyone but the
 // master are rejected, and the accepted version stays in use.
 func TestForgedCatalogs(t *testing.T) {
 	v := newTestVault(t)
@@ -281,7 +281,7 @@ func TestForgedCatalogs(t *testing.T) {
 	must[*Vault](t)(r.Sync(v.remote, r.ck))
 }
 
-// Test 3 for entries: the catalog's hash, the signature and the identity of
+// For entries, the catalog's hash, the signature and the identity of
 // the entry are each enough to reject a file.
 func TestForgedEntries(t *testing.T) {
 	v := newTestVault(t)
@@ -460,8 +460,7 @@ func TestReaderIsNotMaster(t *testing.T) {
 	}
 }
 
-// Test 11, the part that does not depend on the desktop: opening a catalog of
-// 1,000 entries.
+// Measure how long it takes to open a catalog of 1,000 entries.
 func TestOpenIsFast(t *testing.T) {
 	v := newTestVault(t)
 	v.change(func(e *Edit) error {
