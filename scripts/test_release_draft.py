@@ -1,6 +1,7 @@
 """Test safe creation and recovery of release drafts with a fake GitHub CLI."""
 
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -92,18 +93,32 @@ class ReleaseDraftTests(unittest.TestCase):
         self.assertEqual(gh.call_args_list[0].args[:3], ("release", "download", self.tag))
         self.assertEqual(gh.call_args_list[1].args[:3], ("release", "upload", self.tag))
 
-    def test_api_distinguishes_missing_release_from_existing_draft(self):
-        import json
+    def listing(self, *pages):
+        return subprocess.CompletedProcess([], 0, json.dumps(pages), "")
 
-        missing = subprocess.CompletedProcess([], 1, "HTTP/2.0 404 Not Found\n\n{}", "Not Found")
-        existing = subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\nHeader: value\n\n" + json.dumps(self.draft), "")
-        with patch.object(release_draft.subprocess, "run", side_effect=[missing, existing]):
-            self.assertIsNone(release_draft.release(self.tag))
+    def test_finds_draft_in_any_page_of_the_release_list(self):
+        other = {**self.draft, "tag_name": "v0.0.9"}
+        with patch.object(release_draft.subprocess, "run", return_value=self.listing([other], [self.draft])) as run:
             self.assertEqual(release_draft.release(self.tag), self.draft)
+        command = run.call_args.args[0]
+        self.assertIn("--paginate", command)
+        # The lookup by tag does not return drafts.
+        self.assertFalse(any("releases/tags/" in arg for arg in command))
+
+    def test_missing_release_is_none(self):
+        other = {**self.draft, "tag_name": "v0.0.9"}
+        for pages in ([[]], [[other]]):
+            with self.subTest(pages=pages), patch.object(release_draft.subprocess, "run", return_value=self.listing(*pages)):
+                self.assertIsNone(release_draft.release(self.tag))
+
+    def test_rejects_several_releases_for_one_tag(self):
+        with patch.object(release_draft.subprocess, "run", return_value=self.listing([self.draft, self.draft])):
+            with self.assertRaises(ValueError):
+                release_draft.release(self.tag)
 
     def test_api_errors_are_not_treated_as_missing_release(self):
-        response = subprocess.CompletedProcess([], 1, "HTTP/2.0 403 Forbidden\n\n{}", "Forbidden")
-        with patch.object(release_draft.subprocess, "run", return_value=response):
+        error = subprocess.CalledProcessError(1, "gh")
+        with patch.object(release_draft.subprocess, "run", side_effect=error):
             with self.assertRaises(subprocess.CalledProcessError):
                 release_draft.release(self.tag)
 

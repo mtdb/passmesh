@@ -14,18 +14,16 @@ def gh(*args, capture=False):
 
 
 def release(tag):
-    result = subprocess.run(
-        ["gh", "api", "--include", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}"],
-        text=True, capture_output=True,
-    )
-    status = result.stdout.splitlines()[0].split() if result.stdout else []
-    if len(status) >= 2 and status[1] == "404":
-        return None
-    result.check_returncode()
-    headers, separator, body = result.stdout.partition("\n\n")
-    if not separator or not headers.startswith("HTTP/"):
-        raise ValueError("Unexpected response from GitHub")
-    return json.loads(body)
+    """Return the release for a tag, or None.
+
+    GitHub's lookup by tag returns only published releases, so a draft must be
+    found in the release list.
+    """
+    result = gh("api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100", capture=True)
+    found = [item for page in json.loads(result.stdout) for item in page if item["tag_name"] == tag]
+    if len(found) > 1:
+        raise ValueError(f"Several releases use the tag {tag}")
+    return found[0] if found else None
 
 
 def digest(path):
