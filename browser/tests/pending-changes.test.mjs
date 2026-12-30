@@ -448,7 +448,7 @@ test('collisions, a changed base and a missing approved entry are noted', async 
   assert.equal(
     (await browser.provider.resolve(ids[EXISTING], ORIGIN, ['password'], PASSPHRASE)).password,
     'one',
-    'an update that will conflict is not filled',
+    'an update that may conflict is not filled',
   );
   assert.deepEqual(labels(), [[EXISTING, 'waiting']]);
 

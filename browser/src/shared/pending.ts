@@ -11,7 +11,7 @@ export type PendingOperation = 'create' | 'update' | 'delete';
 export type PendingNote =
   /** The path of a new entry belongs to an approved entry: it will be rejected. */
   | 'collision'
-  /** The approved entry changed since: the change will conflict. */
+  /** The approved entry has another file since: the change conflicts if its content differs. */
   | 'base-changed'
   /** The approved entry has left the catalog. */
   | 'missing';
@@ -75,7 +75,7 @@ export function localVersion(change: ChangeView): EntryVersion {
 
 /**
  * The version shown of every entry, then the pending new entries. A waiting update is shown in place
- * of the approved version unless it will conflict, and unapplied changes are not shown at all.
+ * of the approved version unless it may conflict, and unapplied changes are not shown at all.
  */
 export function shownVersions(entries: readonly ApprovedEntry[], changes: readonly ChangeView[]): EntryVersion[] {
   const unresolved = changes.filter(isUnresolved);

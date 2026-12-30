@@ -15,7 +15,8 @@ import (
 const (
 	// NoteCollision is a create whose path belongs to an approved entry.
 	NoteCollision = "collision"
-	// NoteBaseChanged is a change to an entry that has changed since.
+	// NoteBaseChanged is a change to an entry whose file has changed since. Only
+	// the master can tell whether its content did too.
 	NoteBaseChanged = "base-changed"
 	// NoteMissing is a change to an entry that has left the catalog.
 	NoteMissing = "missing"

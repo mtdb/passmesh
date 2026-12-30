@@ -2,8 +2,10 @@ package vault
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 
+	"passmesh/internal/crypto"
 	"passmesh/internal/format"
 )
 
@@ -69,8 +71,11 @@ func (m *Master) applyProposal(e *Edit, device *format.Device, item verifiedProp
 		return m.applyCreate(e, device, p.Entry)
 	}
 	entry := e.next.FindEntry(p.Entry.Path)
+	conflict, err := m.proposalConflicts(e, entry, p)
 	switch {
-	case proposalConflicts(e, entry, p):
+	case err != nil:
+		return "", "", err
+	case conflict:
 		return "conflict", "conflict", nil
 	case !e.next.CanRead(device, entry):
 		return "rejected", "entry is not readable by device", nil
@@ -80,11 +85,51 @@ func (m *Master) applyProposal(e *Edit, device *format.Device, item verifiedProp
 	return "applied", "", e.SetFields(entry.Path, p.Entry.Fields)
 }
 
-// proposalConflicts reports whether p was based on another version of entry.
+// proposalConflicts reports whether p was based on other content of entry.
 // An entry already changed in this edit still has its old hash until it is
 // sealed, so a later proposal based on that hash is a conflict too.
-func proposalConflicts(e *Edit, entry *format.PolicyEntry, p format.Proposal) bool {
-	return entry == nil || entry.ID != p.Entry.ID || entry.SHA256 != p.BaseSHA256 || e.contents[entry.ID] != nil
+func (m *Master) proposalConflicts(e *Edit, entry *format.PolicyEntry, p format.Proposal) (bool, error) {
+	if entry == nil || entry.ID != p.Entry.ID || e.contents[entry.ID] != nil {
+		return true, nil
+	}
+	if entry.SHA256 == p.BaseSHA256 {
+		return false, nil
+	}
+	same, err := m.sameContent(entry, p.BaseSHA256)
+	return !same, err
+}
+
+// sameContent reports whether base is the hash of an earlier file of entry with
+// the content that it has now. Its file also changes when only its recipients
+// do, such as when a device is added.
+func (m *Master) sameContent(entry *format.PolicyEntry, base string) (bool, error) {
+	head, file := m.State.Accepted.Commit, format.EntryFile(entry.ID)
+	commits, err := m.repo.PathHistory(head, file)
+	if err != nil {
+		return false, err
+	}
+	var old []byte
+	err = m.repo.ReadFromCommits(commits, file, format.MaxEntrySize+format.CipherOverhead, func(data []byte) error {
+		if format.Hash(data) == base {
+			old = data
+		}
+		return nil
+	})
+	if err != nil || old == nil {
+		return false, err
+	}
+	listed := format.CatalogEntries([]format.PolicyEntry{*entry})[0]
+	now, err := readEntry(m.repo, head, listed, m.sk, m.pub)
+	if err != nil {
+		return false, err
+	}
+	listed.SHA256 = base
+	before, err := format.OpenEntry(old, listed, m.sk, m.pub)
+	if errors.Is(err, crypto.ErrVerify) {
+		// It had another path or other field names, or is not genuine.
+		return false, nil
+	}
+	return err == nil && slices.Equal(before.Fields, now.Fields), err
 }
 
 // applyCreate adds an entry with the ID that the writer chose, in the current
@@ -93,11 +138,11 @@ func (m *Master) applyCreate(e *Edit, device *format.Device, entry format.Propos
 	if e.next.FindEntry(entry.Path) != nil {
 		return "rejected", "path already exists", nil
 	}
-	used, err := m.repo.PathEverExisted(m.State.Accepted.Commit, format.EntryFile(entry.ID))
+	history, err := m.repo.PathHistory(m.State.Accepted.Commit, format.EntryFile(entry.ID))
 	if err != nil {
 		return "", "", err
 	}
-	if used || e.contents[entry.ID] != nil {
+	if len(history) > 0 || e.contents[entry.ID] != nil {
 		return "rejected", "entry ID was used before", nil
 	}
 	if len(device.Groups) == 0 {

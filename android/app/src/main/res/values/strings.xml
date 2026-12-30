@@ -77,7 +77,7 @@
     <string name="change_unknown">Result unknown</string>
     <string name="change_damaged">This saved change cannot be read. If a newer version of the app saved it, update the app.</string>
     <string name="change_will_be_rejected">Another entry now has this path, so this change will be rejected.</string>
-    <string name="change_will_conflict">The approved entry changed since, so this change will conflict.</string>
+    <string name="change_may_conflict">The approved entry may have changed since, so this change may conflict.</string>
     <string name="change_entry_missing">The approved entry is no longer shared with this phone.</string>
     <string name="change_create">New entry</string>
     <string name="change_update">Edited entry</string>

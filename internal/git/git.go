@@ -194,13 +194,14 @@ func (r *Repo) History(commit string) ([]string, error) {
 	return strings.Fields(string(out)), err
 }
 
-// PathEverExisted reports whether path appears in any commit reachable from commit.
-func (r *Repo) PathEverExisted(commit, path string) (bool, error) {
+// PathHistory lists the commits reachable from commit that changed path, newest
+// first. It is empty if path never existed.
+func (r *Repo) PathHistory(commit, path string) ([]string, error) {
 	if strings.ContainsAny(path, "\x00\n") {
-		return false, errors.New("invalid repository path")
+		return nil, errors.New("invalid repository path")
 	}
 	out, err := r.run(nil, "log", "--format=%H", commit, "--", path)
-	return len(bytes.TrimSpace(out)) > 0, err
+	return strings.Fields(string(out)), err
 }
 
 // List returns every regular file in commit. If it holds anything else, the

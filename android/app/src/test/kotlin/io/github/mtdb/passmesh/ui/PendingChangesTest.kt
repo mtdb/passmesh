@@ -170,7 +170,7 @@ class PendingChangesTest {
     @Test
     fun warningsApplyOnlyWhileTheMasterCanStillDecide() {
         val changed = update.copy(note = PendingNote.BASE_CHANGED)
-        assertEquals(R.string.change_will_conflict, changeWarning(changed))
+        assertEquals(R.string.change_may_conflict, changeWarning(changed))
         assertEquals(
             R.string.change_will_be_rejected,
             changeWarning(create.copy(note = PendingNote.COLLISION)),

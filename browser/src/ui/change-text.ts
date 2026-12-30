@@ -18,7 +18,7 @@ export function stateLabel(change: { op: PendingOperation; state: PendingState }
 
 const NOTES: Record<PendingNote, string> = {
   collision: 'Another entry now has this path, so this change will be rejected.',
-  'base-changed': 'The approved entry changed since, so this change will conflict.',
+  'base-changed': 'The approved entry may have changed since, so this change may conflict.',
   missing: 'The approved entry is no longer shared with this browser.',
 };
 
