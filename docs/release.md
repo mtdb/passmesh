@@ -15,6 +15,7 @@ Set `MAJOR.MINOR.PATCH` in the root `VERSION` file for all three clients.
 - **0.x is for testing.** While MAJOR is 0, a change that breaks the format increases MINOR instead, and anything may change. 1.0.0 is the first stable release.
 - **A release increases the version even for a client that did not change.** The release notes say which clients changed.
 - **The tag is `v` followed by the version**, such as `v0.1.0`. Releases with MAJOR 0 are marked as pre-releases on GitHub.
+- **Each client shows its version:** `passmesh --version`, the foot of the extension's options page, and the foot of *Settings* in the Android app.
 - **Android's version code** must grow with every release, so it is computed as `MAJOR * 10000 + MINOR * 100 + PATCH`: 0.1.0 is 100 and 1.2.3 is 10203. MINOR and PATCH therefore stay below 100.
 - The vault format has its own number, `schema` in each file ([Core](core.md#5-repository-format)), which is independent of the app version.
 

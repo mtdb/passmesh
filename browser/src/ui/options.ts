@@ -8,6 +8,7 @@ import { renderSettings } from './options/settings.js';
 import { renderWizard } from './options/wizard.js';
 
 const app = document.getElementById('app') as HTMLElement;
+const version = document.getElementById('version') as HTMLElement;
 
 async function render(notice = ''): Promise<void> {
   const state = await enrollmentState().catch(() => null);
@@ -30,4 +31,5 @@ function showRemoved(guidance: string): void {
   app.replaceChildren(card);
 }
 
+version.textContent = `Version ${chrome.runtime.getManifest().version}`;
 void render();
