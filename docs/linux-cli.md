@@ -147,7 +147,7 @@ During `init`, ask where to save the initial backup of the passphrase-protected 
 
 `passmesh completion bash|zsh|fish` prints a small script for that shell. The script calls the `passmesh` binary, which decides what to offer, so all three shells behave the same.
 
-Paths complete one folder at a time, as in `pass`:
+Completion matches without regard to case and inserts names with their stored capitalization. Paths complete one folder at a time, as in `pass`:
 
 ```text
 passmesh show <TAB>             dev/  home/  work/

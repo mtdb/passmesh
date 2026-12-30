@@ -51,6 +51,10 @@ var masterCompletions = []struct {
 	{[]string{"show", "de"}, "dev|dev/"},
 	{[]string{"show", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
 	{[]string{"show", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"show", "DEV/GITL"}, "dev/gitlab"},
+	{[]string{"show", "DEV/A"}, "dev/aws/"},
+	{[]string{"show", "GITHUB"}, "dev/github"},
+	{[]string{"S"}, "share|show|status|sync"},
 	{[]string{"show", "github"}, "dev/github"}, // a single match anywhere
 	{[]string{"show", "git"}, ""},              // several matches
 	{[]string{"show", "nothing"}, ""},
