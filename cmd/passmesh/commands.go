@@ -111,6 +111,8 @@ func init() {
 			flags: []flag{groupFlag(completeAllGroups), {long: "stdin"}, {long: "multiline", short: "m", alias: "stdin"},
 				{long: "echo", short: "e"}, forceFlag},
 			args: []completer{completeFolders}, run: (*app).insert},
+		{name: "import pass", usage: "[directory]", help: "Add the entries of a password store of pass", max: 1,
+			role: vault.RoleMaster, flags: []flag{forceFlag}, args: []completer{completeFiles}, run: (*app).importPass},
 		{name: "generate", usage: "<path> [length]", help: "Add an entry with a random password, or replace the password",
 			min: 1, max: 2, role: vault.RoleMaster,
 			flags: []flag{{long: "no-symbols", short: "n"}, clipFlag, {long: "in-place", short: "i", alias: "force"}, forceFlag},

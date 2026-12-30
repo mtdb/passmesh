@@ -4,7 +4,7 @@ The Linux CLI administers a vault as master or joins as a reader. Both roles fol
 
 ## 1. Requirements
 
-Install Git, SSH and a Secret Service provider (GNOME Keyring, KWallet or KeePassXC). The CLI uses the kernel keyring for timed unlocks and needs neither GnuPG nor a background daemon. Optional fingerprint unlock requires `fprintd`, polkit's `pkexec` and `systemd-creds` (systemd 250 or later).
+Install Git, SSH and a Secret Service provider (GNOME Keyring, KWallet or KeePassXC). The CLI uses the kernel keyring for timed unlocks and needs neither GnuPG nor a background daemon, except that [importing from `pass`](#importing-from-pass) uses `gpg`. Optional fingerprint unlock requires `fprintd`, polkit's `pkexec` and `systemd-creds` (systemd 250 or later).
 
 `make build` builds the static binaries and the completion files in `dist/`, and `make install` installs the CLI and its completion files in `~/.local`, without root. A release archive has `./install.sh`, which does the same. Only [fingerprint unlock](#fingerprint-unlock) needs a part that belongs to root.
 
@@ -75,6 +75,7 @@ To use it, enroll a finger in the system settings or with `fprintd-enroll`, and 
 | `remote add <url>` | Publish a vault that was created without a URL |
 | `init --restore <backup> <url>` | Rebuild the master from a backup. See [Backup and recovery](#8-backup-and-recovery). |
 | `insert <path> [--group <name>]` | Add an entry, or replace all fields of an existing one |
+| `import pass [directory]` | Add the entries of a `pass` store. See [Importing from pass](#importing-from-pass). |
 | `generate <path> [length]` | Add an entry with a random password, or replace the password of an existing one |
 | `append <path> <field>` | Add a field to an entry, or replace its value |
 | `edit`, `mv`, `rm` | Change, rename or delete an entry |
@@ -172,6 +173,7 @@ passmesh dev/github <TAB>       username
 | `insert --group` | All groups |
 | `share --group`, `unshare --group` | Groups the entry is not in, or all groups for a folder; groups it is in |
 | `group rm` | All groups |
+| `import pass` | Files |
 | `device add` | Files, then all groups for `--group` |
 | `device code` | Nothing |
 | `device set-groups`, `device set-access`, `device revoke` | Active devices except the master, then all groups for `set-groups` |
@@ -191,12 +193,47 @@ Completion reads only local files. It never uses the network, SK or a prompt, an
 
 **Names file.** Group and device names are in the policy, which only SK can open. So that completion can offer them, the master keeps a local names file with the group names, the active device names and the groups of each entry. It is signed by the master SK, encrypted to the master's CK and has its own `kind`, `names`. It also holds the policy generation, and is out of date if that is not the current one. Completion verifies it as Core section 4 requires. The master rewrites it after each publish, and recreates it the next time SK is used if it is missing or out of date. It is used only for completion, never for access decisions, and never enters the repository.
 
+### Importing from pass
+
+`passmesh import pass` reads the store in the given directory, in `PASSWORD_STORE_DIR` or in `~/.password-store`, in that order. It never changes the store. It decrypts with the user's `gpg` and its agent, so passmesh does not see those keys, and passes on the options in `PASSWORD_STORE_GPG_OPTS`, as `pass` does. `pass` normally does not sign entries, so check the origin of a store that others can write to.
+
+The command first shows how many entries it adds and what needs attention, and then asks. `--force` skips the question. Everything is added in one change, or nothing is. Imported entries are in no group, so only the master can read them until they are shared.
+
+**Existing entries are never replaced.** The command can therefore be repeated: an entry with the same content is skipped, and one with other content is reported. Attached files are reported each time.
+
+**Fields.** The first line is the password. The rest depends on the text:
+
+| Text | Becomes |
+| --- | --- |
+| `key: value` lines between `⊥` and `⊤`, the metadata of [pass-meta](https://github.com/mtdb/pass-meta) | Fields |
+| Without such a block, the `name: value` lines directly below the password | Fields |
+| A line with a TOTP `otpauth://` URI, as `pass-otp` stores it | `otp` |
+| A `note` field and all other text, including comments in the metadata | The [note](core.md#note) |
+
+Only the default delimiters of pass-meta are recognized.
+
+**Name collisions.** No value is overwritten or dropped:
+
+- `login` or `user` becomes `username`, the name that clients fill forms from. The first of `username`, `login` and `user` that exists is used. The others keep their names, or are omitted if they have the same value.
+- If a name is repeated with another value, the first one keeps it, as in pass-meta, and the next ones become `name-2`, `name-3` and so on. A repeated value is stored once.
+
+The command lists fields that were stored under another name, or kept theirs because of a collision, so that they can be checked.
+
+**What must be added by hand.** The command lists these and ends with exit code 1, after importing the rest:
+
+- files attached with pass-meta;
+- entries that the user has no key for, that are damaged, that are not text or that are too large;
+- entries that are symbolic links, and linked folders;
+- entries whose path or field names are not [valid](core.md#validation), or that exist with other content.
+
+If the passphrase is not given, or `gpg` fails for another reason than the entry itself, nothing is imported. With `--no-prompt`, `gpg` uses only keys that are already unlocked or have no passphrase.
+
 ### Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | General error, including a question answered with no |
+| 1 | General error, including a question answered with no and an import that left something out |
 | 2 | Wrong usage, including a master command on a reader |
 | 3 | Locked, or a wrong passphrase |
 | 4 | Entry or field not found |
