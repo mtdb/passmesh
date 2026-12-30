@@ -64,3 +64,13 @@ jobs:
 
       - name: Run full quality gate
         run: ./scripts/quality.sh --full --base "$BASE"
+
+      - name: Keep the logs of failed checks
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-logs-${{ github.run_attempt }}
+          path: .quality/last/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
