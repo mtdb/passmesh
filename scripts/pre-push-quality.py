@@ -23,8 +23,6 @@ def validate_refs(local_ref, local_sha, remote_ref, remote_sha):
         return "object ID lengths differ"
     if set(local_sha) == {"0"}:
         return "branch deletion is not supported by this quality gate"
-    if set(remote_sha) == {"0"}:
-        return "new remote branches cannot be validated; establish a reviewed base first"
     if not local_ref.startswith("refs/heads/") or not remote_ref.startswith("refs/heads/"):
         return "only branch updates are supported"
     return None
@@ -42,6 +40,46 @@ def validate_history(local_sha, remote_sha):
     if remote_sha == local_sha:
         return "no commits to compare against the remote tip"
     return None
+
+
+def remote_main(remote):
+    """Return the tip of main that the remote advertises now, or None."""
+    advertised = git("ls-remote", "--heads", remote, "refs/heads/main").split()
+    return advertised[0] if advertised[1:] == ["refs/heads/main"] else None
+
+
+def new_branch_base(local_sha, remote):
+    """Return where a new branch left the remote main, and an error if it has no such base."""
+    if local_sha != git("rev-parse", "HEAD"):
+        return None, "the pushed commit must be checked out as HEAD"
+    tip = remote_main(remote)
+    if tip is None:
+        return None, "the remote has no main branch to compare a new branch with"
+    found = subprocess.run(
+        ["git", "merge-base", tip, local_sha],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    base = found.stdout.strip()
+    if found.returncode or not base:
+        return None, "remote main is missing locally or shares no history with the branch; fetch and reconcile"
+    if base == local_sha:
+        return None, "the new branch has no commits that remote main lacks"
+    return base, None
+
+
+def validate_branch(fields):
+    """Return the revision to run the gate against, and an error if the update is refused."""
+    _, local_sha, _, remote_sha = fields
+    error = validate_refs(*fields)
+    if error:
+        return None, error
+    if set(remote_sha) != {"0"}:
+        return remote_sha, validate_history(local_sha, remote_sha)
+    if len(sys.argv) != 3:
+        return None, "missing Git remote"
+    return new_branch_base(local_sha, sys.argv[2])
 
 
 def validate_tag_ref(fields):
@@ -69,8 +107,7 @@ def validate_tag(fields, remote):
         return "the tagged commit must be checked out as HEAD"
     if remote_ref != "refs/tags/v" + git("show", commit + ":VERSION"):
         return "tag does not match VERSION in the tagged commit"
-    advertised = git("ls-remote", "--heads", remote, "refs/heads/main").splitlines()
-    if len(advertised) != 1 or advertised[0].split() != [commit, "refs/heads/main"]:
+    if remote_main(remote) != commit:
         return "tagged commit must be the current remote main tip"
     return None
 
@@ -96,13 +133,12 @@ def main():
         return fail("invalid Git pre-push input")
     if fields[2].startswith("refs/tags/"):
         return push_tag(fields)
-    error = validate_refs(*fields) or validate_history(fields[1], fields[3])
+    base, error = validate_branch(fields)
     if error:
         return fail(error)
-    remote_sha = fields[3]
     root = Path(git("rev-parse", "--show-toplevel"))
-    print(f"pre-push quality: comparing against advertised remote tip {remote_sha}", flush=True)
-    return subprocess.call([str(root / "scripts/quality.sh"), "--full", "--base", remote_sha])
+    print(f"pre-push quality: comparing against {base}, from the advertised remote tip", flush=True)
+    return subprocess.call([str(root / "scripts/quality.sh"), "--full", "--base", base])
 
 
 if __name__ == "__main__":

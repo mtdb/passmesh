@@ -57,7 +57,6 @@ class PrePushQualityTests(unittest.TestCase):
         ).strip()
         cases = [
             self.line * 2,
-            f"refs/heads/main {self.head} refs/heads/new {zero}\n",
             f"(delete) {zero} refs/heads/main {self.old}\n",
             f"refs/tags/v1 {self.head} refs/tags/v1 {self.old}\n",
             f"refs/heads/main {self.old} refs/heads/main {self.head}\n",
@@ -72,14 +71,62 @@ class PrePushQualityTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.root / "gate-args").exists())
 
+    def new_remote(self, main):
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        self.git("push", "-q", str(remote), f"{main}:refs/heads/main")
+        return remote
+
+    def new_branch(self, sha=None):
+        return f"refs/heads/new {sha or self.head} refs/heads/new {'0' * len(self.head)}\n"
+
+    def test_new_branch_uses_where_it_left_remote_main(self):
+        # Remote main moved on after the branch started.
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        moved = self.git("commit-tree", tree, "-p", self.old, "-m", "other work")
+        remote = self.new_remote(moved)
+        self.git("update-ref", "refs/remotes/origin/main", self.head)
+        result = self.run_hook(self.new_branch(), remote)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "gate-args").read_text().splitlines(),
+                         ["--full", "--base", self.old])
+        (self.root / "scripts/quality.sh").write_text("#!/bin/sh\nexit 42\n")
+        self.assertEqual(self.run_hook(self.new_branch(), remote).returncode, 42)
+
+    def test_rejects_new_branch_without_a_base(self):
+        remote = self.new_remote(self.old)
+        empty = self.root / "empty.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(empty)], check=True)
+        unrelated = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-m", "unrelated")
+        cases = {
+            "not HEAD": (self.new_branch(self.old), remote, "checked out as HEAD"),
+            "two branches": (self.new_branch() * 2, remote, "one branch at a time"),
+            "no remote main": (self.new_branch(), empty, "no main branch"),
+            "unreachable remote": (self.new_branch(), self.root / "missing", "unable to validate"),
+        }
+        for name, (data, target, message) in cases.items():
+            with self.subTest(name):
+                self.assert_rejected(data, target, message)
+        for name, main, message in (
+            ("no new commits", self.head, "no commits"),
+            ("unrelated history", unrelated, "shares no history"),
+        ):
+            with self.subTest(name):
+                self.git("push", "-q", "--force", str(remote), f"{main}:refs/heads/main")
+                self.assert_rejected(self.new_branch(), remote, message)
+
+    def assert_rejected(self, data, remote, message):
+        result = self.run_hook(data, remote)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertFalse((self.root / "gate-args").exists())
+
     def test_release_tag_must_match_version_and_remote_main(self):
         (self.root / "VERSION").write_text("0.1.0\n")
         self.git("add", "VERSION")
         self.git("commit", "-qm", "version")
         commit = self.git("rev-parse", "HEAD")
-        remote = self.root / "remote.git"
-        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
-        self.git("push", "-q", str(remote), "HEAD:refs/heads/main")
+        remote = self.new_remote(commit)
         self.git("tag", "-a", "v0.1.0", "-m", "release")
         tag = self.git("rev-parse", "refs/tags/v0.1.0")
         zero = "0" * len(commit)
