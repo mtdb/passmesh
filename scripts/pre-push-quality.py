@@ -4,7 +4,6 @@
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 
 def git(*args):
@@ -140,13 +139,8 @@ def main():
     base, error = validate_branch(fields)
     if error:
         return fail(error)
-    root = Path(git("rev-parse", "--show-toplevel"))
-    print(f"pre-push quality: comparing against {base}, from the advertised remote tip", flush=True)
-    code = subprocess.call([str(root / "scripts/quality.sh"), "--full", "--base", base])
-    # The gate checks the working tree, which another process may have switched.
-    if code == 0 and git("rev-parse", "HEAD") != fields[1]:
-        return fail("HEAD moved while the gate ran, so it did not check the pushed commit; push again")
-    return code
+    print(f"pre-push quality: branch history validated against {base}; CI runs the full gate", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

@@ -51,6 +51,10 @@ var masterCompletions = []struct {
 	{[]string{"show", "de"}, "dev|dev/"},
 	{[]string{"show", "dev/"}, "dev/aws/|dev/github|dev/gitlab"},
 	{[]string{"show", "dev/gitl"}, "dev/gitlab"},
+	{[]string{"show", "DEV/GITL"}, "dev/gitlab"},
+	{[]string{"show", "DEV/A"}, "dev/aws/"},
+	{[]string{"show", "GITHUB"}, "dev/github"},
+	{[]string{"S"}, "share|show|status|sync"},
 	{[]string{"show", "github"}, "dev/github"}, // a single match anywhere
 	{[]string{"show", "git"}, ""},              // several matches
 	{[]string{"show", "nothing"}, ""},
@@ -109,6 +113,17 @@ var masterCompletions = []struct {
 	{[]string{"--no-prompt", "dev/gitl"}, "dev/gitlab"},
 	{[]string{"my bank/main account", "u"}, "username"},
 	{[]string{"help", ""}, ""},
+}
+
+func TestCompletionUnicodeCase(t *testing.T) {
+	step, _, ok := nextStep("Σίγμα/entry", "ςΊΓ")
+	if !ok || step != "Σίγμα/" {
+		t.Fatalf("nextStep returned %q, %v", step, ok)
+	}
+	c := &completion{word: "ςΙΓ"}
+	if got := c.onlyMatch([]string{"folder/Σιγμα"}); len(got) != 1 {
+		t.Fatalf("onlyMatch returned %q", got)
+	}
 }
 
 // Check completion candidates.

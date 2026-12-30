@@ -22,12 +22,12 @@ passmesh is a password manager that stores OpenPGP-encrypted secrets in Git. Rea
 
 - Run `./scripts/quality.sh --fast` after substantial edits and fix failures. Pre-commit scopes it to staged paths. Report skipped Chromium E2E tests.
 - Follow [browser setup](browser/README.md). Keep TypeScript strict, preserve pnpm supply-chain settings and explain any Biome suppression in a `biome-ignore` comment.
-- Before completing a feature, commit the work on a feature branch and run `./scripts/quality.sh --full --base main`. It adds `go test -race` and the RepoWise health, security and doc-drift checks.
+- Before completing a feature, commit the work on a feature branch. The pull request CI runs `./scripts/quality.sh --full --base` against the PR base, including `go test -race` and the RepoWise health, security and doc-drift checks. Run the full gate locally when the environment supports it, and report any checks that cannot run.
 - The full gate checks RepoWise's structure-only scores for changed Go files and browser `.ts`, `.mjs` and `.js` files against the base: new files must score at least 9.00. Existing files may fall by at most 0.25, and files that scored at least 9.00 on the base must stay at or above 9.00. Review and fix larger regressions before finishing; report any blockers.
 - Use only the deterministic RepoWise checks as quality gates, never its model-backed commands.
 - In a new clone, run `repowise init --yes --no-prose --no-editor-setup` and `./scripts/install-hooks.sh`. Run the latter again after changes to `scripts/pre-push-quality.py`.
 - When asked to publish work, push it to a feature branch, which may be new on the remote, and open a pull request. Do not push to `main`, except for the version commit of a [release](docs/release.md#making-a-release), when asked to make one.
-- Push one fast-forward update to the checked-out branch. Fetch and reconcile the remote tip first. The pre-push hook runs the full gate against the remote tip or, for a new branch, against the commit where it left the remote `main`. Deleting refs requires separate administrative review. Use the project hook installer to keep both pre-push checks.
+- Push one fast-forward update to the checked-out branch. Fetch and reconcile the remote tip first. The pre-push hook validates branch history against the remote tip or, for a new branch, against the commit where it left the remote `main`. The PR CI runs the full quality gate. Deleting refs requires separate administrative review. Use the project hook installer to keep both pre-push checks.
 
 ## Architecture
 

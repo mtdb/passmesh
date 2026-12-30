@@ -287,6 +287,14 @@ func (s *session) answer(steps [][2]string) {
 // TestTerminal runs the real program with its real prompts and keyring.
 func TestTerminal(t *testing.T) {
 	t.Parallel()
+	kernel := keys.Kernel{}
+	probe := "passmesh:test:" + t.TempDir()
+	if err := kernel.Put(probe, []byte("test"), time.Minute); err != nil {
+		t.Skipf("no usable kernel keyring: %v", err)
+	}
+	if err := kernel.Delete(probe); err != nil {
+		t.Fatal(err)
+	}
 	remote, m := newRemote(t), newMachine(t)
 	env := installed(t, m)
 	s := startInstalled(t, m, env, "init", remote)

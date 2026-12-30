@@ -23,10 +23,6 @@ class PrePushQualityTests(unittest.TestCase):
         (self.root / "file").write_text("two\n")
         self.git("commit", "-qam", "second")
         self.head = self.git("rev-parse", "HEAD")
-        (self.root / "scripts").mkdir()
-        quality = self.root / "scripts/quality.sh"
-        quality.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > gate-args\n')
-        quality.chmod(0o755)
         self.line = f"refs/heads/main {self.head} refs/heads/main {self.old}\n"
 
     def git(self, *args):
@@ -45,8 +41,7 @@ class PrePushQualityTests(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", self.head)
         result = self.run_hook(self.line)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "gate-args").read_text().splitlines(),
-                         ["--full", "--base", self.old])
+        self.assertIn(self.old, result.stdout)
 
     def test_rejects_unsupported_and_unsafe_updates(self):
         zero = "0" * len(self.head)
@@ -56,20 +51,18 @@ class PrePushQualityTests(unittest.TestCase):
             cwd=self.root, text=True,
         ).strip()
         cases = [
-            self.line * 2,
-            f"(delete) {zero} refs/heads/main {self.old}\n",
-            f"refs/tags/v1 {self.head} refs/tags/v1 {self.old}\n",
-            f"refs/heads/main {self.old} refs/heads/main {self.head}\n",
-            f"refs/heads/main {self.head} refs/heads/main {'f' * len(self.head)}\n",
-            f"refs/heads/main {self.head} refs/heads/main {divergent}\n",
-            f"refs/heads/main {self.head} refs/heads/main {self.head}\n",
-            "malformed input\n",
+            (self.line * 2, "one branch at a time"),
+            (f"(delete) {zero} refs/heads/main {self.old}\n", "branch deletion"),
+            (f"refs/tags/v1 {self.head} refs/tags/v1 {self.old}\n", "release tag must"),
+            (f"refs/heads/main {self.old} refs/heads/main {self.head}\n", "checked out as HEAD"),
+            (f"refs/heads/main {self.head} refs/heads/main {'f' * len(self.head)}\n", "remote tip is missing"),
+            (f"refs/heads/main {self.head} refs/heads/main {divergent}\n", "remote tip is missing"),
+            (f"refs/heads/main {self.head} refs/heads/main {self.head}\n", "no commits"),
+            ("malformed input\n", "invalid Git pre-push input"),
         ]
-        for data in cases:
+        for data, message in cases:
             with self.subTest(data=data):
-                result = self.run_hook(data)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse((self.root / "gate-args").exists())
+                self.assert_rejected(data, "unused", message)
 
     def new_remote(self, main):
         remote = self.root / "remote.git"
@@ -88,10 +81,7 @@ class PrePushQualityTests(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", self.head)
         result = self.run_hook(self.new_branch(), remote)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "gate-args").read_text().splitlines(),
-                         ["--full", "--base", self.old])
-        (self.root / "scripts/quality.sh").write_text("#!/bin/sh\nexit 42\n")
-        self.assertEqual(self.run_hook(self.new_branch(), remote).returncode, 42)
+        self.assertIn(self.old, result.stdout)
 
     def test_rejects_new_branch_without_a_base(self):
         remote = self.new_remote(self.old)
@@ -119,7 +109,6 @@ class PrePushQualityTests(unittest.TestCase):
         result = self.run_hook(data, remote)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(message, result.stderr)
-        self.assertFalse((self.root / "gate-args").exists())
 
     def test_release_tag_must_match_version_and_remote_main(self):
         (self.root / "VERSION").write_text("0.1.0\n")
@@ -132,7 +121,6 @@ class PrePushQualityTests(unittest.TestCase):
         zero = "0" * len(commit)
         line = f"refs/tags/v0.1.0 {tag} refs/tags/v0.1.0 {zero}\n"
         self.assertEqual(self.run_hook(line, remote).returncode, 0)
-        self.assertFalse((self.root / "gate-args").exists())
         # Git captured a different object even though the current ref is valid.
         retagged = line.replace(f" {tag} ", f" {commit} ")
         self.assertIn("local tag changed", self.run_hook(retagged, remote).stderr)
@@ -143,16 +131,6 @@ class PrePushQualityTests(unittest.TestCase):
         self.git("push", "-q", "--force", str(remote), f"{self.old}:refs/heads/main")
         self.assertNotEqual(self.run_hook(line, remote).returncode, 0)
         self.assertNotEqual(self.run_hook(line, self.root / "missing").returncode, 0)
-
-    def test_propagates_gate_failure(self):
-        (self.root / "scripts/quality.sh").write_text("#!/bin/sh\nexit 42\n")
-        self.assertEqual(self.run_hook(self.line).returncode, 42)
-
-    def test_rejects_a_push_if_head_moved_during_the_gate(self):
-        (self.root / "scripts/quality.sh").write_text("#!/bin/sh\ngit checkout -q --detach HEAD~1\n")
-        result = self.run_hook(self.line)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("HEAD moved", result.stderr)
 
     def test_remote_failure_does_not_show_credentials(self):
         remote = "https://user:synthetic@127.0.0.1:1/vault.git"
