@@ -123,9 +123,22 @@ func allPaths(listed []format.CatalogEntry, entries, folders bool) []string {
 	return paths
 }
 
+// foldCase applies Unicode simple case folding while preserving rune boundaries.
+func foldCase(text string) string {
+	return strings.Map(func(r rune) rune {
+		smallest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < smallest {
+				smallest = next
+			}
+		}
+		return smallest
+	}, text)
+}
+
 // onlyMatch returns the path that contains the word, if there is exactly one.
 func (c *completion) onlyMatch(paths []string) []string {
-	paths = slices.DeleteFunc(paths, func(path string) bool { return !strings.Contains(strings.ToLower(path), strings.ToLower(c.word)) })
+	paths = slices.DeleteFunc(paths, func(path string) bool { return !strings.Contains(foldCase(path), foldCase(c.word)) })
 	slices.Sort(paths)
 	if paths = slices.Compact(paths); len(paths) != 1 {
 		return nil
@@ -137,7 +150,7 @@ func (c *completion) onlyMatch(paths []string) []string {
 // nextStep returns path up to the end of the first folder after prefix, or
 // the whole path of the entry if no folder follows.
 func nextStep(path, prefix string) (step string, isEntry, ok bool) {
-	if !strings.HasPrefix(strings.ToLower(path), strings.ToLower(prefix)) {
+	if !strings.HasPrefix(foldCase(path), foldCase(prefix)) {
 		return "", false, false
 	}
 	// Locate the prefix boundary in the original string, preserving its case.
@@ -260,7 +273,7 @@ func (a *app) role() vault.Role {
 // sorted and without duplicates.
 func (c *completion) usable(candidates []string) []string {
 	candidates = slices.DeleteFunc(slices.Clone(candidates), func(s string) bool {
-		matches := c.anywhere || strings.HasPrefix(strings.ToLower(s), strings.ToLower(c.word))
+		matches := c.anywhere || strings.HasPrefix(foldCase(s), foldCase(c.word))
 		return s == "" || !matches || strings.ContainsFunc(s, unicode.IsControl)
 	})
 	slices.Sort(candidates)
@@ -272,7 +285,7 @@ func (c *command) offeredTo(role vault.Role) bool { return c.role == "" || c.rol
 // firstWords offers the next word of a command name. The first word may also
 // be an entry, which is then shown.
 func (c *completion) firstWords(role vault.Role, typed []string) []string {
-	names := slices.DeleteFunc(c.commandNames(role, typed), func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), strings.ToLower(c.word)) })
+	names := slices.DeleteFunc(c.commandNames(role, typed), func(name string) bool { return !strings.HasPrefix(foldCase(name), foldCase(c.word)) })
 	switch {
 	case len(typed) > 0 || strings.HasPrefix(c.word, "-"):
 		return names

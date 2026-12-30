@@ -115,6 +115,17 @@ var masterCompletions = []struct {
 	{[]string{"help", ""}, ""},
 }
 
+func TestCompletionUnicodeCase(t *testing.T) {
+	step, _, ok := nextStep("Σίγμα/entry", "ςΊΓ")
+	if !ok || step != "Σίγμα/" {
+		t.Fatalf("nextStep returned %q, %v", step, ok)
+	}
+	c := &completion{word: "ςΙΓ"}
+	if got := c.onlyMatch([]string{"folder/Σιγμα"}); len(got) != 1 {
+		t.Fatalf("onlyMatch returned %q", got)
+	}
+}
+
 // Check completion candidates.
 func TestCompletion(t *testing.T) {
 	t.Parallel()
