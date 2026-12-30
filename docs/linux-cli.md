@@ -185,6 +185,8 @@ zsh loads the installed completion only if its directory is in `fpath` before `c
 fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
 ```
 
+`make setup-zsh` also asks whether to add `alias pass=passmesh` to `~/.zshrc`, so that `pass` runs `passmesh` with the same completion, as in `pass` itself. The alias is optional, and an alias for `pass` already in `~/.zshrc` is left alone. Both changes are independent and safe to apply by running it again.
+
 Commands and flags complete too. Readers are not offered master commands.
 
 Completion reads only local files. It never uses the network, SK or a prompt, and never asks the Secret Service to unlock. If CK is locked, or a file is missing or fails verification, it offers no names from that file and prints nothing; `status` shows the reason. Names containing control characters are not offered.
