@@ -185,7 +185,7 @@ zsh loads the installed completion only if its directory is in `fpath` before `c
 fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
 ```
 
-`make setup-zsh` also asks whether to add `alias pass=passmesh` to `~/.zshrc`, so that `pass` runs `passmesh` with the same completion, as in `pass` itself. The alias is optional, and an alias for `pass` already in `~/.zshrc` is left alone. Both changes are independent and safe to apply by running it again.
+`make setup-zsh` also asks whether to add `alias pass=passmesh` to `~/.zshrc`, so that `pass` runs `passmesh` with the same completion, as in `pass` itself. The alias is optional, and an alias for `pass` already in `~/.zshrc` is left alone. Both changes are independent and safe to apply by running it again. If you set zsh's `COMPLETE_ALIASES` option, also add `compdef pass=passmesh` after `compinit`; otherwise zsh does not use the completion of `passmesh` for the alias.
 
 Commands and flags complete too. Readers are not offered master commands.
 

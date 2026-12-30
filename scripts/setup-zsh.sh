@@ -28,13 +28,15 @@ if [[ ! -f $zshrc ]] || ! grep -qxF -- "$line" "$zshrc"; then
   need_completion=1
 fi
 has_pass_alias=0
-if [[ -f $zshrc ]] && grep -Eq '^[[:space:]]*alias[[:space:]]+pass=' -- "$zshrc"; then
+if [[ -f $zshrc ]] && grep -Eq '^[[:space:]]*alias[[:space:]]+([^#]*[[:space:]])?pass=' -- "$zshrc"; then
   has_pass_alias=1
 fi
 add_alias=0
 if ((has_pass_alias == 0)); then
   answer=
-  if ! read -r -p 'Configure "pass" as an alias of passmesh? [y/N] ' answer; then
+  # Not read -p, which hides the prompt when the input is not a terminal.
+  printf 'Configure "pass" as an alias of passmesh? [y/N] ' >&2
+  if ! read -r answer; then
     answer=
   fi
   case ${answer,,} in
