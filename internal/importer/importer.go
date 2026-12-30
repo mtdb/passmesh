@@ -72,7 +72,9 @@ func NewPlan(batch Batch, vault Vault) (*Plan, error) {
 			return nil, err
 		}
 		if format.SameFields(fields, entry.Fields) {
+			// What is missing still has to be added by hand.
 			plan.Unchanged++
+			plan.Missing = append(plan.Missing, issues(entry.Path, entry.Missing)...)
 		} else {
 			plan.leaveOut(entry, "the vault already has this entry with other content")
 		}

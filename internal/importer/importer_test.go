@@ -34,7 +34,7 @@ func TestPlan(t *testing.T) {
 	plan, err := NewPlan(Batch{
 		Entries: []Entry{
 			{Path: "new", Fields: password("a"), Missing: []string{"a file"}, Changed: []string{"a name"}},
-			{Path: "same", Fields: password("a"), Missing: []string{"reported the first time"}},
+			{Path: "same", Fields: password("a"), Missing: []string{"a file"}, Changed: []string{"reported the first time"}},
 			{Path: "other", Fields: password("b")},
 			{Path: "caf\u00e9", Fields: password("a")},
 			{Path: "cafe\u0301", Fields: password("b")},
@@ -59,7 +59,7 @@ func TestPlan(t *testing.T) {
 	if want := []string{"new", "caf\u00e9"}; !reflect.DeepEqual(added, want) {
 		t.Errorf("new entries = %q, want %q", added, want)
 	}
-	if want := []string{"unreadable", "new", "other", "caf\u00e9", "empty", "empty", "binary", "a//b", "large", "twice"}; !reflect.DeepEqual(missing, want) {
+	if want := []string{"unreadable", "new", "same", "other", "caf\u00e9", "empty", "empty", "binary", "a//b", "large", "twice"}; !reflect.DeepEqual(missing, want) {
 		t.Errorf("missing = %q, want %q", missing, want)
 	}
 	if want := []Issue{{"new", "a name"}}; plan.Unchanged != 1 || !reflect.DeepEqual(plan.Changed, want) {

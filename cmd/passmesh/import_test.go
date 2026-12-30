@@ -23,6 +23,7 @@ func newGPGHome(t *testing.T) gpgHome {
 		t.Fatal(err)
 	}
 	t.Setenv("GNUPGHOME", dir)
+	t.Setenv("PASSWORD_STORE_GPG_OPTS", "")
 	t.Cleanup(func() {
 		_ = exec.Command("gpgconf", "--homedir", dir, "--kill", "all").Run()
 		_ = os.RemoveAll(dir)
@@ -80,10 +81,6 @@ func TestImportPass(t *testing.T) {
 	gpg.encrypt(store, "taken", "own", "from pass\n")
 	gpg.encrypt(store, "colleague", "other", "hunter4\n")
 	gpg.encrypt(store, "large", "own", strings.Repeat("a", 2<<20))
-	truncated := gpg.encrypt(store, "truncated", "own", "hunter5\n")
-	if err := os.Truncate(truncated, 60); err != nil {
-		t.Fatal(err)
-	}
 	gpg.run("", "--yes", "--delete-secret-keys", gpg.fingerprint("other"))
 
 	remote, m, _ := newVault(t)
@@ -100,7 +97,7 @@ func TestImportPass(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Entries to import: 2.", "  scan: the attached file \"passport\"\n", "  taken: the vault already has",
-		"  colleague: you have no key", "  large: it is larger", "  truncated: the file is damaged",
+		"  colleague: you have no key", "  large: it is larger",
 	} {
 		contains(t, "messages", m.stderr, want)
 	}
@@ -115,6 +112,45 @@ func TestImportPass(t *testing.T) {
 	t.Setenv("PASSWORD_STORE_DIR", store)
 	m.fails(exitError, "import", "pass", "--force")
 	contains(t, "messages", m.stderr, "Entries to import: 0. Already in the vault: 2.")
+	contains(t, "messages", m.stderr, "  scan: the attached file \"passport\"\n")
+}
+
+// Damaged files do not stop the import of the others.
+func TestImportPassDamaged(t *testing.T) {
+	gpg := newGPGHome(t)
+	gpg.newKey("own", "")
+	store := t.TempDir()
+	file := gpg.encrypt(store, "good", "own", "hunter2\n")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Clone(data)
+	changed[30] ^= 1 // in the packet with the encrypted session key
+	damaged := map[string][]byte{"changed": changed, "empty": nil, "truncated": data[:60]}
+	for name, content := range damaged {
+		if err := os.WriteFile(filepath.Join(store, name+".gpg"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, m, _ := newVault(t)
+	m.fails(exitError, "import", "pass", store, "--force")
+	for name := range damaged {
+		contains(t, "messages", m.stderr, "  "+name+": the file is damaged\n")
+	}
+	equal(t, "entries", m.ok("ls"), "good\n")
+}
+
+func TestImportPassOptions(t *testing.T) {
+	gpg := newGPGHome(t)
+	gpg.newKey("own", "")
+	store := t.TempDir()
+	gpg.encrypt(store, "a", "own", "hunter2\n")
+	_, m, _ := newVault(t)
+	t.Setenv("PASSWORD_STORE_GPG_OPTS", "--homedir "+os.Getenv("GNUPGHOME"))
+	t.Setenv("GNUPGHOME", t.TempDir()) // has no keys
+	m.ok("import", "pass", store, "--force")
+	equal(t, "password", m.ok("show", "a"), "hunter2\n")
 }
 
 func TestImportPassComplete(t *testing.T) {

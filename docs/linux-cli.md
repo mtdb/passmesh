@@ -195,11 +195,11 @@ Completion reads only local files. It never uses the network, SK or a prompt, an
 
 ### Importing from pass
 
-`passmesh import pass` reads the store in the given directory, in `PASSWORD_STORE_DIR` or in `~/.password-store`, in that order. It never changes the store. It decrypts with the user's `gpg` and its agent, so passmesh does not see those keys. `pass` normally does not sign entries, so check the origin of a store that others can write to.
+`passmesh import pass` reads the store in the given directory, in `PASSWORD_STORE_DIR` or in `~/.password-store`, in that order. It never changes the store. It decrypts with the user's `gpg` and its agent, so passmesh does not see those keys, and passes on the options in `PASSWORD_STORE_GPG_OPTS`, as `pass` does. `pass` normally does not sign entries, so check the origin of a store that others can write to.
 
 The command first shows how many entries it adds and what needs attention, and then asks. `--force` skips the question. Everything is added in one change, or nothing is. Imported entries are in no group, so only the master can read them until they are shared.
 
-**Existing entries are never replaced.** The command can therefore be repeated: an entry with the same content is skipped, and one with other content is reported.
+**Existing entries are never replaced.** The command can therefore be repeated: an entry with the same content is skipped, and one with other content is reported. Attached files are reported each time.
 
 **Fields.** The first line is the password. The rest depends on the text:
 

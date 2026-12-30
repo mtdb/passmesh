@@ -25,7 +25,10 @@ var errGnuPG = errors.New("GnuPG could not decrypt an entry, or the passphrase w
 // which is the name of the entry, must not be an argument. Standard input stays
 // the terminal, where gpg-agent may ask for the passphrase.
 func decrypt(file *os.File, prompt bool) (string, error) {
-	args := []string{"--batch", "--quiet", "--status-fd", "2", "--enable-special-filenames"}
+	// pass also splits its options at spaces. They go first, so that they
+	// cannot replace the ones needed here.
+	args := append(strings.Fields(os.Getenv("PASSWORD_STORE_GPG_OPTS")),
+		"--batch", "--quiet", "--status-fd", "2", "--enable-special-filenames")
 	if !prompt {
 		args = append(args, "--pinentry-mode", "cancel")
 	}
@@ -64,14 +67,15 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 }
 
 // checkStatus reads the status lines of gpg. Its exit code is not enough: it is
-// 0 for a truncated file, and the same for a missing key as for a passphrase
-// that was not given. The latter must stop the import, or gpg would ask again
-// for every entry.
+// 0 for some truncated files, and the same for a damaged file as for a
+// passphrase that was not given. The latter must stop the import, or gpg would
+// ask again for every entry.
 func checkStatus(text string, succeeded bool) error {
 	var s status
 	for line := range strings.Lines(text) {
-		if words := strings.Fields(line); len(words) > 1 && words[0] == "[GNUPG:]" {
-			s.read(words[1], words[2:])
+		// Missing words are empty.
+		if words := append(strings.Fields(line), "", "", ""); words[0] == "[GNUPG:]" {
+			s.read(words[1], words[2], words[3])
 		}
 	}
 	switch {
@@ -79,10 +83,10 @@ func checkStatus(text string, succeeded bool) error {
 		return nil
 	case s.stopped:
 		return errGnuPG
-	case s.damaged:
-		return errDamaged
 	case s.noKey:
 		return errNoKey
+	case succeeded || s.damaged:
+		return errDamaged
 	}
 	return errGnuPG
 }
@@ -90,23 +94,54 @@ func checkStatus(text string, succeeded bool) error {
 // status is what the status lines tell about one file.
 type status struct{ okay, noKey, damaged, stopped bool }
 
-func (s *status) read(keyword string, args []string) {
+// read reads one line. For a failure, place is the step of gpg that failed.
+func (s *status) read(keyword, place, code string) {
 	switch keyword {
 	case "DECRYPTION_OKAY":
 		s.okay = true
-	case "NODATA", "BADMDC", "DECRYPTION_KEY":
-		s.damaged = true
+	case "FAILURE":
+		// With wrong options, gpg fails at another step, before it reads the file.
+		s.damaged = s.damaged || place == "gpg-exit" || place == "decrypt"
 	case "ERROR":
-		if len(args) > 1 && args[0] == "pkdecrypt_failed" {
-			missing := isNoSecretKey(args[1])
-			s.noKey, s.stopped = s.noKey || missing, s.stopped || !missing
-		}
+		s.readError(place, code)
 	}
 }
 
-// isNoSecretKey reads an error of libgpg-error, whose low 16 bits are the code.
-func isNoSecretKey(text string) bool {
-	const noSecretKey = 17
-	code, err := strconv.ParseUint(text, 10, 32)
-	return err == nil && code&0xffff == noSecretKey
+// readError reads why gpg could not get the key that encrypts the content. The
+// file is not the reason if gpg cannot open its keyring or needs a passphrase.
+func (s *status) readError(place, code string) {
+	if place == "add_keyblock_resource" || strings.HasPrefix(place, "symkey_decrypt") {
+		s.stopped = true
+	}
+	if place != "pkdecrypt_failed" {
+		return
+	}
+	source, number := splitError(code)
+	switch {
+	case number == codeNoSecretKey:
+		s.noKey = true
+	case source == sourceGcrypt || number == codeWrongSecretKey:
+		s.damaged = true
+	default:
+		s.stopped = true
+	}
+}
+
+// Parts of an error of libgpg-error. If the encrypted data is invalid, Libgcrypt
+// fails or, for RSA, gpg reports a wrong key. Problems with a passphrase or a
+// smartcard come from other programs and have other codes.
+const (
+	sourceGcrypt       = 1
+	codeNoSecretKey    = 17
+	codeWrongSecretKey = 18
+)
+
+// splitError returns the source and the code of an error, or zeros for a text
+// that is not a number.
+func splitError(text string) (source, code uint64) {
+	value, err := strconv.ParseUint(text, 10, 32)
+	if err != nil {
+		return 0, 0
+	}
+	return value >> 24 & 0x7f, value & 0xffff
 }

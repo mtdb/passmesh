@@ -83,11 +83,13 @@ func TestReadFails(t *testing.T) {
 	}
 }
 
-// The status lines are from gpg 2.4.9.
+// The status lines are from gpg 2.4.9, for files that were truncated or changed
+// at every position, and for a wrong setup.
 func TestCheckStatus(t *testing.T) {
 	t.Parallel()
 	const noKey, cancelled = "[GNUPG:] NO_SECKEY A\n[GNUPG:] ERROR pkdecrypt_failed 33554449\n", "[GNUPG:] NO_SECKEY A\n[GNUPG:] ERROR pkdecrypt_failed 83886179\n"
-	const failed = "[GNUPG:] BEGIN_DECRYPTION\n[GNUPG:] DECRYPTION_FAILED\n"
+	const exit = "[GNUPG:] FAILURE gpg-exit 33554433\n"
+	const failed = "[GNUPG:] BEGIN_DECRYPTION\n[GNUPG:] DECRYPTION_FAILED\n" + exit
 	for name, test := range map[string]struct {
 		status    string
 		succeeded bool
@@ -95,14 +97,24 @@ func TestCheckStatus(t *testing.T) {
 	}{
 		"decrypted":            {"[GNUPG:] DECRYPTION_KEY A B u\n[GNUPG:] DECRYPTION_OKAY\n", true, nil},
 		"with the second key":  {cancelled + "[GNUPG:] DECRYPTION_OKAY\n", true, nil},
-		"okay but failed":      {"[GNUPG:] DECRYPTION_KEY A B u\n[GNUPG:] DECRYPTION_OKAY\n", false, errDamaged},
+		"okay but failed":      {"[GNUPG:] DECRYPTION_KEY A B u\n[GNUPG:] DECRYPTION_OKAY\n" + exit, false, errDamaged},
 		"no key":               {noKey + failed, false, errNoKey},
 		"cancelled":            {cancelled + failed, false, errGnuPG},
 		"cancelled, then none": {cancelled + noKey + failed, false, errGnuPG},
 		"truncated":            {"[GNUPG:] NODATA 3\n", true, errDamaged},
 		"changed":              {"[GNUPG:] DECRYPTION_KEY A B u\n[GNUPG:] BADMDC\n" + failed, false, errDamaged},
-		"no status":            {"gpg: invalid option\n", false, errGnuPG},
-		"success, no status":   {"", true, errGnuPG},
+		"not OpenPGP":          {"[GNUPG:] NODATA 1\n[GNUPG:] NODATA 2\n[GNUPG:] FAILURE decrypt 4294967295\n", false, errDamaged},
+		"truncated content":    {exit, false, errDamaged},
+		"truncated, no status": {"", true, errDamaged},
+		"changed key packet":   {"[GNUPG:] NO_SECKEY A\n[GNUPG:] ERROR pkdecrypt_failed 16777226\n" + failed, false, errDamaged},
+		"changed RSA packet":   {"[GNUPG:] NO_SECKEY A\n[GNUPG:] ERROR pkdecrypt_failed 33554450\n" + failed, false, errDamaged},
+		"invalid key packet":   {"[GNUPG:] ERROR pkdecrypt_failed 16777281\n" + failed, false, errDamaged},
+		"no pinentry":          {"[GNUPG:] NO_SECKEY A\n[GNUPG:] ERROR pkdecrypt_failed 67108949\n" + failed, false, errGnuPG},
+		"unreadable error":     {"[GNUPG:] ERROR pkdecrypt_failed\n" + failed, false, errGnuPG},
+		"wrong passphrase":     {"[GNUPG:] ERROR symkey_decrypt.maybe_error 11_BAD_PASSPHRASE\n" + failed, false, errGnuPG},
+		"wrong option":         {"gpg: invalid option\n", false, errGnuPG},
+		"wrong configuration":  {"[GNUPG:] FAILURE option-parser 33554433\n", false, errGnuPG},
+		"no home directory":    {"[GNUPG:] ERROR add_keyblock_resource 33587281\n" + noKey + failed + "", false, errGnuPG},
 	} {
 		if got := checkStatus(test.status, test.succeeded); got != test.want {
 			t.Errorf("%s: %v, want %v", name, got, test.want)
