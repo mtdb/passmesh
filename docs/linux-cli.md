@@ -330,3 +330,5 @@ git -C <backup>/vault.git cat-file blob main:entries/<entry-id>.pgp | gpg --decr
 ```
 
 The policy lists the path and ID of each entry. Check that `gpg` reports a good signature from the master fingerprint.
+
+With libgcrypt 1.12.0, which Ubuntu 26.04 ships, `gpg` can reject the key and report `Bad passphrase` even when the passphrase is correct. `gpg --version` shows the libgcrypt version. Use a system with another version; 1.12.1 fixes this.
