@@ -42,8 +42,8 @@ Usage: scripts/quality.sh [--fast|--full] [--staged] [--base REF]
            informational change-risk score.
 
 Environment:
-  BASE     Base revision for --full (default: main). The installed pre-push
-           hook supplies the actual advertised remote tip explicitly.
+  BASE     Base revision for --full (default: main). PR CI supplies the base
+           commit explicitly.
 USAGE
 }
 
