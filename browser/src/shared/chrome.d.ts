@@ -5,6 +5,7 @@ declare namespace chrome {
   namespace runtime {
     const id: string;
     function getURL(path: string): string;
+    function getManifest(): { version: string };
     function openOptionsPage(): Promise<void>;
     function sendMessage(message: unknown): Promise<unknown>;
     interface MessageSender {

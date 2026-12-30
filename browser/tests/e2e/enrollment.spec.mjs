@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, openOptions, openPopup, test } from '../support/fixtures.mjs';
 
 const REPOSITORY = 'https://github.com/example/vault';
@@ -211,6 +212,8 @@ async function verifyApprovedSettings(options) {
   await options.getByRole('button', { name: 'Check for approval' }).click();
   await expect(options.getByText('Settings', { exact: true })).toBeVisible();
   await expect(options.getByText('Catalog verified · 1 entry')).toBeVisible();
+  const version = (await readFile(new URL('../../../VERSION', import.meta.url), 'utf8')).trim();
+  await expect(options.getByText(`Version ${version}`, { exact: true })).toBeVisible();
   await expect(options.getByText(FINGERPRINT.replace(/(.{4})(?=.)/g, '$1 '))).toBeVisible();
   await expect(options.getByText('No site is linked yet.')).toBeVisible();
   await expect(options.getByRole('combobox', { name: 'Entry for this origin' })).toContainText(

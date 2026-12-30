@@ -152,6 +152,7 @@
     <string name="retention_one_minute">1 minute</string>
     <string name="retention_five_minutes">5 minutes</string>
     <string name="retention_fifteen_minutes">15 minutes</string>
+    <string name="app_version">Version %1$s</string>
     <string name="new_enrollment">Create a new device</string>
     <string name="reenroll_warning">This removes this phone’s local device keys and vault cache. Enroll again with a new device ID. Ask the master to revoke the old device if it is still registered.</string>
     <string name="reenroll_next_steps">Create a new device request. Ask the master to revoke old device ID %1$s.</string>

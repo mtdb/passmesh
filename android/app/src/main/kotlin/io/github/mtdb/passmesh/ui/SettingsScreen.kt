@@ -38,7 +38,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.mtdb.passmesh.BuildConfig
 import io.github.mtdb.passmesh.R
 import io.github.mtdb.passmesh.core.DeviceStatus
 
@@ -96,6 +98,7 @@ private fun SettingsMain(home: HomeState, status: DeviceStatus?, scroll: ScrollS
         VaultSettings(home, status)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         NewDeviceRow(home)
+        AppVersion()
     }
 }
 
@@ -237,5 +240,17 @@ private fun NewDeviceRow(home: HomeState) {
                 home.showReenrollConfirmation = true
             },
         supportingContent = { Text(stringResource(R.string.new_enrollment_detail)) },
+    )
+}
+
+/** A quiet footer, to tell which release this phone runs. */
+@Composable
+private fun AppVersion() {
+    Text(
+        stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
     )
 }
