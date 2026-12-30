@@ -11,3 +11,4 @@
 !.repowise/decisions.yaml
 !.repowise/health-rules.json
 dist/
+__pycache__/
