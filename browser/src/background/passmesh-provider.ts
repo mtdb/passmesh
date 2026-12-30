@@ -43,7 +43,7 @@ function matchesOffer(entry: VerifiedEntry | null, offer: Offer): boolean {
   return entry.path === offer.path;
 }
 
-/** The shown versions with content to fill. A change that was not applied or will conflict is not one of them. */
+/** The shown versions with content to fill. A change that was not applied or may conflict is not one of them. */
 function fillOffers(catalog: Catalog, changes: readonly ChangeView[]): Offer[] {
   return shownVersions(catalog.entries, changes)
     .map((version) => {

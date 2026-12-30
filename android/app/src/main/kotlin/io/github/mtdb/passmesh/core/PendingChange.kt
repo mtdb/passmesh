@@ -21,7 +21,7 @@ enum class PendingState {
 enum class PendingNote {
     /** A new entry whose path belongs to an approved entry: it will be rejected. */
     COLLISION,
-    /** The approved entry changed since: the change will conflict. */
+    /** The approved entry has another file since: the change conflicts if its content differs. */
     BASE_CHANGED,
     /** The approved entry has left the catalog. */
     MISSING,

@@ -64,7 +64,7 @@ Links between entries and websites are kept only in this browser profile, as [Co
 
 Pending changes take part in autofill as follows:
 
-- `sending` and `waiting` creates and updates are offered beside catalog entries, with their state in the popup. A change that was not applied is never offered, and neither is one that will conflict or whose approved entry is gone; the approved entry is offered instead, if there is one. A waiting delete still fills the approved entry.
+- `sending` and `waiting` creates and updates are offered beside catalog entries, with their state in the popup. A change that was not applied is never offered, and neither is one that may conflict or whose approved entry is gone; the approved entry is offered instead, if there is one. A waiting delete still fills the approved entry.
 - A pending create keeps its own list of linked origins in its CK-encrypted metadata, because links to entries outside the catalog are dropped. They become normal links when the change is applied, before its record is removed. If it is not applied they stop filling, and "Edit again" carries them to the replacement.
 - Any change to the pending records makes a fill request that is already open stale, so it cannot use a version the user did not select.
 - Pages and content scripts receive only the values being filled, and cannot tell that a change is pending. The checks on the origin, frame, form action, permission and one-time requests are the same.

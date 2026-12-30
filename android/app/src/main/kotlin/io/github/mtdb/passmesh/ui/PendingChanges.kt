@@ -8,7 +8,7 @@ import io.github.mtdb.passmesh.core.PendingState
 
 /**
  * What the catalog shows: every approved entry, as its local version while an update waits, and
- * then the pending new entries. An update that will conflict leaves the approved version, and one
+ * then the pending new entries. An update that may conflict leaves the approved version, and one
  * whose entry has left the catalog appears only among the unapplied changes.
  */
 internal fun browsableEntries(
@@ -104,7 +104,7 @@ internal fun changeLabel(change: PendingChange): Int =
 internal fun changeWarning(change: PendingChange): Int? =
     when (change.note.takeIf { change.unresolved }) {
         PendingNote.COLLISION -> R.string.change_will_be_rejected
-        PendingNote.BASE_CHANGED -> R.string.change_will_conflict
+        PendingNote.BASE_CHANGED -> R.string.change_may_conflict
         PendingNote.MISSING -> R.string.change_entry_missing
         null -> null
     }
