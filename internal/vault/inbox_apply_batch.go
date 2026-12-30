@@ -71,14 +71,17 @@ func (m *Master) applyProposal(e *Edit, device *format.Device, item verifiedProp
 		return m.applyCreate(e, device, p.Entry)
 	}
 	entry := e.next.FindEntry(p.Entry.Path)
+	if entry != nil && !e.next.CanRead(device, entry) {
+		// The device sees the status. It must be the one of a missing or changed
+		// entry, or it would tell a former reader what happened to the entry.
+		return "conflict", "entry is not readable by device", nil
+	}
 	conflict, err := m.proposalConflicts(e, entry, p)
 	switch {
 	case err != nil:
 		return "", "", err
 	case conflict:
 		return "conflict", "conflict", nil
-	case !e.next.CanRead(device, entry):
-		return "rejected", "entry is not readable by device", nil
 	case p.Op == "delete":
 		return "applied", "", e.Remove(entry.Path)
 	}
@@ -99,6 +102,9 @@ func (m *Master) proposalConflicts(e *Edit, entry *format.PolicyEntry, p format.
 	return !same, err
 }
 
+// errFound stops a search through the history.
+var errFound = errors.New("found")
+
 // sameContent reports whether base is the hash of an earlier file of entry with
 // the content that it has now. Its file also changes when only its recipients
 // do, such as when a device is added.
@@ -112,10 +118,11 @@ func (m *Master) sameContent(entry *format.PolicyEntry, base string) (bool, erro
 	err = m.repo.ReadFromCommits(commits, file, format.MaxEntrySize+format.CipherOverhead, func(data []byte) error {
 		if format.Hash(data) == base {
 			old = data
+			return errFound
 		}
 		return nil
 	})
-	if err != nil || old == nil {
+	if old == nil {
 		return false, err
 	}
 	listed := format.CatalogEntries([]format.PolicyEntry{*entry})[0]
@@ -125,8 +132,8 @@ func (m *Master) sameContent(entry *format.PolicyEntry, base string) (bool, erro
 	}
 	listed.SHA256 = base
 	before, err := format.OpenEntry(old, listed, m.sk, m.pub)
-	if errors.Is(err, crypto.ErrVerify) {
-		// It had another path or other field names, or is not genuine.
+	if errors.Is(err, crypto.ErrVerify) || errors.Is(err, format.ErrFormat) {
+		// It had another path or other field names, or is not genuine or valid.
 		return false, nil
 	}
 	return err == nil && slices.Equal(before.Fields, now.Fields), err

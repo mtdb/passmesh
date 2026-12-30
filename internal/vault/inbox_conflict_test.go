@@ -53,9 +53,10 @@ func TestApplyInboxComparesContentWithBase(t *testing.T) {
 	}
 }
 
-// An earlier file counts as the base only if the master signed it, also when
-// the history holds one signed by the writer.
-func TestSameContentRejectsForeignSigner(t *testing.T) {
+// An earlier file counts as the base only if it is valid and the master signed
+// it, also when the history holds one signed by the writer. Any other file is a
+// conflict and not an error, which would block the inbox.
+func TestSameContentRejectsBadBase(t *testing.T) {
 	v := newTestVault(t)
 	v.insert("work/shared", "work")
 	w := newWriter(t, v, "writer")
@@ -64,15 +65,47 @@ func TestSameContentRejectsForeignSigner(t *testing.T) {
 	current := v.files()[file]
 	content := format.Entry{Schema: format.Schema, Kind: "entry", ID: entry.ID, Path: entry.Path,
 		Fields: []format.Field{{Name: "password", Value: "value of work/shared"}}}
+	noFields := content
+	noFields.Fields = nil
 	for name, tc := range map[string]struct {
-		signer *crypto.PrivateKey
-		want   bool
-	}{"master": {v.sk, true}, "writer": {w.sk, false}} {
-		old := sealFor(t, content, tc.signer, v.sk, w.sk)
+		content format.Entry
+		signer  *crypto.PrivateKey
+		want    bool
+	}{
+		"signed by the master": {content, v.sk, true},
+		"signed by the writer": {content, w.sk, false},
+		"without fields":       {noFields, v.sk, false},
+	} {
+		old := sealFor(t, tc.content, tc.signer, v.sk, w.sk)
 		changed := must[string](t)(v.master.repo.Commit(head, map[string][]byte{file: old}, nil))
 		v.master.State.Accepted.Commit = must[string](t)(v.master.repo.Commit(changed, map[string][]byte{file: current}, nil))
 		if same := must[bool](t)(v.master.sameContent(entry, format.Hash(old))); same != tc.want {
-			t.Errorf("signed by %s: sameContent = %t, want %t", name, same, tc.want)
+			t.Errorf("%s: sameContent = %t, want %t", name, same, tc.want)
 		}
+	}
+}
+
+// A device that lost access gets the same outcome whether or not the entry
+// changed since, so a pending proposal does not tell it.
+func TestApplyInboxHidesChangesFromFormerReader(t *testing.T) {
+	for name, changed := range map[string]bool{"unchanged": false, "changed": true} {
+		t.Run(name, func(t *testing.T) {
+			v := newTestVault(t)
+			v.insert("work/shared", "work")
+			w := newWriter(t, v, "writer")
+			entry := *must[*format.Policy](t)(v.master.Policy()).FindEntry("work/shared")
+			v.change(func(e *Edit) error { return e.SetGroups("writer", nil) })
+			if changed {
+				v.change(func(e *Edit) error {
+					return e.SetFields("work/shared", []format.Field{{Name: "password", Value: "other"}})
+				})
+			}
+			pushTestInbox(t, v.remote, w.Identity.DeviceID, sealProposals(t, v, w, updateProposal(w, 1, &entry, "proposed")))
+			must[[]ProposalSummary](t)(applyInbox(v.master))
+			outcomes := must[*format.Policy](t)(v.master.Policy()).DeviceByID(w.Identity.DeviceID).ProposalOutcomes
+			if len(outcomes) != 1 || outcomes[0].Status != "conflict" {
+				t.Fatalf("outcomes: %#v", outcomes)
+			}
+		})
 	}
 }
