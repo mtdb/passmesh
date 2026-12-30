@@ -44,7 +44,11 @@ def validate_history(local_sha, remote_sha):
 
 def remote_main(remote):
     """Return the tip of main that the remote advertises now, or None."""
-    advertised = git("ls-remote", "--heads", remote, "refs/heads/main").split()
+    try:
+        advertised = git("ls-remote", "--heads", remote, "refs/heads/main").split()
+    except subprocess.CalledProcessError:
+        # The original error holds the remote URL, which can contain a credential.
+        raise OSError("cannot read main from the remote") from None
     return advertised[0] if advertised[1:] == ["refs/heads/main"] else None
 
 
@@ -138,7 +142,11 @@ def main():
         return fail(error)
     root = Path(git("rev-parse", "--show-toplevel"))
     print(f"pre-push quality: comparing against {base}, from the advertised remote tip", flush=True)
-    return subprocess.call([str(root / "scripts/quality.sh"), "--full", "--base", base])
+    code = subprocess.call([str(root / "scripts/quality.sh"), "--full", "--base", base])
+    # The gate checks the working tree, which another process may have switched.
+    if code == 0 and git("rev-parse", "HEAD") != fields[1]:
+        return fail("HEAD moved while the gate ran, so it did not check the pushed commit; push again")
+    return code
 
 
 if __name__ == "__main__":

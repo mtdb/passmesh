@@ -148,6 +148,27 @@ class PrePushQualityTests(unittest.TestCase):
         (self.root / "scripts/quality.sh").write_text("#!/bin/sh\nexit 42\n")
         self.assertEqual(self.run_hook(self.line).returncode, 42)
 
+    def test_rejects_a_push_if_head_moved_during_the_gate(self):
+        (self.root / "scripts/quality.sh").write_text("#!/bin/sh\ngit checkout -q --detach HEAD~1\n")
+        result = self.run_hook(self.line)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HEAD moved", result.stderr)
+
+    def test_remote_failure_does_not_show_credentials(self):
+        remote = "https://user:synthetic@127.0.0.1:1/vault.git"
+        (self.root / "VERSION").write_text("0.1.0\n")
+        self.git("add", "VERSION")
+        self.git("commit", "-qm", "version")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("tag", "v0.1.0")
+        tag = f"refs/tags/v0.1.0 {self.head} refs/tags/v0.1.0 {'0' * len(self.head)}\n"
+        for name, data in {"branch": self.new_branch(), "tag": tag}.items():
+            with self.subTest(name):
+                result = self.run_hook(data, remote)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot read main from the remote", result.stderr)
+                self.assertNotIn("synthetic", result.stdout + result.stderr)
+
     def test_no_updates(self):
         self.assertEqual(self.run_hook("").returncode, 0)
 
