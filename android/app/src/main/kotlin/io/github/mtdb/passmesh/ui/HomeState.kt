@@ -69,13 +69,15 @@ private class VaultView(
  * The app's state. Its methods run on the main thread and hand native work to [runWork]; results
  * are assigned back on the main thread.
  *
- * [root] and [aliasPrefix] name the device's files and Keystore keys; tests use their own.
+ * [root] and [aliasPrefix] name the device's files and Keystore keys, and [now] is a clock that
+ * also counts sleep; tests use their own.
  */
 @Stable
 internal class HomeState(
     context: Context,
     root: File = context.noBackupFilesDir,
     aliasPrefix: String = "passmesh",
+    now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val context = context.applicationContext
     val files = DeviceFiles(root, "$aliasPrefix.catalog-key")
@@ -134,6 +136,12 @@ internal class HomeState(
     var editor by mutableStateOf<EntryDraft?>(null)
         private set
 
+    var editorHidden by mutableStateOf(false)
+        private set
+
+    private val editorDeadline = EditorDeadline(now)
+    private val expireEditor = Runnable { expireBackgroundEditor() }
+
     var retiredDeviceID by mutableStateOf<String?>(null)
         private set
 
@@ -168,7 +176,7 @@ internal class HomeState(
     var showBiometricSetup by mutableStateOf(false)
     var showReenrollConfirmation by mutableStateOf(false)
     val navigation = HomeNavigation(onLeaveEntry = ::lock)
-    val session = SessionDeadline { SystemClock.elapsedRealtime() }
+    val session = SessionDeadline(now)
     private val operationEpoch = OperationEpoch()
     private var cancelBiometricPrompt: (() -> Unit)? = null
 
@@ -500,8 +508,42 @@ internal class HomeState(
 
     // Secrets.
 
-    fun lock() {
+    fun lock() = lockSession(keepEditor = false)
+
+    /** Lock secrets immediately but retain an idle editor briefly when the app is backgrounded. */
+    fun background() {
+        val keepEditor = editor != null && !busy
+        lockSession(keepEditor)
+        if (keepEditor) {
+            editorHidden = true
+            editorDeadline.start()
+            stateMainHandler.postDelayed(expireEditor, editorDeadline.remainingMillis())
+        }
+    }
+
+    fun foreground() {
+        if (!editorHidden) return
+        if (editorDeadline.remainingMillis() == 0L) expireBackgroundEditor()
+        else {
+            stateMainHandler.removeCallbacks(expireEditor)
+            editorDeadline.clear()
+            editorHidden = false
+        }
+    }
+
+    private fun expireBackgroundEditor() {
+        if (!editorHidden) return
+        val remaining = editorDeadline.remainingMillis()
+        if (remaining > 0L) {
+            stateMainHandler.postDelayed(expireEditor, remaining)
+            return
+        }
         clearEditor()
+        message = R.string.editor_expired
+    }
+
+    private fun lockSession(keepEditor: Boolean) {
+        if (!keepEditor) clearEditor()
         showBiometricSetup = false
         val oldKey = unlocked
         operationEpoch.invalidate()
@@ -596,6 +638,9 @@ internal class HomeState(
     }
 
     fun clearEditor() {
+        stateMainHandler.removeCallbacks(expireEditor)
+        editorDeadline.clear()
+        editorHidden = false
         editor = null
     }
 

@@ -113,6 +113,7 @@ internal fun EntryEditor(home: HomeState) {
     val draft = home.editor ?: return
     val form = remember(draft) { EditorForm(draft) }
     var confirmDiscard by remember(draft) { mutableStateOf(false) }
+    if (home.editorHidden) return
     val close = {
         if (!home.busy) {
             if (form.changed) confirmDiscard = true else home.clearEditor()

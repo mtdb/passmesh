@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs the delayed SSH read, pending change, autofill and move
-# instrumentation tests (DelayedSshReadTest, PendingChangeTest, AutofillTest and
-# RepositoryMoveTest) against a throwaway local sshd that serves the sample
-# vault and delays every SSH command. Gradle uninstalls the app afterwards, with
-# any device enrolled in it, so use an emulator without one. AutofillTest needs a
-# screen lock.
+# Runs the delayed SSH read, pending change, editor, autofill and move
+# instrumentation tests (DelayedSshReadTest, PendingChangeTest,
+# EditorBackgroundTest, AutofillTest and RepositoryMoveTest) against a throwaway
+# local sshd that serves the sample vault and delays every SSH command. Gradle
+# uninstalls the app afterwards, with any device enrolled in it, so use an
+# emulator without one. EditorBackgroundTest and AutofillTest need a screen lock.
 #
 # Usage: scripts/check-android-delay.sh [DELAY_MILLIS]
 # Needs: a booted emulator or device, ANDROID_HOME, sshd, git, ssh-keygen and
@@ -100,6 +100,6 @@ url="ssh://$(id -un)@127.0.0.1:$port$tmp/vault.git"
 
 "$root/android/gradlew" --project-dir "$root/android" connectedDebugAndroidTest \
   -Ppassmesh.sample="$tmp/sample" \
-  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest,io.github.mtdb.passmesh.ui.PendingChangeTest,io.github.mtdb.passmesh.ui.RepositoryMoveTest,io.github.mtdb.passmesh.autofill.AutofillTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=io.github.mtdb.passmesh.ui.DelayedSshReadTest,io.github.mtdb.passmesh.ui.PendingChangeTest,io.github.mtdb.passmesh.ui.EditorBackgroundTest,io.github.mtdb.passmesh.ui.RepositoryMoveTest,io.github.mtdb.passmesh.autofill.AutofillTest \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.url="$url" \
   -Pandroid.testInstrumentationRunnerArguments.passmesh.ssh.delay="$delay"
