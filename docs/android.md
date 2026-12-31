@@ -105,7 +105,7 @@ Apply [Core verification](core.md#verification) and [rollback checks](core.md#6-
 
 Run [the fast checks](../README.md#development) for JVM tests, ktfmt and Lint. Keep Lint warnings fatal and document exceptions. Use `ktfmtFormat` to apply Kotlin formatting.
 
-Use a **throwaway emulator with a screen lock**. Gradle uninstalls the app and deletes its keys after testing. Run `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>` with a [sample vault](../testdata/README.md#sample-vault). Use `scripts/check-android-delay.sh` for delayed reads, local changes, autofill and repository moves against a local SSH server.
+Use a **throwaway emulator with a screen lock**. Gradle uninstalls the app and deletes its keys after testing. Run `android/gradlew --project-dir android connectedDebugAndroidTest -Ppassmesh.sample=<sample vault>` with a [sample vault](../testdata/README.md#sample-vault). Use `scripts/check-android-delay.sh` for delayed reads, local changes, the editor in the background, autofill and repository moves against a local SSH server.
 
 For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
 

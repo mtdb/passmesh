@@ -69,13 +69,15 @@ private class VaultView(
  * The app's state. Its methods run on the main thread and hand native work to [runWork]; results
  * are assigned back on the main thread.
  *
- * [root] and [aliasPrefix] name the device's files and Keystore keys; tests use their own.
+ * [root] and [aliasPrefix] name the device's files and Keystore keys, and [now] is a clock that
+ * also counts sleep; tests use their own.
  */
 @Stable
 internal class HomeState(
     context: Context,
     root: File = context.noBackupFilesDir,
     aliasPrefix: String = "passmesh",
+    now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val context = context.applicationContext
     val files = DeviceFiles(root, "$aliasPrefix.catalog-key")
@@ -137,7 +139,7 @@ internal class HomeState(
     var editorHidden by mutableStateOf(false)
         private set
 
-    private val editorDeadline = EditorDeadline { SystemClock.elapsedRealtime() }
+    private val editorDeadline = EditorDeadline(now)
     private val expireEditor = Runnable { expireBackgroundEditor() }
 
     var retiredDeviceID by mutableStateOf<String?>(null)
@@ -174,7 +176,7 @@ internal class HomeState(
     var showBiometricSetup by mutableStateOf(false)
     var showReenrollConfirmation by mutableStateOf(false)
     val navigation = HomeNavigation(onLeaveEntry = ::lock)
-    val session = SessionDeadline { SystemClock.elapsedRealtime() }
+    val session = SessionDeadline(now)
     private val operationEpoch = OperationEpoch()
     private var cancelBiometricPrompt: (() -> Unit)? = null
 
