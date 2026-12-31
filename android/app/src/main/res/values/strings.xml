@@ -4,6 +4,7 @@
     <string name="proposal_waiting">Waiting for the master to review this change.</string>
     <string name="app_name">passmesh</string>
     <string name="screen_lock_required">Set a screen lock and unlock your device to use passmesh.</string>
+    <string name="editor_expired">The draft was discarded after 30 seconds in the background.</string>
     <string name="screen_lock_settings">Open security settings</string>
     <string name="join_intro">Create an enrollment request for this phone.</string>
     <string name="device_access">Access</string>

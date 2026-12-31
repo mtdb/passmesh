@@ -62,9 +62,9 @@ The passphrase is never stored. It remains the fallback. When biometric unlock i
 ## 5. Reading and user experience
 
 - Search entry and field names across folders. A path can be both a folder and an entry. If the catalog is empty, create or share an entry on the master and sync.
-- Unlock SK to reveal or copy a field or [note](core.md#note). Leaving the entry locks SK. Locking or backgrounding clears values.
+- Unlock SK to reveal or copy a field or [note](core.md#note). Leaving the entry locks SK. Locking or backgrounding clears revealed values.
 - An [OTP field](core.md#one-time-codes) shows the current code and remaining time. *Show as stored* exposes the entire entry, including OTP seeds, in the [CLI edit format](linux-cli.md#behavior). Copying this text treats it as a secret.
-- Writers can create in the current folder, edit or confirm deletion. The editor shows plaintext and requests no keyboard learning. Editing requires SK and excludes multiline fields other than notes. Only new paths can be changed. Errors identify lines without exposing values. Closing a modified draft asks for confirmation. Locking closes the editor.
+- Writers can create in the current folder, edit or confirm deletion. The editor shows plaintext and requests no keyboard learning. Editing requires SK and excludes multiline fields other than notes. Only new paths can be changed. Errors identify lines without exposing values. Closing a modified draft asks for confirmation. Manual lock, key expiry and screen lock close the editor. When the app goes to the background, SK locks immediately but an idle editor is hidden and its draft stays in memory for 30 seconds, so a quick return restores it without another unlock. Submitting still requires SK. After 30 seconds the draft is discarded and the app says so. Android may end the process sooner, losing the draft; it is never saved to disk. An operation already in progress is interrupted as described below.
 - A failed verification never falls back to another commit. Sync preserves search and the nearest surviving folder.
 - In *Settings → This device*, find the accepted generation for [master recovery](linux-cli.md#restoring-the-master) and the device ID for revocation. Repository settings remain accessible without a catalog.
 
@@ -109,4 +109,4 @@ Use a **throwaway emulator with a screen lock**. Gradle uninstalls the app and d
 
 For manual tests, `make android-emulator` creates an Android 13 emulator without Google Play Services if needed (`AVD` names it) and starts it, and `make android-run` builds, installs and opens the debug app. Both need `ANDROID_HOME`. The app's `FLAG_SECURE` makes screenshots of it blank.
 
-On a mid-range device, listing and search should respond within 100 ms for 1,000 entries. Check TalkBack, large text and both themes without Play Services. Confirm read-only devices offer no writes. Check that editor values clear on lock, background and zero timeout and never appear in logs, errors, plaintext pending state, backups or screenshots.
+On a mid-range device, listing and search should respond within 100 ms for 1,000 entries. Check TalkBack, large text and both themes without Play Services. Confirm read-only devices offer no writes. Check that editor values clear on lock and after the background grace period and never appear in logs, errors, plaintext pending state, backups or screenshots.

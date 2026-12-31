@@ -134,6 +134,12 @@ internal class HomeState(
     var editor by mutableStateOf<EntryDraft?>(null)
         private set
 
+    var editorHidden by mutableStateOf(false)
+        private set
+
+    private val editorDeadline = EditorDeadline { SystemClock.elapsedRealtime() }
+    private val expireEditor = Runnable { expireBackgroundEditor() }
+
     var retiredDeviceID by mutableStateOf<String?>(null)
         private set
 
@@ -500,8 +506,42 @@ internal class HomeState(
 
     // Secrets.
 
-    fun lock() {
+    fun lock() = lockSession(keepEditor = false)
+
+    /** Lock secrets immediately but retain an idle editor briefly when the app is backgrounded. */
+    fun background() {
+        val keepEditor = editor != null && !busy
+        lockSession(keepEditor)
+        if (keepEditor) {
+            editorHidden = true
+            editorDeadline.start()
+            stateMainHandler.postDelayed(expireEditor, editorDeadline.remainingMillis())
+        }
+    }
+
+    fun foreground() {
+        if (!editorHidden) return
+        if (editorDeadline.remainingMillis() == 0L) expireBackgroundEditor()
+        else {
+            stateMainHandler.removeCallbacks(expireEditor)
+            editorDeadline.clear()
+            editorHidden = false
+        }
+    }
+
+    private fun expireBackgroundEditor() {
+        if (!editorHidden) return
+        val remaining = editorDeadline.remainingMillis()
+        if (remaining > 0L) {
+            stateMainHandler.postDelayed(expireEditor, remaining)
+            return
+        }
         clearEditor()
+        message = R.string.editor_expired
+    }
+
+    private fun lockSession(keepEditor: Boolean) {
+        if (!keepEditor) clearEditor()
         showBiometricSetup = false
         val oldKey = unlocked
         operationEpoch.invalidate()
@@ -596,6 +636,9 @@ internal class HomeState(
     }
 
     fun clearEditor() {
+        stateMainHandler.removeCallbacks(expireEditor)
+        editorDeadline.clear()
+        editorHidden = false
         editor = null
     }
 

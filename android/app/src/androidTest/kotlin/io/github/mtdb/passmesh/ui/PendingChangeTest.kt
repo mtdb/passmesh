@@ -51,6 +51,20 @@ class PendingChangeTest {
             SampleDevice.awaitCondition("write access") { home.accessLevel == "write" }
 
             onMain {
+                home.startCreate()
+                val draft = home.editor
+                assertNotNull(draft)
+                home.background()
+                assertTrue(home.editorHidden)
+                assertNull(home.unlocked)
+                home.foreground()
+                assertFalse(home.editorHidden)
+                assertEquals(draft, home.editor)
+                home.lock()
+                assertNull(home.editor)
+            }
+
+            onMain {
                 home.changeRetention(DEFAULT_RETENTION_MILLIS)
                 home.startCreate()
                 home.saveEditor(PATH, "$SENTINEL\nusername: someone\n---\n$NOTE")
@@ -78,8 +92,18 @@ class PendingChangeTest {
             SampleDevice.awaitCondition("the stored text") { home.storedText != null }
             onMain {
                 assertTrue(home.storedText.orEmpty().startsWith(SENTINEL))
+                assertNotNull(home.unlocked)
+                home.startCreate()
+                val draft = home.editor
+                home.background()
+                assertNull(home.unlocked)
+                assertTrue(home.revealed.isEmpty())
+                assertNull(home.storedText)
+                home.foreground()
+                assertEquals(draft, home.editor)
                 home.lock()
                 assertCleared(home)
+                assertNull(home.editor)
             }
             assertNoPlaintext(root)
 
